@@ -7,6 +7,8 @@ numpy>=2.0,<3             # audio buffers
 sounddevice>=0.5,<1       # microphone / speaker
 sherpa-onnx>=1.13,<2      # local wake-word keyword spotting
 sentencepiece>=0.2,<1     # tokenises the wake phrase for sherpa-onnx
+rich>=13,<15              # XENIO Code's terminal: live Markdown, diffs, tool cards
+prompt_toolkit>=3.0.40,<4 # XENIO Code's terminal: input, history, completion, keys
 
 # Not listed on purpose: Hermes Agent. XENIO talks to the separately installed
 # `hermes` CLI over ACP and never imports Hermes code.

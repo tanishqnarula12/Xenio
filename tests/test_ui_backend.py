@@ -31,6 +31,8 @@ class FakeOrchestrator:
         self._busy = asyncio.Lock()
         self.started = self.interrupted = 0
         self.release = None
+        self.contexts = []  # what each request was given besides its words
+        self._stopped = False
 
     @property
     def busy(self):
@@ -41,6 +43,7 @@ class FakeOrchestrator:
         return True
 
     async def process_text(self, text, on_chunk=None, on_tool=None, context=None):
+        self.contexts.append(context)
         async with self._busy:
             for title, kind in self.tools:
                 on_tool(SimpleNamespace(tool_call_id=title, title=title, kind=kind, status="in_progress", detail=""))
@@ -49,12 +52,18 @@ class FakeOrchestrator:
                 await self.gate.check(self.ask)
             if self.release is not None:
                 await self.release.wait()
+            if self._stopped:  # like Hermes: a stop ends the turn in progress, as cancelled
+                self._stopped = False
+                return SimpleNamespace(text="", ok=False, error="cancelled", cancelled=True, sources=[], action_lines=lambda: [])
             on_chunk(self.reply)
             return SimpleNamespace(text=self.reply, ok=self.ok, error=None if self.ok else "hermes_error", cancelled=False,
                                    sources=[], action_lines=lambda: ["[done] xenio_create_directory: Projects"])
 
     async def interrupt(self):
         self.interrupted += 1
+        if self.busy and self.release is not None and not self.release.is_set():
+            self._stopped = True
+            self.release.set()
 
     async def new_session(self):
         return True
@@ -193,12 +202,18 @@ def test_one_request_at_a_time_and_empty_or_paused_requests_are_refused(stack):
     s = stack.server
     assert call(s, "POST", "/api/v1/chat", {"text": "   "})[0] == 422
     stack.orch.release = asyncio.Event()
-    assert call(s, "POST", "/api/v1/chat", {"text": "first"})[0] == 202
+    assert call(s, "POST", "/api/v1/chat", {"text": "fill the signup form"})[0] == 202
     assert wait_for(lambda: stack.orch.busy)
-    status, body, _ = call(s, "POST", "/api/v1/chat", {"text": "second"})
-    assert status == 409 and "still answering" in body["error"]
-    assert call(s, "POST", "/api/v1/chat/cancel", {})[1] == {"cancelled": True} and stack.orch.interrupted == 1
-    stack.loop.call_soon_threadsafe(stack.orch.release.set)
+    # typed while it works: guidance for that work. The step in progress stops first, so one request still runs at a time
+    status, body, _ = call(s, "POST", "/api/v1/chat", {"text": "use my college email"})
+    assert status == 202 and body["steered"] is True and stack.orch.interrupted == 1
+    assert wait_for(lambda: len(stack.orch.contexts) == 2 and not stack.orch.busy)
+    note = stack.orch.contexts[1] or ""
+    assert "guiding you while you work" in note and "fill the signup form" in note  # it carries on with the same task
+    stack.orch.release = asyncio.Event()
+    assert call(s, "POST", "/api/v1/chat", {"text": "third"})[0] == 202
+    assert wait_for(lambda: stack.orch.busy)
+    assert call(s, "POST", "/api/v1/chat/cancel", {})[1] == {"cancelled": True} and stack.orch.interrupted == 2
     assert wait_for(lambda: not stack.orch.busy)
     assert call(s, "POST", "/api/v1/assistant/pause", {"paused": True})[1]["state"] == "PAUSED"
     assert call(s, "POST", "/api/v1/chat", {"text": "hello"})[0] == 409
@@ -382,3 +397,148 @@ def test_secrets_never_reach_the_page(stack, monkeypatch):
     stream = json.dumps(stack.hub.since(0)[0])
     assert secret not in json.dumps([e for e in stack.hub.since(0)[0] if e["type"] in ("chat.tool", "chat.done")])
     assert secret not in json.dumps(call(stack.server, "GET", "/api/v1/snapshot")[1])
+
+
+def test_phantom_mode_starts_only_on_go_works_through_steps_and_shows_on_the_orb(stack):
+    """A task in Phantom Mode, end to end: the 30-second card, your Go over the API, then XENIO's main agent working
+    step after step (under a task grant) until it says DONE; the orb's state carries it all the way."""
+    from app.live.phantom import Phantom
+
+    ctl, orch = stack.ctl, stack.orch
+    replies = iter(["Found three laptops.\nPHANTOM: CONTINUE — compare battery life",
+                    "Compared them.\nPHANTOM: DONE — the ThinkPad wins on battery"])
+
+    async def process_text(text, on_chunk=None, on_tool=None, context=None):
+        orch.contexts.append(context)
+        async with orch._busy:
+            reply = next(replies)
+            on_chunk(reply)
+            return SimpleNamespace(text=reply, ok=True, error=None, cancelled=False, sources=[], action_lines=lambda: [])
+
+    orch.process_text = process_text
+    grants = []
+    stack.gate.on_grant_change = grants.append
+
+    async def make():
+        return Phantom(lambda *a: None, lambda m: {}, changed=ctl.phantom_changed, notify=ctl.phantom_notify, run_task=ctl.phantom_task)
+
+    ctl.phantom = asyncio.run_coroutine_threadsafe(make(), stack.loop).result(5)
+    started = asyncio.run_coroutine_threadsafe(ctl.phantom.dispatch("start", {"kind": "task", "goal": "find the best laptop for coding"}), stack.loop)
+    assert wait_for(lambda: (stack.state.phantom or {}).get("offer") is not None)
+    offer = stack.state.snapshot()["phantom"]["offer"]
+    assert offer["seconds"] == 30 and offer["kind"] == "task"
+    assert call(stack.server, "POST", "/api/v1/phantom/answer", {"id": "wrong", "go": True})[0] == 409
+    assert call(stack.server, "POST", "/api/v1/phantom/answer", {"id": offer["id"], "go": True})[0] == 200
+    assert started.result(5)["started"] is True
+    assert wait_for(lambda: (ctl.phantom.session and ctl.phantom.session.status == "ended"), timeout=10)
+    s = ctl.phantom.session
+    assert s.ended_why == "the work is done" and s.summary == "the ThinkPad wins on battery"
+    assert len(orch.contexts) == 2 and all("Phantom Mode" in (c or "") for c in orch.contexts)  # each step told it works on its own
+    assert grants and grants[0] is not None and grants[-1] is None  # small steps covered while it ran, and not after
+    shown = [m for m in ctl.conversation if m.get("role") == "assistant"]
+    assert shown and not any("PHANTOM:" in m["text"] for m in shown)  # its status line is for XENIO, not for your chat
+
+
+def test_the_cursor_demo_shows_the_glow_and_xenios_cursor_and_does_nothing_else(stack, monkeypatch):
+    import app.ui.controller as ctl_mod
+
+    drawn = []
+    stack.ctl.overlay = SimpleNamespace(send=lambda command: drawn.append(command) or True)
+    stack.ctl._aura = None
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(ctl_mod.asyncio, "sleep", lambda s: real_sleep(0))
+    status, body, _ = call(stack.server, "POST", "/api/v1/aura/demo", {})
+    assert status == 200 and body["ok"] is True
+    assert wait_for(lambda: drawn and drawn[-1] == {"type": "agentCursor", "hide": True})
+    assert drawn[0]["type"] == "aura" and drawn[0]["on"] is True
+    cursors = [m for m in drawn if m["type"] == "agentCursor" and not m.get("hide")]
+    assert {m["action"] for m in cursors} == {"click", "type", "read"}  # a press, typing and reading, each shown where it happens
+    assert {"type": "aura", "on": False} in drawn
+    stack.ctl.overlay = None
+    assert call(stack.server, "POST", "/api/v1/aura/demo", {})[0] == 409  # no orb, nothing to draw it with
+
+
+def test_xenios_cursor_follows_every_step_even_ones_over_in_a_flash(stack, monkeypatch):
+    """Measured 2026-11-21: Hermes reports a browser step only once it has finished (0.3 s; start and end together), so the
+    cursor never showed. The steps are followed from their own log for the whole request, each shown, in order, where it
+    happened; a pile-up jumps to the latest so it stays in real time."""
+    import app.ui.controller as ctl_mod
+
+    drawn = []
+    ctl = stack.ctl
+    ctl.overlay = SimpleNamespace(send=lambda command: drawn.append(command) or True)
+    ctl._aura = None
+    monkeypatch.setattr(ctl_mod, "STEP_MIN_SECONDS", 0.05)
+    steps = ctl.settings.data_dir / "desktop_steps.jsonl"
+    steps.parent.mkdir(parents=True, exist_ok=True)
+    stack.loop.call_soon_threadsafe(ctl._follow_steps)
+    time.sleep(0.2)
+
+    def step(action, rect, target=""):
+        with steps.open("a") as out:
+            out.write(json.dumps({"state": "acting", "at": time.time(), "action": action, "target": target, "rect": rect}) + "\n")
+
+    step("browser.press", [700, 120, 90, 32], "Search")
+    assert wait_for(lambda: any(m.get("type") == "agentCursor" and m.get("x") == 700 for m in drawn))
+    step("browser.type", [400, 120, 300, 36], "Search for products")
+    assert wait_for(lambda: any(m.get("type") == "agentCursor" and m.get("action") == "type" and m.get("x") == 400 for m in drawn))
+    cursor = [m for m in drawn if m.get("type") == "agentCursor" and not m.get("hide")]
+    assert cursor[0] == {"type": "agentCursor", "x": 700, "y": 120, "w": 90, "h": 32, "action": "click", "label": "XENIO"}  # exactly where
+    for i in range(8):  # a pile-up: it goes straight to the latest, never lagging behind
+        step("browser.press", [10 + i, 10, 20, 20])
+    assert wait_for(lambda: any(m.get("type") == "agentCursor" and m.get("x") == 17 for m in drawn))
+    assert not any(m.get("type") == "agentCursor" and m.get("x") in (12, 13, 14) for m in drawn)
+    stack.loop.call_soon_threadsafe(ctl._work_ended)
+    assert wait_for(lambda: drawn[-1] == {"type": "agentCursor", "hide": True})
+    ctl.overlay = None
+
+
+def test_the_meeting_board_over_http_and_miro_linked_without_the_token_ever_coming_back(stack, monkeypatch):
+    """Phase 7: the board's ops, a stale edit refused, and Miro linked with the token kept in the Keychain only."""
+    import io
+    import urllib.request
+
+    import app.foundry.mcp as mcp
+
+    kept = {}
+
+    class FakeKeychain:
+        def put(self, account, secret):
+            kept[account] = secret
+
+        def get(self, account):
+            return kept.get(account, "")
+
+        def delete(self, account):
+            kept.pop(account, None)
+    monkeypatch.setattr(mcp, "Keychain", FakeKeychain)
+    seen, made = [], []
+
+    def miro(req, timeout=None, context=None):
+        seen.append((req.get_method(), req.full_url, req.headers.get("Authorization")))
+        if req.get_method() == "GET" and req.full_url.endswith("/items?limit=50"):
+            return io.BytesIO(json.dumps({"data": made}).encode())
+        if req.get_method() == "GET":
+            return io.BytesIO(b'{"id": "uXjVBoard=", "name": "Planning", "viewLink": "https://miro.com/app/board/uXjVBoard=/"}')
+        body = json.loads(req.data)
+        made.append({"id": f"r{len(seen)}", "type": "sticky_note", "data": body["data"], "position": body["position"], "geometry": body["geometry"]})
+        return io.BytesIO(json.dumps({"id": f"r{len(seen)}"}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", miro)
+
+    store = stack.ctl.meeting_store()
+    store.create("mb", "Board meeting")
+    status, added, _ = call(stack.server, "POST", "/api/v1/meetings/board/op", {"meeting": "mb", "op": "add", "item": {"type": "sticky", "text": "idea"}})
+    assert status == 200 and added["item"]["text"] == "idea"
+    sid, v = added["item"]["id"], added["item"]["version"]
+    assert call(stack.server, "POST", "/api/v1/meetings/board/op", {"meeting": "mb", "op": "update", "item": {"id": sid, "x": 50}, "base_version": v})[0] == 200
+    assert call(stack.server, "POST", "/api/v1/meetings/board/op", {"meeting": "mb", "op": "update", "item": {"id": sid, "x": 90}, "base_version": v})[0] == 409
+
+    status, state, _ = call(stack.server, "POST", "/api/v1/meetings/board/miro",
+                            {"meeting": "mb", "token": "miro-secret-abc", "board": "https://miro.com/app/board/uXjVBoard=/"})
+    assert status == 200 and state["miro"]["connected"] and state["miro"]["url"].startswith("https://miro.com/")
+    assert kept == {"miro": "miro-secret-abc"} and "miro-secret-abc" not in json.dumps(state)
+    assert wait_for(lambda: any(m == "POST" and u.endswith("/sticky_notes") for m, u, _ in seen))
+    assert all(a == "Bearer miro-secret-abc" for _, _, a in seen)
+    status, again, _ = call(stack.server, "GET", "/api/v1/meetings/board?meeting=mb")
+    assert status == 200 and len(again["items"]) == 1 and "miro-secret-abc" not in json.dumps(again)
+    assert call(stack.server, "POST", "/api/v1/meetings/board/miro", {"meeting": "mb", "board": "not a board"})[0] == 422

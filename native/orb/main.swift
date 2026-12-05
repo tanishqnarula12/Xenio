@@ -102,6 +102,13 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     var dragMonitor: Any?
     var dragStart: (mouse: NSPoint, origin: NSPoint)?
     var dragLast: NSPoint?
+    lazy var aura: AuraOverlay = {  // the glow round the screen, the notch's island and XENIO's own cursor while it works
+        let overlay = AuraOverlay()
+        overlay.onStop = { [weak self] in self?.send(["type": "stopWork"]) }  // the page stops it, as the orb's own Stop does
+        overlay.onAnswer = { [weak self] id, go in self?.send(["type": "phantomAnswer", "id": id, "go": go]) }  // Go / Not now at the notch
+        return overlay
+    }()
+    var meetingTap: AnyObject?  // MeetingTap (macOS 13+): the meeting's sound, only while the user has started it
     var resizing = false  // the corner grip is held: the window follows the mouse, not the page's (older) sizes
     var glassViews: [NSView] = []  // Liquid Glass behind the page's deck, where the page asks for it
     var musicTap: AnyObject?  // music mode: the orb moves with what the Mac is playing
@@ -220,6 +227,12 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
                         max: NSSize(width: n("maxWidth", 960), height: n("maxHeight", 1100)))
         case "surface":
             setSurface(glass: (body["glass"] as? Bool) ?? false)
+        case "phantomOffer":  // Phantom Mode's offer, also at the notch: seen whatever app is in front
+            if (body["hide"] as? Bool) == true {
+                aura.endOffer()
+            } else if let id = body["id"] as? String {
+                aura.offer(id: id, text: (body["text"] as? String) ?? "Phantom Mode?", seconds: (body["seconds"] as? NSNumber)?.doubleValue ?? 30)
+            }
         case "glass":
             if resizing { break }
             setGlass((body["shapes"] as? [[String: Any]]) ?? [], instant: (body["instant"] as? Bool) ?? false)
@@ -255,6 +268,35 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             summon(via: "xenio", mode: mode)
         case "openApp":
             openMissionControl()
+        case "aura":
+            if (body["on"] as? Bool) == true {
+                aura.show(label: (body["label"] as? String) ?? "")
+                aura.setLabel((body["label"] as? String) ?? "")
+            } else {
+                aura.hide()
+            }
+        case "meetingCapture":  // from XENIO only (its stdin): start / pause / resume / stop
+            guard #available(macOS 13.0, *) else { break }
+            let tap = (meetingTap as? MeetingTap) ?? MeetingTap()
+            meetingTap = tap
+            switch (body["action"] as? String) ?? "" {
+            case "start":
+                tap.start(session: (body["session"] as? String) ?? "", socketPath: (body["socket"] as? String) ?? "",
+                          appBundle: body["app"] as? String) { _, _ in }
+            case "pause":
+                tap.pause()
+            case "resume":
+                tap.resume { _ in }
+            default:
+                tap.stop()
+            }
+        case "agentCursor":
+            if (body["hide"] as? Bool) == true {
+                aura.hideCursor()
+                break
+            }
+            func n(_ key: String) -> CGFloat { CGFloat((body[key] as? NSNumber)?.doubleValue ?? 0) }
+            aura.moveCursor(x: n("x"), y: n("y"), w: n("w"), h: n("h"), action: (body["action"] as? String) ?? "click")
         default:
             break
         }

@@ -10,6 +10,7 @@ import { useRoute, type Route, PAGES } from "./state/router";
 // Home is the first screen; every other page loads when it is first opened.
 const ChatPage = lazy(() => import("./pages/Chat").then((m) => ({ default: m.ChatPage })));
 const WarRoomPage = lazy(() => import("./pages/WarRoom").then((m) => ({ default: m.WarRoomPage })));
+const MeetingsPage = lazy(() => import("./pages/Meetings").then((m) => ({ default: m.MeetingsPage })));
 const AgentsPage = lazy(() => import("./pages/Agents").then((m) => ({ default: m.AgentsPage })));
 const OrchestrationPage = lazy(() => import("./pages/Orchestration").then((m) => ({ default: m.OrchestrationPage })));
 const TasksPage = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.TasksPage })));
@@ -30,6 +31,7 @@ function Page({ route }: { route: Route }) {
     case "chat": return <ChatPage />;
     case "agents": return <AgentsPage />;
     case "warroom": return <WarRoomPage workflowId={route.param} />;
+    case "meetings": return <MeetingsPage />;
     case "orchestration": return <OrchestrationPage runId={route.param} />;
     case "tasks": return <TasksPage />;
     case "schedules": return <SchedulesPage />;

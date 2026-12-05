@@ -55,6 +55,7 @@ class Field:
     option_indexes: list[int] = dataclass_field(default_factory=list)
     ticked: list[str] = dataclass_field(default_factory=list)  # tick boxes that are on now: never in a tool result
     other_box: int = -1  # the text box of an "Other" choice
+    rect: list | None = None  # where it is on the screen (x, y, w, h): XENIO's cursor shows it there while it works
 
     @property
     def has_value(self) -> bool:
@@ -226,7 +227,7 @@ def build(scan: dict) -> Form:
                 question = group_name or (question_text if kind == "radio" or question_text else "")
                 field = Field(id=f"f{len(fields) + 1}", label=_name_from_text(question), kind=kind, index=node["i"],
                               required=bool(node.get("required")) or _says_required(question), section=section, group=group_name,
-                              enabled=bool(node.get("enabled", True)), hidden=hidden)
+                              enabled=bool(node.get("enabled", True)), hidden=hidden, rect=node.get("rect"))
                 fields.append(field)
                 run = {"field": field, "group": group_name, "depth": node.get("depth") or 0}
             field = run["field"]
@@ -251,7 +252,8 @@ def build(scan: dict) -> Form:
                             required=bool(node.get("required")) or _says_required(label), placeholder=placeholder, section=section,
                             group=str(node.get("group") or ""), secure=bool(node.get("secure")),
                             enabled=bool(node.get("enabled", True)), hidden=hidden, invalid=bool(node.get("invalid")),
-                            current=_stringify(node.get("value")), options=[o for o in node.get("options") or [] if not is_placeholder_option(o)]))
+                            current=_stringify(node.get("value")), options=[o for o in node.get("options") or [] if not is_placeholder_option(o)],
+                            rect=node.get("rect")))
     for field in fields:
         if field.kind == "checkbox":
             if len(field.options) > 1:

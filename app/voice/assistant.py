@@ -118,6 +118,9 @@ class VoiceAssistant:
         self.speaker = speaker
         self._wake = wake_detector
         self._stop = stop_detector
+        # A meeting is being captured (app/meetings): "Xenio, ..." is the meeting's private command, transcribed with
+        # the meeting, and nothing is spoken out loud on its own (on speakers the microphone would carry it into the call)
+        self.meeting_hold = False
         self.out = out
         self._read_line = read_line  # push-to-talk: async callable(prompt) -> str | None
         self._state = State.IDLE
@@ -217,7 +220,7 @@ class VoiceAssistant:
         if self._state is State.IDLE:
             self._track_level(rms(frame))
             self._idle_frames.append(frame)
-            if self._wake is not None and self._wake.process(frame):
+            if self._wake is not None and not self.meeting_hold and self._wake.process(frame):
                 # Capture from the very next frame: words said right after the wake phrase count.
                 if self.settings.voice.speech_threshold is None:
                     self._threshold = speech_threshold(max(self._recent_levels, default=0.0), self._noise_floor)
@@ -435,8 +438,8 @@ class VoiceAssistant:
 
     async def announce_notifications(self, _new=None) -> None:
         """Speak undelivered notifications - only while idle, never over a conversation (they wait)."""
-        if self.notifications is None or self._announcing or self.state is not State.IDLE:
-            return
+        if self.notifications is None or self._announcing or self.state is not State.IDLE or self.meeting_hold:
+            return  # in a meeting they wait: spoken now, the call would hear them
         self._announcing = True
         try:
             for note in await asyncio.to_thread(self.notifications.pending, 5):

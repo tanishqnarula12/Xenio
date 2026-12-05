@@ -152,6 +152,20 @@ def browse(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     return _run("autofill.browser", run)
 
 
+def phantom(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    """Phantom Mode lives in XENIO's own process (it runs for many minutes): reached over the guarded local socket."""
+    from app.tools.engineering import call_service
+
+    command = str(args.get("command") or "status").lower()
+    forwarded = {"command": command, **{k: args[k] for k in ("kind", "who", "where", "goal", "style", "minutes", "max_messages", "text")
+                                        if args.get(k) not in (None, "")}}
+    out = call_service("phantom", forwarded, timeout=75.0)  # start waits for the user's 30-second answer
+    if not out.get("ok"):
+        return ToolResult.fail("live.phantom", str(out.get("error") or "Phantom Mode could not do that"))
+    result = out.get("result") if isinstance(out.get("result"), dict) else {}
+    return ToolResult.ok("live.phantom", str(result.pop("say", "") or "done"), **result)
+
+
 _S, _B = {"type": "string"}, {"type": "boolean"}
 _MAP = {"type": "object"}
 _LIST = {"type": "array", "items": _S}
@@ -191,7 +205,8 @@ _TOOLS = [
          "their tabs stay untouched, the screen stays theirs) | page (url, title, text, links, buttons, fields; 'unchanged' "
          "when it is what you last read) | click (element: a link or button by name, optional expect: words the next page "
          "shows; no mouse) | type (element: a field by name, text, press_enter true for a search box) | back | forward | "
-         "reload | tabs | switch (tab) | close. Pass window (words from its title) to work in another window. Fill forms "
+         "reload | tabs | switch (tab) | close. Pass window (words from its title) to work in another window. Never use it to "
+         "talk with a person (sending chat messages as the user): that is xenio_phantom, which the user answers on a card. Fill forms "
          "with xenio_form. If needs_login: ask the user to sign in, then go on. If human_check: ask them to do it. XENIO "
          "asks the user before anything consequential, so go ahead and work through the steps yourself without asking "
          "between them; report only what the results confirm.",
@@ -199,6 +214,26 @@ _TOOLS = [
                                            "expect": _S, "tab": _S, "fresh": _B},
           "required": ["action"]},
          RiskLevel.SAFE_WRITE, "xenio", "xenio_browser", browse),
+    Tool("live.phantom",
+         "Phantom Mode: XENIO works ON ITS OWN while the user watches (a glow round the screen, an island at the notch with Stop). "
+         "Use it when the user wants XENIO to take over something that runs for a while. kind chat: keep a conversation going AS "
+         "the user (\"chat with Riya casually\", \"talk to him for me\", \"reply to her on insta\"): who (ONLY a name the user said in this "
+         "request; for \"him\", \"her\", \"them\" or \"the person on my screen\" leave who out: Phantom Mode uses the chat open on their "
+         "screen and reads the name from it. NEVER put a name from memory or an earlier chat), "
+         "where (whatsapp | instagram | discord | telegram | messenger | slack | x | linkedin | teams | snapchat; default whatsapp), "
+         "goal (what the user wants from the chat, in their words), style (how they want it to sound); minutes and max_messages ONLY "
+         "when the user gave a number (leave them out otherwise: it asks the user before going past its default). kind task: "
+         "research, analysis, building or work in their apps and sites, done step after step on its own (goal, minutes). command "
+         "start shows the user a 30-second card and returns when they answer: only their Go starts it, so call start once and do "
+         "not ask them yourself first. While it runs, anything the user says about it goes to command guide (text: their words, "
+         "e.g. \"tell him 6 instead\", \"don't agree to anything\"); resume after it paused; stop; status. When they asked whether "
+         "it is a bot: take_over (the user chats himself) or together (XENIO joins openly as the user's assistant). Never say it is chatting "
+         "or working unless start returned started true, and then name the person exactly as the result's 'who' says.",
+         {"type": "object", "properties": {"command": {"type": "string", "enum": ["start", "status", "guide", "resume", "stop", "take_over", "together"]},
+                                           "kind": {"type": "string", "enum": ["chat", "task"]}, "who": _S, "where": _S, "goal": _S,
+                                           "style": _S, "minutes": {"type": "integer"}, "max_messages": {"type": "integer"}, "text": _S},
+          "required": ["command"]},
+         RiskLevel.SAFE_WRITE, "xenio", "xenio_phantom", phantom),
 ]
 
 

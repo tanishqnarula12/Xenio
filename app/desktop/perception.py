@@ -36,6 +36,8 @@ _NEEDS_PIXELS = re.compile(
     r"|design|layout|font|highlighted|blurry)\b", re.IGNORECASE)
 
 
+_BROWSERS = frozenset({"safari", "google chrome", "brave browser", "microsoft edge", "chromium", "vivaldi", "arc", "firefox", "opera"})
+
 class LiveTestRefused(Exception):
     """A window the look would see is a running test or contest: its questions are not read."""
 
@@ -113,6 +115,10 @@ class Perception:
             return out
         out["text"] = clean_answer(joined, self._secrets, MAX_TEXT)
         out["truncated"] = len(joined) > MAX_TEXT
+        pages = [r["title"] for r in read if r["app"].lower() in _BROWSERS]
+        if pages:  # this only sees part of a web page and none of its controls: the browser tool sees all, and can act
+            out["web_page"] = ("A web page is open (" + "; ".join(t[:60] for t in pages[:2]) + "). To read all of it or to click or "
+                               "type in it, use xenio_browser (action page, then click/type by name, window=words of its title).")
         return out
 
     def _read(self, window) -> tuple[str, str]:

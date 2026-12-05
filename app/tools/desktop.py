@@ -162,7 +162,7 @@ _TOOLS = [
          "Check the result (verified / screen_changed) and never claim an action worked unless it was verified.",
          _obj({"action": _S, "element": _S, "x": _I, "y": _I, "to_element": _S, "to_x": _I, "to_y": _I, "amount": _I,
                "text": _S, "keys": _S, "button": _S, "window": _S, "target": _S, "code": _B, "select_all": _B,
-               "expect": {"type": "object"}, "steps": {"type": "array", "items": {"type": "object"}},
+               "expect": {"type": ["object", "string"]}, "steps": {"type": "array", "items": {"type": "object"}},
                **({"editor": _B, "run": _B} if _MAC else {})},
               ["action"]),
          RiskLevel.SAFE_WRITE, "xenio", "xenio_gui", gui),

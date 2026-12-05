@@ -18,7 +18,7 @@ for candidate in $(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.s
 done
 [ -n "$sdk" ] || { echo "No macOS SDK matches swiftc $compiler; run: softwareupdate --install -a (or xcode-select --install)" >&2; exit 4; }
 swiftc -O -swift-version 5 -sdk "$sdk" -target "$(uname -m)-apple-macos13.0" \
-  "$here/main.swift" "$here/TripleSpace.swift" "$here/MusicTap.swift" \
+  "$here/main.swift" "$here/TripleSpace.swift" "$here/MusicTap.swift" "$here/Aura.swift" "$here/MeetingTap.swift" \
   -framework Cocoa -framework WebKit -framework Carbon -framework CoreLocation -framework ScreenCaptureKit -framework CoreMedia \
   -o "$out.tmp/Contents/MacOS/XenioOrb"
 # the app icon (Dock and Command-Tab while Mission Control is open), drawn from code: no image in the repository
@@ -36,7 +36,12 @@ else
   echo "(no app icon: it could not be drawn)" >&2
 fi
 rm -rf "$icon_tmp"
-codesign --force --sign - "$out.tmp" >/dev/null 2>&1
+# one signing identity for every build, so macOS keeps what you allowed; ad hoc until you make it (bash native/signing.sh)
+identity=""
+security find-certificate -c "XENIO Local Signing" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 && identity="XENIO Local Signing"
+if [ -n "$identity" ] && codesign --force --sign "$identity" "$out.tmp" >/dev/null 2>&1; then :; else
+  codesign --force --sign - "$out.tmp" >/dev/null 2>&1 || true
+fi
 rm -rf "$out"
 mv "$out.tmp" "$out"
 echo "$out"

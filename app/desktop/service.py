@@ -89,6 +89,7 @@ MAX_LOOK_WINDOWS = 3  # windows a look at the whole screen reads, front to back
 PAGE_CACHE_SECONDS = 1.0  # the guard's check, then the look itself: one read of the window
 EXPECT_TIMEOUT, MAX_EXPECT_TIMEOUT = 3.0, 10.0  # seconds an action waits for the UI to show what it should
 STATE_FILE = "desktop_state.json"
+STEPS_FILE = "desktop_steps.jsonl"  # each step XENIO's hands take, in order (app/live/aura.py shows them)
 KEEP_AWAKE_SECONDS = 90
 
 
@@ -617,7 +618,9 @@ class DesktopService:
         try:
             self._running = (action, started)
             self.keep_awake()
-            self.publish("acting", action=action)
+            point = [args["x"], args["y"]] if isinstance(args.get("x"), (int, float)) and isinstance(args.get("y"), (int, float)) else None
+            self.publish("acting", action=action, rect=[point[0] - 6, point[1] - 6, 12, 12] if point else None,
+                         target=str(args.get("element") or args.get("text") or args.get("keys") or "")[:80])
             out = self._batch(args, session) if action == "batch" else self._gui(action, args, session)
             self.publish("done", action=action, verified=out.get("verified"))
             metrics.record("action", (time.monotonic() - started) * 1000, self._data_dir, action=action, ok=True,
@@ -649,6 +652,38 @@ class DesktopService:
         except OSError:
             pass
 
+    def _show_field(self) -> None:
+        try:
+            focused = self.uia.focused()
+            r = focused.get("rect") if focused.get("found") else None
+            if r and len(r) == 4 and r[2] > r[0] and r[3] > r[1]:
+                self.publish("acting", action="type", target=str(focused.get("name") or "")[:80], rect=[r[0], r[1], r[2] - r[0], r[3] - r[1]])
+        except Exception:  # noqa: BLE001 - only the picture
+            pass
+
+    def _press_without_mouse(self, x: float, y: float) -> bool:
+        """XENIO's own way to press: the control under the point, through accessibility (as VoiceOver does). The user's
+        mouse stays theirs; XENIO's cursor shows where it pressed. False when the control does not take it."""
+        press = getattr(self.uia, "press_at", None)
+        if press is None or sys.platform != "darwin":
+            return False
+        try:
+            return bool(press(x, y).get("pressed"))
+        except Exception:  # noqa: BLE001 - then the mouse does it
+            return False
+
+    @staticmethod
+    def _mouse_home():
+        if sys.platform != "darwin":
+            return None
+        try:
+            from app.desktop import macos
+
+            x, y = macos.mouse_location()
+            return round(x), round(y)
+        except Exception:  # noqa: BLE001
+            return None
+
     def publish(self, state: str, **facts) -> None:
         """What XENIO's hands are doing, for the orb and Mission Control: this runs inside Hermes, which reports a tool
         only when it starts and ends. Names and numbers only, one small file, read only while a tool runs."""
@@ -659,6 +694,15 @@ class DesktopService:
             tmp = path.with_name(STATE_FILE + ".tmp")
             tmp.write_text(json.dumps({"state": state, "at": time.time(), **facts}), encoding="utf-8")
             os.replace(tmp, path)
+            if facts.get("rect") or str(facts.get("action") or "").startswith("browser.") or facts.get("action") in ("look", "scroll"):
+                # every step where XENIO acts, kept in order: Hermes reports a tool only once it has finished (measured: a
+                # browser step takes 0.3 s and its start and end arrive together), so a file read "while it runs" missed
+                # them all and XENIO's cursor never showed. XENIO follows this for the whole request instead
+                steps = Path(self._data_dir) / STEPS_FILE
+                if steps.exists() and steps.stat().st_size > 200_000:
+                    steps.unlink()
+                with steps.open("a", encoding="utf-8") as out:
+                    out.write(json.dumps({"state": state, "at": time.time(), **facts}) + "\n")
         except OSError:
             pass
 
@@ -673,7 +717,10 @@ class DesktopService:
         if not target.foreground and not self.windows.focus(target.hwnd):  # input goes to the window in front
             raise DesktopError(f"{target.title!r} could not be brought to the front, so nothing was typed or clicked")
         result: dict = {"action": action, "app": target.app}
-        expect = args.get("expect") if isinstance(args.get("expect"), dict) and args.get("expect") else None
+        expect = args.get("expect")
+        if isinstance(expect, str) and expect.strip():  # measured: the model wrote a sentence here and the whole call was refused
+            expect = {"text": expect.strip()[:120]}
+        expect = expect if isinstance(expect, dict) and expect else None
         # an action with an expected result is checked against the UI itself: no screenshots before and after it
         before = self._digest() if action in ("click", "double_click", "right_click", "key", "drag") \
             and not expect and not quick else None
@@ -713,17 +760,33 @@ class DesktopService:
                     self.last_typed = (target.app.lower(), str(args.get("text") or ""))
                 elif action in ("click", "double_click", "right_click", "move", "drag"):
                     x, y = self._point(args, "element", "x", "y")
+                    # where it is about to press, now that it is known (a named control's place is found only here): XENIO's
+                    # own cursor shows it there (measured: in live tasks the cursor never appeared)
+                    self.publish("acting", action=action, target=str(args.get("element") or "")[:80], rect=[x - 8, y - 8, 16, 16])
                     if action == "move":
                         c.move_mouse(x, y)
                     elif action == "drag":
                         tx, ty = self._point(args, "to_element", "to_x", "to_y")
                         c.drag((x, y), (tx, ty))
+                    elif action == "click" and str(args.get("button") or "left") == "left" and self._press_without_mouse(x, y):
+                        result["without_mouse"] = True  # pressed through accessibility: the user's cursor never moved
                     else:
+                        home = self._mouse_home()
                         {"click": lambda: c.click(x, y, str(args.get("button") or "left")),
                          "double_click": lambda: c.double_click(x, y), "right_click": lambda: c.right_click(x, y)}[action]()
+                        if home is not None:  # the mouse had to be used: the user's cursor goes back where it was
+                            time.sleep(0.05)
+                            try:
+                                c.move_mouse(*home)
+                            except Exception:  # noqa: BLE001 - the click itself happened; a stop takes effect at the next step
+                                pass
                     result["at"] = [x, y]
                 elif action == "scroll":
                     amount = args.get("amount")
+                    if isinstance(args.get("x"), (int, float)) and isinstance(args.get("y"), (int, float)):
+                        self.publish("acting", action="scroll", rect=[args["x"] - 8, args["y"] - 8, 16, 16])
+                    else:
+                        self.publish("acting", action="scroll", rect=list(_win_rect(target)) if _win_rect(target) else None)
                     c.scroll(amount if isinstance(amount, int) else -3, args.get("x"), args.get("y"))
                 elif action == "paste":
                     result.update(self._paste(c, str(args.get("text") or ""), args.get("select_all") is True, still_in_front,
@@ -738,6 +801,7 @@ class DesktopService:
                     result.update(run, outcome=outcome(None, None, run), task=task.public())
                 elif action == "type":
                     text = args.get("text")
+                    self._show_field()  # XENIO's cursor outlines the field it types into
                     before_value = self._field_value()
                     typed = c.type_text(text)
                     result["typed_chars"] = typed
@@ -1669,3 +1733,11 @@ def describe_keys(keys: str) -> str:
 
 
 __all__ = ["DesktopService", "DesktopError", "GUI_ACTIONS", "WINDOW_ACTIONS", "parse_keys", "describe_keys"]
+
+
+def _win_rect(target):
+    """A window's place as (x, y, width, height), from its (left, top, right, bottom)."""
+    r = getattr(target, "rect", None)
+    if r and len(r) == 4 and r[2] > r[0] and r[3] > r[1]:
+        return (r[0], r[1], r[2] - r[0], r[3] - r[1])
+    return None

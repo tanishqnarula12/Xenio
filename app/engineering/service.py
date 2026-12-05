@@ -80,6 +80,7 @@ class EngineeringService:
                                             sandbox=e.sandbox_tests)
         self._projects = projects
         self.foundry = None  # set by XENIO when The Foundry starts
+        self.phantom = None  # app.live.phantom.Phantom: set by XENIO's interface
         self.runs: dict[str, Run] = {}
         self._jobs: dict[str, asyncio.Task] = {}
         self._server: asyncio.AbstractServer | None = None
@@ -401,6 +402,15 @@ class EngineeringService:
 
     async def dispatch(self, action: str, a: dict, confirmed: bool = False):
         run_id = str(a.get("run_id") or "")
+        if action == "phantom":
+            if self.phantom is None:
+                raise EngineeringError("Phantom Mode is not running in this XENIO")
+            from app.live.phantom import PhantomError
+
+            try:
+                return await self.phantom.dispatch(str(a.get("command") or "status"), a)
+            except PhantomError as exc:
+                raise EngineeringError(str(exc)) from None
         if action == "foundry":
             if self.foundry is None:
                 raise EngineeringError("the team is not running")

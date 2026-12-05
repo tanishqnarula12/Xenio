@@ -173,9 +173,12 @@ class OrbHelper:
             pass  # the window is open; it may just not be in front
         return True
 
+    COMMANDS = ("summon", "openApp", "aura", "agentCursor", "meetingCapture")  # meetingCapture: app/meetings/capture.py  # aura / agentCursor: the glow and XENIO's cursor (app/live/aura.py)
+
     def send(self, command: dict) -> bool:
-        """A command for the helper (one JSON line on its stdin): {"type": "summon", "mode": "chat"} or "openApp"."""
-        if command.get("type") not in ("summon", "openApp"):
+        """A command for the helper (one JSON line on its stdin): {"type": "summon", "mode": "chat"}, "openApp", or the
+        glow round the screen and XENIO's cursor while it works ("aura", "agentCursor")."""
+        if command.get("type") not in self.COMMANDS:
             raise ValueError(f"not a helper command: {command.get('type')!r}")
         with self._guard:
             proc = self._proc

@@ -689,12 +689,18 @@ def test_mission_control_follows_a_running_desktop_tool(tmp_path):
                            publish_state=lambda: published.append(host.state.snapshot()["action"]))
     host._read_hands = lambda since: ctl.UiController._read_hands(host, since)
     host._stop_following = lambda: ctl.UiController._stop_following(host)
+    from app.live.aura import Aura
+
+    drawn = []
+    glow = Aura(drawn.append)
+    host.aura = lambda: glow
 
     async def scenario():
         (tmp_path / "desktop_state.json").write_text(json.dumps({"state": "old", "at": 1.0}))
         ctl.UiController._follow_hands(host, "xenio_gui: click", "in_progress")
         await asyncio.sleep(0.2)
-        (tmp_path / "desktop_state.json").write_text(json.dumps({"state": "acting", "action": "click", "step": 2, "total": 4, "at": time.time()}))
+        (tmp_path / "desktop_state.json").write_text(json.dumps({"state": "acting", "action": "click", "step": 2, "total": 4, "at": time.time(),
+                                                                 "rect": [300, 400, 12, 12]}))
         await asyncio.sleep(0.25)
         ctl.UiController._follow_hands(host, "xenio_gui: click", "completed")
         assert host._hands_task is None
@@ -703,6 +709,9 @@ def test_mission_control_follows_a_running_desktop_tool(tmp_path):
 
     asyncio.run(scenario())
     assert published and published[-1]["state"] == "acting" and published[-1]["step"] == 2  # the stale state was ignored
+    assert published[-1]["say"] == "Clicking"  # in plain words, for the orb and its thread
+    assert drawn[0] == {"type": "aura", "on": True, "label": "Working on your screen"}  # the glow comes on as the hands start,
+    assert {"type": "agentCursor", "x": 300, "y": 400, "w": 12, "h": 12, "action": "click", "label": "XENIO"} in drawn  # its cursor where it clicks
 
 
 def test_a_stopped_turn_stops_following_its_tool(stack):  # noqa: F811
@@ -838,3 +847,29 @@ def test_two_columns_are_not_interleaved():
     assert len(columns(prose)) == 1
 
 
+
+
+def test_a_web_page_on_screen_points_to_the_browser_tool_that_can_see_all_of_it_and_act(tmp_path):
+    """Measured on a real CRM in Safari (2026-11-24): the screen read gave 362 characters and no controls, and XENIO stopped.
+    The browser tool read the same window with every button, link and field. A look at a page now says where to go."""
+    svc, _b = desk(tmp_path, [Win(5, "Leads | CRM", "Safari", True)], {5: PROBLEM})
+    seen = Perception(svc).observe("what is on my screen")
+    assert "xenio_browser" in seen["web_page"] and "Leads | CRM" in seen["web_page"]
+    code, _ = desk(tmp_path / "b", [Win(7, "main.py - Code", "Code", True)], {7: "the program, long enough to count as text"})
+    assert "web_page" not in Perception(code).observe("what is on my screen")  # a desktop app: the screen tools are right
+
+
+def test_web_work_goes_to_the_browser_tool_in_every_request_and_in_phantom_tasks():
+    from app.ui.controller import PHANTOM_NOTE
+
+    assert "xenio_browser" in PHANTOM_NOTE and "even one already open" in PHANTOM_NOTE and "only for desktop apps" in PHANTOM_NOTE
+    import importlib.util
+    import pathlib
+    import sys
+
+    spec = importlib.util.spec_from_file_location("guard_prompt", pathlib.Path("hermes_plugin/xenio-guard/__init__.py"))
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    if sys.platform == "darwin":
+        rule = guard._work_prompt()
+        assert "xenio_browser page" in rule and "even open on screen" in rule and len(rule) <= 300

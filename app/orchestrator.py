@@ -268,10 +268,15 @@ class Orchestrator:
                   running=self._in_flight[key])
             return XenioResponse(MSG_DUPLICATE, ok=False, error="duplicate", command_id=command_id)
         self._in_flight[key] = command_id
+        from app.desktop.stop import end_work, grant_work
+
+        grant_work(command_id, self.stop_dir)  # XENIO's hands may act only while this request of the user's runs
         try:
             response = await self._process(text, command_id, on_chunk, context, on_tool, fast)
         finally:
             self._in_flight.pop(key, None)
+            if not self._in_flight:
+                end_work(self.stop_dir)
         response.command_id = command_id
         return response
 

@@ -62,7 +62,7 @@ def test_registers_tools_hooks_and_prompt(monkeypatch, tmp_path):
                               # V5.5 desktop control
                               "xenio_open_app", "xenio_list_apps", "xenio_window", "xenio_find_ui", "xenio_gui",
                               # music and sound (the fast path's player)
-                              "xenio_media", "xenio_profile", "xenio_form", "xenio_browser", "xenio_teach", "xenio_image",
+                              "xenio_media", "xenio_profile", "xenio_form", "xenio_browser", "xenio_phantom", "xenio_teach", "xenio_image",
                               # V6 engineering team
                               "xenio_engineering", "xenio_foundry"}
     assert not any("send" in name for name in ctx.tools)  # V4: no tool can send email

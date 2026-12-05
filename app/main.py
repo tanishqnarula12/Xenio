@@ -132,6 +132,62 @@ def build_engineering(settings: Settings, gate: PermissionGate, paths, notificat
     return EngineeringService(settings, gate, paths, notifications)
 
 
+VISION_MODEL = "qwen2-5-vl-72b"  # Nabh's model that looks at pictures (its OCR model only reads text)
+
+
+def build_phantom(settings: Settings, ctl):
+    """Phantom Mode (app/live/phantom.py): XENIO working on its own where you can see it, in any chat or on any task."""
+    if sys.platform != "darwin":
+        return None
+    from app.desktop.safari_script import SafariScript
+    from app.desktop.stop import stop_requested_since
+    from app.integrations import nabh
+    from app.live.chats import open_chat
+    from app.live.phantom import Phantom, peek
+
+    safari = SafariScript()
+
+    def chat_for(_session_id: str, where: str):
+        from app.tools import desktop
+
+        try:
+            hands = desktop.service()
+        except Exception:  # noqa: BLE001 - no desktop hands here: the web chats still work
+            hands = None
+        return open_chat(where, safari, hands)
+
+    from app.hermes.adapter import HermesAcpClient
+    from app.live.writer import HermesWriter, chain, nabh_fast, nabh_model
+
+    # Nabh's fast model first, Hermes' own model (in a connection of Phantom Mode's own) when it fails. Nabh's main model
+    # is not used: it thinks first, and came back empty or after 18 s.
+    hermes_writer = HermesWriter(HermesAcpClient(settings.hermes, session_file=None), asyncio.get_running_loop())
+    writers, names = [], []
+    model = nabh.client()
+    if model is not None:  # first gpt-oss-120b (~3 s, natural Hinglish), then mistral-nemo (~2 s); Hermes took over 12 s
+        writers += [nabh_model(model), nabh_fast(model)]
+        names += ["gpt-oss-120b", "nabh-fast"]
+    writers.append(hermes_writer)
+    names.append("hermes")
+    write = chain(*writers, names=tuple(names))
+    write.warm = hermes_writer.warm
+
+    def see(box):
+        """A reel, post or photo shared in the chat, looked at where it is on the screen by Nabh's vision model."""
+        if model is None:
+            return ""
+        from app.vision.capture import _mac_grab
+
+        x, y, w, h = (float(v) for v in box)
+        shot = _mac_grab(x, y, w, h, "region", 768)
+        return " ".join(model.read_image(shot.data, shot.mime, ask=(
+            "Someone shared this in a chat: a reel, a post or a photo. In one short sentence say what it shows (people, place, "
+            "what is happening, any words on it), plainly, so a friend could reply to it."), model=VISION_MODEL, timeout=18).split())[:300]
+
+    return Phantom(chat_for, write, changed=ctl.phantom_changed, aura=ctl.aura(), notify=ctl.phantom_notify,
+                   stopped_since=lambda t: stop_requested_since(t, settings.data_dir), run_task=ctl.phantom_task, peek=peek, see=see)
+
+
 def build_foundry(settings: Settings, gate: PermissionGate, paths, engineering, publish=None):
     """The team you command: it sits on top of the engineering core, and is off when that is."""
     if engineering is None:
@@ -227,15 +283,52 @@ def _ask_for_mac_permissions() -> None:
     """When Accessibility or Screen Recording is missing, macOS is asked once to show its own request. It names the app
     XENIO runs in, adds it to the right list in System Settings, and has a button straight to it: a person could not find
     the setting by hand, and an app rebuilt without a developer certificate loses the permission it had."""
+    import json
+    import time
+    from pathlib import Path
+
     try:
         from app.desktop import macos
 
+        missing = not macos.trusted() or not macos.screen_access()
+        if not missing:
+            return
+        # Once for each build of the app XENIO runs in, never on every start: macOS forgets a grant only when the app
+        # changes (an ad hoc signed rebuild), and asking again at each start just nagged (seen 2026-11-21)
+        marker = Path(load_settings().data_dir) / "permissions_asked.json"
+        who = _app_identity()
+        try:
+            if json.loads(marker.read_text(encoding="utf-8")).get("app") == who:
+                return
+        except (OSError, ValueError):
+            pass
         if not macos.trusted():
             macos.trusted(prompt=True)
         if not macos.screen_access():
             macos.screen_access(request=True)
+        marker.write_text(json.dumps({"app": who, "at": time.time()}), encoding="utf-8")
     except Exception:  # noqa: BLE001 - asking is a courtesy: XENIO runs without these, and its System page says what is missing
         pass
+
+
+def _app_identity() -> str:
+    """The app macOS gives XENIO's permissions to, as macOS tells it apart: the floating orb's signature (its code hash
+    changes with each ad hoc build, never with a stable certificate), or the app that started XENIO by hand."""
+    import subprocess
+    from pathlib import Path
+
+    from app.overlay import BINARY
+
+    app = Path(BINARY).parents[2] if Path(BINARY).exists() else None
+    if app is not None and os.environ.get("__CFBundleIdentifier") in (None, "", "local.xenio.orb"):
+        try:
+            out = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(app)], capture_output=True, text=True, timeout=5).stderr
+            sig = " ".join(line for line in out.splitlines() if line.startswith(("CDHash=", "Authority=", "Identifier=")))
+            authority = next((line for line in out.splitlines() if line.startswith("Authority=")), "")
+            return f"orb {authority}" if authority else f"orb {sig}"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return f"started by {os.environ.get('__CFBundleIdentifier') or os.environ.get('TERM_PROGRAM') or 'a terminal'}"
 
 
 def _xenio_answers(port: int) -> bool:
@@ -304,6 +397,12 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     ctl = UiController(settings, orchestrator, gate, confirmer, hub, state, engineering, notifications, proactive,
                        MemoryManager(orchestrator.hermes), create_stt(settings.stt), create_tts(settings.tts))
     holder["ctl"] = ctl
+    ctl.phantom = build_phantom(settings, ctl)
+    from app.integrations.calendar import default_calendar
+
+    ctl.calendar = default_calendar()  # meeting briefings (Phase 9): the user's own Google Calendar, read only
+    if engineering is not None:
+        engineering.phantom = ctl.phantom
     if getattr(orchestrator, "gateway_restarted", None):
         ctl.startup_notes.append(("Hermes' gateway was restarted to load XENIO's updated code", "recovery"))
     team_notes.desktop = ctl.desktop_notify

@@ -298,6 +298,56 @@ def _handler_for(server: UiServer):
             if method == "POST" and (hit := m(r"/engineering/runs/([\w-]{4,40})/(approve|cancel|apply|push|pull_request)",
                                               route)):
                 return self._json(200, ctl.run_action(hit.group(1), hit.group(2)))
+            if method == "POST" and route == "/phantom/answer":  # Go / Not now on Phantom Mode's 30-second card
+                return self._json(200, ctl.phantom_answer(self._payload()))
+            if method == "GET" and route == "/meetings/events":  # replay: everything after a sequence number
+                return self._json(200, ctl.meeting_events(q("meeting"), int(q("since", "0") or 0)))
+            if method == "GET" and route == "/meetings":  # every meeting, newest first
+                return self._json(200, ctl.meeting_list())
+            if method == "GET" and route == "/meetings/transcript":  # the lines so far: rebuilt once, then followed live
+                return self._json(200, ctl.meeting_transcript(str((query.get("meeting") or [""])[0])))
+            if method == "POST" and route == "/meetings/team":  # ask XENIO's team to do something for this meeting
+                return self._json(200, ctl.meeting_team(self._payload()))
+            if method == "GET" and route == "/models":  # which models can be XENIO's brain, with measured times
+                return self._json(200, ctl.models())
+            if method == "POST" and route == "/models":  # you pick one in the chat
+                return self._json(200, ctl.choose_model(self._payload()))
+            if method == "GET" and route == "/meetings/upcoming":  # your calendar's coming meetings (Phase 9)
+                return self._json(200, ctl.meeting_upcoming(q("fresh") == "1"))
+            if method == "GET" and route == "/meetings/briefing":  # one meeting's briefing: made once, again only on change
+                return self._json(200, ctl.meeting_briefing(q("event"), q("fresh") == "1"))
+            if method == "GET" and route == "/meetings/participation":  # Silent / Proactive and your rules, for one meeting
+                return self._json(200, ctl.meeting_participation_state(q("meeting")))
+            if method == "POST" and route == "/meetings/participation":
+                return self._json(200, ctl.meeting_participation_set(self._payload()))
+            if method == "POST" and route == "/meetings/nudge":  # dismiss something XENIO raised
+                return self._json(200, ctl.meeting_nudge(self._payload()))
+            if method == "GET" and route == "/meetings/board":  # the meeting's whiteboard, its versions, its Miro link
+                return self._json(200, ctl.meeting_board_state(q("meeting")))
+            if method == "POST" and route == "/meetings/board/op":  # you change one item on the board
+                return self._json(200, ctl.meeting_board_op(self._payload()))
+            if method == "POST" and route == "/meetings/board/restore":  # the board as it was at a version
+                return self._json(200, ctl.meeting_board_restore(self._payload()))
+            if method == "POST" and route == "/meetings/board/miro":  # put the board in Google Meet (Miro), or take it out
+                return self._json(200, ctl.meeting_board_miro(self._payload()))
+            if method == "POST" and route == "/meetings/command":  # the meeting room's console: what you type to XENIO
+                return self._json(200, ctl.meeting_command(self._payload()))
+            if method == "POST" and route == "/meetings/edit":  # you change a note, decision, task, question or the name
+                return self._json(200, ctl.meeting_edit(self._payload()))
+            if method == "POST" and route == "/meetings/job":  # pause, cancel or resume a team job
+                return self._json(200, ctl.meeting_job(self._payload()))
+            if method == "POST" and route == "/meetings/approve":  # your one yes (or no) on a team proposal
+                return self._json(200, ctl.meeting_approve(self._payload()))
+            if method == "GET" and route == "/meetings/capture":
+                return self._json(200, ctl.meeting_capture({"action": "status"}))
+            if method == "POST" and route == "/meetings/capture":  # start / pause / resume / stop: the user's own word
+                return self._json(200, ctl.meeting_capture(self._payload()))
+            if method == "POST" and route == "/aura/demo":  # see the glow and XENIO's cursor, nothing done
+                return self._json(200, ctl.aura_demo())
+            if method == "POST" and route == "/phantom/choose":  # after "is this a bot?": take over, or XENIO joins openly
+                return self._json(200, ctl.phantom_choose(self._payload()))
+            if method == "POST" and route == "/phantom/stop":
+                return self._json(200, {"stopped": ctl.phantom_stop("you pressed Stop on its panel")})
             if method == "GET" and route == "/foundry":
                 return self._json(200, ctl.foundry_overview())
             if method == "GET" and (hit := m(r"/foundry/workflows/([\w-]{4,40})", route)):

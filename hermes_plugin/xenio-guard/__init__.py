@@ -339,6 +339,11 @@ def _engineering_scope(session_id):
     return dict(scope, registry=path) if isinstance(scope, dict) else None
 
 
+_HANDS_EXTRA = ("xenio_look_at_screen", "xenio_find_ui", "xenio_gui", "xenio_open_app", "xenio_window", "xenio_form", "xenio_browser")
+NO_REQUEST = ("XENIO is not working on a request of the user's right now, so nothing was done on their screen. This is left over "
+              "from before (or nobody asked): stop here, and do not try again until the user asks")
+
+
 def _pre_tool_call(tool_name="", args=None, **_kwargs):
     if not _ACTIVE:
         return None
@@ -356,6 +361,13 @@ def _pre_tool_call(tool_name="", args=None, **_kwargs):
             decision = _desktop_decision(tool_name, args, str(session_id or ""))
         if tool_name in policy.WORK_TOOLS:
             decision = _work_decision(tool_name, args, str(session_id or ""))
+        if tool_name in policy.DESKTOP_TOOLS or tool_name in _HANDS_EXTRA:
+            # XENIO's hands act only inside a request the user started (measured 2026-11-21: a step resumed by itself after
+            # XENIO was reopened, and typed "flipkart" into the browser with nobody asking)
+            from app.desktop.stop import work_permitted
+
+            if not work_permitted():
+                decision = policy.blocked("desktop.no_request", decision.summary, NO_REQUEST)
         if tool_name == "xenio_image":
             decision = policy.unattended_desktop(policy.classify_image_tool(args, _turn(session_id).get("user", "")), tool_name, str(session_id or ""))
         if tool_name == "xenio_teach":
@@ -1008,8 +1020,10 @@ def _personal_prompt(_info=None):
 def _work_prompt(_info=None):
     if sys.platform != "darwin":
         return ""
-    return ("FORMS, WEB JOBS: xenio_form, xenio_browser work in the user's signed-in browser; each call returns the page: never look "
-            "at the screen to check. LEARNING: teach in your reply, xenio_teach for extras. PICTURES: xenio_image.\n")
+    # measured on a real CRM in Safari (2026-11-24): the screen read gave 362 characters and no controls, so XENIO pressed Esc
+    # and stopped; xenio_browser page read the same window in 30 ms with every button, link and field by name
+    return ("WEB PAGE (any site, even open on screen): xenio_browser page, click/type by name (window=title), not screen "
+            "tools. FORMS: xenio_form. LEARN: teach in reply, xenio_teach extras. PICTURES: xenio_image.\n")
 
 
 def _make_handler(tool):

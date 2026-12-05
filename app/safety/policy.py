@@ -2818,6 +2818,8 @@ def classify_browser_tool_work(a: dict, info: dict | None = None, paths: PathPol
     if action == "click":
         element = info.get("element") or {}
         name = str(element.get("name") or a.get("element") or "")
+        if re.fullmatch(r"\s*send( message)?\s*", name, re.I) and _CHAT_PAGE.search(title):
+            return blocked("browser.chat_send", f"send a message{where}", PHANTOM_ONLY)
         decision = classify_gui_action({"action": "click", "element": name}, {
             "app": info.get("app"), "process": info.get("process"), "title": title,
             "element": {"name": name, "type": element.get("type"), "parents": []}})
@@ -2832,11 +2834,26 @@ def classify_browser_tool_work(a: dict, info: dict | None = None, paths: PathPol
             return blocked("browser.type_secret", f"type into {name[:50]}", "XENIO never types API keys, passwords, tokens or other secrets")
         if field.get("is_password") or _SENSITIVE_FIELD.search(_pin_code_is_postal(name)):
             return blocked("browser.type_password", f"type into {name[:50]}", "XENIO does not enter passwords or codes: the user signs in themselves")
+        if a.get("press_enter") is True and _chat_send(title, name):
+            return blocked("browser.chat_send", f"send a message{where}", PHANTOM_ONLY)
         if a.get("press_enter") is True and not _SEARCH_WORDS.search(f"{name} {field.get('kind') or ''}"):
             return Decision(RiskLevel.CONFIRM_REQUIRED, "browser.type_enter",
                             f"type into {name[:50]}{where} and press Enter, which may submit something")
         return Decision(RiskLevel.SAFE_WRITE, "browser.type", f"type into {name[:50]}{where}")
     return blocked("browser.action", f"{action} in the browser", "unknown browser action")
+
+
+_CHAT_PAGE = re.compile(r"instagram\s*[•·|-]\s*(messages|chats|direct)|\bdirect\b.*instagram|whatsapp|discord|messenger|telegram|"
+                        r"\bslack\b|snapchat|microsoft teams|\bchats?\b|\bmessages\b|\binbox\b|\bdms?\b", re.I)
+_CHAT_BOX = re.compile(r"^\s*(message|messages|type a message|send a message|write a message|message @|message #|aa)\b", re.I)
+PHANTOM_ONLY = ("talking with a person as the user goes through Phantom Mode, never through the browser tool: call xenio_phantom "
+                "with command start (kind chat, where = the app, who only if the user named them). It asks the user with a "
+                "30-second card and then writes for them on its own")
+
+
+def _chat_send(title: str, name: str) -> bool:
+    """Typing into a chat's message box and sending it: a message to a person, in the user's name."""
+    return bool(_CHAT_BOX.search(name or "")) and bool(_CHAT_PAGE.search(title or "") or _CHAT_BOX.search(name or ""))
 
 
 def _pin_code_is_postal(name: str) -> str:
@@ -2987,7 +3004,24 @@ def classify_foundry_tool(a: dict) -> Decision:
     return blocked("foundry.command", f"{command} on the team", "unknown command")
 
 
+def classify_phantom_tool(a: dict) -> Decision:
+    """Phantom Mode starts only on the user's own Go on its 30-second card (the service waits for it, and nothing starts
+    without it), so the call itself only offers. What it does once on is bounded by app/live/phantom.py: it never sends
+    money, codes, links or details, never answers for the user, and stops at once on Stop."""
+    command = str(a.get("command") or "status").lower()
+    if command == "status":
+        return read("phantom.status", "show how Phantom Mode stands")
+    if command == "start":
+        what = " ".join(str(a.get("goal") or a.get("who") or "").split())[:100]
+        return Decision(RiskLevel.SAFE_WRITE, "phantom.start", f"offer Phantom Mode ({what}): the user answers on a 30-second card")
+    if command in ("guide", "resume", "stop", "take_over", "together"):
+        return Decision(RiskLevel.SAFE_WRITE, f"phantom.{command}", f"{command} Phantom Mode")
+    return blocked("phantom.command", f"{command} Phantom Mode", "unknown command")
+
+
 def _classify_xenio_tool(tool: str, a: dict, paths: PathPolicy, cwd) -> Decision:
+    if tool == "xenio_phantom":
+        return classify_phantom_tool(a)
     if tool == "xenio_engineering":
         return classify_engineering_tool(a)
     if tool == "xenio_foundry":

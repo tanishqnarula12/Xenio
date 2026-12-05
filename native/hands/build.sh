@@ -15,5 +15,10 @@ for candidate in $(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX[0-9]*.s
 done
 [ -n "$sdk" ] || { echo "No macOS SDK matches swiftc $compiler; run: softwareupdate --install -a (or xcode-select --install)" >&2; exit 4; }
 swiftc -O -swift-version 5 -sdk "$sdk" -target "$(uname -m)-apple-macos13.0" "$here/main.swift" "$here/vault.swift" -framework Cocoa -framework WebKit -framework CryptoKit -framework LocalAuthentication -framework Security -framework ApplicationServices -o "$out.tmp"
-codesign --force --sign - "$out.tmp" >/dev/null 2>&1 || true
+# one signing identity for every build, so macOS keeps what you allowed; ad hoc until you make it (bash native/signing.sh)
+identity=""
+security find-certificate -c "XENIO Local Signing" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 && identity="XENIO Local Signing"
+if [ -n "$identity" ] && codesign --force --sign "$identity" "$out.tmp" >/dev/null 2>&1; then :; else
+  codesign --force --sign - "$out.tmp" >/dev/null 2>&1 || true
+fi
 mv "$out.tmp" "$out"

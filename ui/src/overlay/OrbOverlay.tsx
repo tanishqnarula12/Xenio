@@ -5,8 +5,9 @@
 // the orb's chat button) and can open Mission Control from the chat. It never plays audio itself: XENIO's talk engine
 // speaks through the Mac's speaker.
 
-import { ArrowUp, AudioLines, EyeOff, MessageSquare, Mic, MicOff, Music2, Plus, SquarePen, Square, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { ArrowUp, AudioLines, EyeOff, FileText, MessageSquare, Mic, MicOff, Music2, Pause, Play, Plus, SquarePen, Square, Video, X } from "lucide-react";
+import { PhantomBanner, usePhantomShowing } from "../components/Phantom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Approval } from "../api/types";
 import { workingLabel } from "../components/Conversation";
 import { useOrbState } from "../components/useOrbState";
@@ -37,12 +38,17 @@ function savedChatSize() {
   return { w: CHAT_WIDTH, h: CHAT_HEIGHT };
 }
 const ROUTE = /^\/[a-z]+(\/[A-Za-z0-9_-]+)?$/;
+
+function recClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+}
 // the orb on its own, floating like a pet: the orb, and under it a Liquid Glass deck (chat, voice) that opens on hover
 const PET_W = 232;
 const PET_H = 222;
 const PET_ORB = 232; // the drawing: the sphere fills 72% of it, the rest is room for its particles to stream out
 const SPHERE = 0.72;
-const DECK_OPEN = { w: 220, h: 48, r: 24 };
+const DECK_OPEN = { w: 228, h: 48, r: 24 };
 const DECK_SHUT = { w: 40, h: 6, r: 3 };
 const DECK_TOP = 166; // right under the sphere, as close as the owl's
 const COMPOSE_W = 340; // the glass chat pill under the orb
@@ -154,7 +160,31 @@ export function OrbOverlay() {
   const active = chatting || choosing || ((busy || recent) && seq > dismissedSeq);
   const [away, setAway] = useState(false);  // XENIO's own window is out of sight
   const [petHidden, setPetHidden] = useState(false);  // the person hid the orb: it stays hidden until summoned, or the window goes away again
-  const visible = active || mode === "always" || (away && !petHidden);
+  const phantomOn = usePhantomShowing();  // Phantom Mode's offer, or it at work: the orb stays to show it, and its Stop
+  // a meeting being captured: the orb stays up with the REC badge and its controls, the whole time (never hidden)
+  const meeting = useAppState((s) => s.assistant?.meeting ?? null);
+  const meetingLive = !!meeting && ["starting", "capturing", "paused", "reconnecting"].includes(meeting.state);
+  const [askMeeting, setAskMeeting] = useState(false);  // "Start meeting notes?": one more tap, after telling everyone
+  const recRef = useRef<HTMLDivElement>(null);
+  const captionsRef = useRef<HTMLDivElement>(null);
+  // live captions under the orb: the meeting's last lines as they are said (measured: the words were only on the Meetings
+  // page, and the user could not tell anything was happening)
+  const meetingLines = useAppState((s) => s.meeting);
+  const captions = useMemo(() => (meetingLive && meetingLines.id === meeting?.session ? Object.values(meetingLines.lines) : [])
+    .sort((a, b) => a.start_ms - b.start_ms || a.seq - b.seq).slice(-3), [meetingLines, meetingLive, meeting?.session]);
+  const meetingTopic = meetingLive && meetingLines.id === meeting?.session
+    ? Object.values(meetingLines.items).filter((i) => i.kind === "topic" && i.status === "current").at(-1)?.title ?? "" : "";
+  // the offer at the notch too, with Go and Not now: measured, a card only by the orb ran out unseen while the user was in Instagram
+  const phantomOffer = useAppState((s) => s.assistant?.phantom?.offer ?? null);
+  useEffect(() => {
+    if (!phantomOffer) {
+      post({ type: "phantomOffer", hide: true });
+      return;
+    }
+    const who = phantomOffer.kind === "chat" ? `chat with ${phantomOffer.who || "this chat"} on ${phantomOffer.where}` : "work on its own";
+    post({ type: "phantomOffer", id: phantomOffer.id, text: `Phantom Mode? ${who}`, seconds: Math.max(0, phantomOffer.expires_at - Date.now() / 1000) });
+  }, [phantomOffer?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const visible = active || mode === "always" || (away && !petHidden) || phantomOn || meetingLive;
   // the orb on its own: summoned, or resting when it is always shown. While XENIO works it is the card with the caption
   // the orb on its own: summoned; or XENIO's window is minimized, closed or hidden (then it stays, in its current phase,
   // until hidden); or resting when it is always shown. A question waiting for a yes needs the card and its buttons
@@ -219,7 +249,10 @@ export function OrbOverlay() {
   }, [conversation.length, threadFrom]);
   const thread = threadFrom < 0 ? [] : conversation.slice(threadFrom).filter((m) => m.role === "user" || m.role === "assistant");
   // the orb answering without the pill open (a spoken request): the same thread shows under it, then tucks away
-  const talking = pet && !composing && (thread.length > 0 || Boolean(streaming?.text)) && (working || recent || Date.now() - threadSeen < LINGER_MS);
+  const showPhantom = pet && !composing && phantomOn;
+  const showCaptions = pet && !composing && !showPhantom && meetingLive && !hovered;
+  const talking = pet && !composing && !showPhantom && !showCaptions && (thread.length > 0 || Boolean(streaming?.text)) && (working || recent || Date.now() - threadSeen < LINGER_MS);
+  const phantomRef = useRef<HTMLDivElement>(null);
   // idle for a long while: the orb plays on its own (never while working, in music mode, or with the deck or pill open)
   const [idle, setIdle] = useState(false);
   useEffect(() => {
@@ -238,8 +271,8 @@ export function OrbOverlay() {
       sizeSent.current = "";
       return;
     }
-    const width = chatting ? chatSize.w : pet && (composing || talking) ? COMPOSE_W : pet ? PET_W : choosing ? CHOICE_WIDTH : active ? WIDTH : COLLAPSED;
-    const height = chatting ? chatSize.h : pet && (composing || talking) ? Math.ceil(box.current?.scrollHeight ?? PET_H) : pet ? PET_H
+    const width = chatting ? chatSize.w : pet && (composing || talking || showPhantom || showCaptions) ? COMPOSE_W : pet ? PET_W : choosing ? CHOICE_WIDTH : active ? WIDTH : COLLAPSED;
+    const height = chatting ? chatSize.h : pet && (composing || talking || showPhantom || showCaptions) ? Math.ceil(box.current?.scrollHeight ?? PET_H) : pet ? PET_H
       : active ? Math.max(COLLAPSED, Math.ceil(box.current?.scrollHeight ?? COLLAPSED)) : COLLAPSED;
     if (pet && lastWidth.current && width !== lastWidth.current) widthJumped.current = true;
     lastWidth.current = width;
@@ -289,15 +322,23 @@ export function OrbOverlay() {
     } else if (composing) {
       of(pillRef.current, 26);  // first: the deck's glass becomes the pill, the preview's fades in
       of(previewRef.current, 18);
+      of(phantomRef.current, 20);
+    } else if (showPhantom) {
+      of(phantomRef.current, 20);
+    } else if (showCaptions) {
+      of(recRef.current, 15);
+      of(captionsRef.current, 18);
     } else if (talking) {
       of(previewRef.current, 18);
     } else if (deckOpen) {
       shapes.push({ x: (PET_W - DECK_OPEN.w) / 2, y: DECK_TOP, w: DECK_OPEN.w, h: DECK_OPEN.h, r: DECK_OPEN.r });
+      of(recRef.current, 15);
     } else if (working && phaseRef.current) {
       const w = phaseRef.current.offsetWidth + 26;
       shapes.push({ x: (PET_W - w) / 2, y: DECK_TOP + 10, w, h: 28, r: 14 });
     } else {
       shapes.push({ x: (PET_W - DECK_SHUT.w) / 2, y: DECK_TOP + (DECK_OPEN.h - DECK_SHUT.h) / 2, w: DECK_SHUT.w, h: DECK_SHUT.h, r: DECK_SHUT.r });
+      of(recRef.current, 15);
     }
     const key = JSON.stringify(shapes);
     const instant = widthJumped.current;  // the window just changed width: the glass moves with the page, not after it
@@ -393,6 +434,11 @@ export function OrbOverlay() {
         ? "XENIO Orb needs Screen & System Audio Recording (System Settings › Privacy & Security) to hear what the Mac plays." : message.error });
     } else if (message.type === "moved") {
       movers.current.forEach((handler) => handler(message.dx, message.dy));
+    } else if (message.type === "phantomAnswer") {  // Go / Not now on the island at the notch
+      void app.api.phantomAnswer(message.id, message.go).catch((error: unknown) =>
+        app.store.notify({ tone: "danger", title: "Phantom Mode", message: error instanceof Error ? error.message : String(error) }));
+    } else if (message.type === "stopWork") {  // Stop on the notch's island while XENIO works: the same as the orb's own Stop
+      void app.cancel();
     } else if (message.type === "resized") {  // dragged by the corner grip; kept for next time
       const next = clampChat(message.width, message.height);
       setChatSize((was) => (was.w === next.w && was.h === next.h ? was : next));
@@ -440,6 +486,12 @@ export function OrbOverlay() {
     }
   };
   const toggleMusic = () => post({ type: "music", on: !music });
+  const openMeeting = () => openApp("/meetings");
+  const meetingAct = (action: "start" | "pause" | "resume" | "stop") => {
+    setAskMeeting(false);
+    void app.api.meetingCapture(action, action === "start" ? { mic: true } : {}).catch((error: unknown) =>
+      app.store.notify({ tone: "danger", title: "Meeting notes", message: error instanceof Error ? error.message : String(error) }));
+  };
   const close = () => {
     if (music) post({ type: "music", on: false });  // hidden: nothing to move, so nothing to listen to
     setChoosingAt(0);
@@ -471,7 +523,7 @@ export function OrbOverlay() {
   if (pet) {
     const lines = thread.slice(-THREAD_LINES);
     const asked = lines.length > 0 || Boolean(streaming?.text);
-    const hint = listening ? "Listening…" : working ? orb.label : composing ? "Open the chat" : "Continue here";
+    const hint = listening ? "Listening…" : working ? "Esc or Stop at the top to stop it" : composing ? "Open the chat" : "Continue here";
     const send = () => {
       const text = draft.trim();
       if (!text) {
@@ -488,22 +540,45 @@ export function OrbOverlay() {
         <span className={`pet__thread ${lines.length >= 3 || lines.reduce((n, m) => n + m.text.length, 0) > 220 ? "pet__thread--long" : ""}`}>
           {lines.map((m) => <span key={m.id} className={`pet__line pet__line--${m.role}`}>{m.text}</span>)}
           {streaming?.text ? <span className="pet__line pet__line--assistant">{streaming.text}</span>
-            : working && lines.at(-1)?.role !== "assistant" ? <span className="pet__line pet__line--assistant pet__line--wait">{workingLabel([], false)}…</span> : null}
+            : working && lines.at(-1)?.role !== "assistant" ? <span className="pet__line pet__line--assistant pet__line--wait">{orb.label || workingLabel([], false)}…</span> : null}
         </span>
         <span className="pet__preview-hint">{hint}</span>
       </button>
     );
     return (
-      <div className={`pet ${composing || talking ? "pet--compose" : ""} ${talking ? "pet--talking" : ""} ${entering ? "pet--entering" : ""} ${leaving ? "pet--leaving" : ""} ${deckOpen ? "pet--open" : ""} ${inHelper() ? "pet--native" : ""}`} ref={box}
+      <div className={`pet ${composing || talking || showPhantom || showCaptions ? "pet--compose" : ""} ${showCaptions ? "pet--captions" : ""} ${talking ? "pet--talking" : ""} ${entering ? "pet--entering" : ""} ${leaving ? "pet--leaving" : ""} ${deckOpen ? "pet--open" : ""} ${inHelper() ? "pet--native" : ""}`} ref={box}
         onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
         <div className="pet__orb" aria-hidden="false">
           <Orb state={orb.state} label={orb.label} size={PET_ORB} detail="low" reducedMotion={reduced} level={orb.level ?? (music ? musicSource : null)}
             agents={orb.agents} moves={moves} beats={beats} vivid scale={SPHERE} idle={idle} />
           <span className="pet__hit" onPointerDown={onDown} onPointerUp={onUp} title="Drag to move · click to talk" />
         </div>
+        {(meetingLive || askMeeting) && (
+          <div className={`pet__rec ${meeting?.state === "paused" ? "pet__rec--paused" : ""} ${askMeeting && !meetingLive ? "pet__rec--ask" : ""}`}
+            ref={recRef} role="group" aria-label="Meeting notes">
+            {meetingLive ? (
+              <>
+                <span className="pet__rec-dot" aria-hidden="true" />
+                <span className="pet__rec-label">{meeting?.state === "paused" ? "PAUSED" : meeting?.state === "capturing" ? "REC" : "…"}</span>
+                <span className="pet__rec-time">{recClock(meeting?.seconds ?? 0)}</span>
+                {meeting?.state === "paused"
+                  ? <button type="button" className="pet__rec-btn" onClick={() => meetingAct("resume")} aria-label="Resume the meeting notes" title="Resume"><Play size={13} aria-hidden="true" /></button>
+                  : <button type="button" className="pet__rec-btn" onClick={() => meetingAct("pause")} aria-label="Pause the meeting notes" title="Pause: nothing is taken"><Pause size={13} aria-hidden="true" /></button>}
+                <button type="button" className="pet__rec-btn" onClick={() => meetingAct("stop")} aria-label="Stop the meeting notes" title="Stop"><Square size={12} aria-hidden="true" /></button>
+                <button type="button" className="pet__rec-btn" onClick={openMeeting} aria-label="Open the meeting notes" title="The live notes"><FileText size={13} aria-hidden="true" /></button>
+              </>
+            ) : (
+              <>
+                <span className="pet__rec-ask" title="Tell the people in the meeting that XENIO transcribes it">Told everyone?</span>
+                <button type="button" className="pet__rec-btn pet__rec-btn--go" onClick={() => meetingAct("start")} aria-label="Start meeting notes">Start</button>
+                <button type="button" className="pet__rec-btn" onClick={() => setAskMeeting(false)} aria-label="Not now" title="Not now"><X size={13} aria-hidden="true" /></button>
+              </>
+            )}
+          </div>
+        )}
         {composing ? (
           <>
-            {asked && preview(openChat, "Open the whole chat")}
+            {phantomOn ? <PhantomBanner boxRef={phantomRef} /> : asked && preview(openChat, "Open the whole chat")}
             <form className={`pet__pill ${nudged ? "is-nudged" : ""}`} ref={pillRef} aria-label="Ask XENIO"
               onSubmit={(e) => { e.preventDefault(); send(); }}>
               <button type="button" className="pet__pill-btn" onClick={openChat} aria-label="Open the whole chat" title="The whole chat: files, history">
@@ -516,6 +591,17 @@ export function OrbOverlay() {
               </button>
             </form>
           </>
+        ) : showPhantom ? <PhantomBanner boxRef={phantomRef} /> : showCaptions ? (
+          <div className="pet__captions" ref={captionsRef} role="log" aria-live="polite" aria-label="Live meeting captions">
+            {meetingTopic && <span className="pet__caption pet__caption--topic">Now: {meetingTopic}</span>}
+            {captions.length === 0
+              ? <span className="pet__caption pet__caption--wait">{meeting?.state === "paused" ? "Paused: nothing is being taken" : "Listening to the meeting…"}</span>
+              : captions.map((l) => (
+                <span key={l.id} className={`pet__caption ${l.final ? "" : "pet__caption--partial"}`}>
+                  <i className={`pet__caption-who pet__caption-who--${l.source}`}>{l.speaker}</i> {l.text.length > 160 ? `…${l.text.slice(-160)}` : l.text}
+                </span>
+              ))}
+          </div>
         ) : talking ? preview(compose, "Continue here") : (
           <div className="pet__deck" role="group" aria-label="Talk to XENIO" style={{ top: DECK_TOP }}
             onFocus={() => hover(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) hover(false); }}>
@@ -524,17 +610,19 @@ export function OrbOverlay() {
             <button type="button" className="pet__btn" onClick={compose} aria-label="Chat" title="Chat" tabIndex={deckOpen ? 0 : -1}>
               <SquarePen size={19} aria-hidden="true" />
             </button>
-            <span className="pet__divider" aria-hidden="true" />
             <button type="button" className="pet__btn" onClick={talk} disabled={!engine} aria-label="Voice" tabIndex={deckOpen ? 0 : -1}
               title={engine ? "Talk to XENIO" : "XENIO's microphone is not in use: open Chat and use its microphone"}>
               <AudioLines size={19} aria-hidden="true" />
             </button>
-            <span className="pet__divider" aria-hidden="true" />
             <button type="button" className={`pet__btn ${music ? "pet__btn--on" : ""}`} onClick={toggleMusic} aria-pressed={music} aria-label="Music mode"
               title={music ? "Music mode: on (the orb moves with what your Mac plays)" : "Music mode: the orb moves with what your Mac plays"} tabIndex={deckOpen ? 0 : -1}>
               <Music2 size={18} aria-hidden="true" />
             </button>
-            <span className="pet__divider" aria-hidden="true" />
+            <button type="button" className={`pet__btn ${meetingLive ? "pet__btn--rec" : ""}`} onClick={meetingLive ? openMeeting : () => setAskMeeting(true)}
+              aria-label={meetingLive ? "The live meeting's notes" : "Meeting notes"} tabIndex={deckOpen ? 0 : -1}
+              title={meetingLive ? "The live meeting's notes" : "Take notes of the meeting you are in"}>
+              <Video size={18} aria-hidden="true" />
+            </button>
             <button type="button" className="pet__btn" onClick={close} aria-label="Hide the orb" title="Hide" tabIndex={deckOpen ? 0 : -1}>
               <EyeOff size={18} aria-hidden="true" />
             </button>
@@ -589,6 +677,7 @@ export function OrbOverlay() {
             </div>
           </div>
           <p className="ov-caption">{caption}</p>
+          <PhantomBanner />
           {approvals.slice(0, 1).map((a) => <OverlayApproval key={a.id} approval={a} />)}
           {approvals.length > 1 && <p className="ov-more">and {approvals.length - 1} more question{approvals.length > 2 ? "s" : ""} in XENIO</p>}
         </div>

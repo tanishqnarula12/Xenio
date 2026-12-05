@@ -57,6 +57,43 @@ export class FakeApi implements XenioApi {
   async foundryFile(): Promise<ArrayBuffer> { return new ArrayBuffer(0); }
   chat = vi.fn(async (_text: string, _via: "text" | "voice", _quiet?: boolean) => ({ turn: "t1" }));
   cancel = vi.fn(async () => ({ cancelled: true }));
+  phantomAnswer = vi.fn(async (_id: string, go: boolean) => ({ ok: true, go }));
+  phantomStop = vi.fn(async () => ({ stopped: true }));
+  phantomChoose = vi.fn(async (_choice: string) => ({ ok: true }));
+  auraDemo = vi.fn(async () => ({ ok: true, seconds: 8 }));
+  meetingTeam = vi.fn(async (_meeting: string, ask: string, specialist = "") => ({ job: { id: "job-1", kind: "job" as const, status: "queued", evidence: [], version: 1, ask, specialist } }));
+  meetingApprove = vi.fn(async (_meeting: string, id: string, yes: boolean) => ({ item: { id, kind: "approval" as const, status: yes ? "done" : "declined", evidence: [], version: 3 } }));
+  meetingCommand = vi.fn(async (_meeting: string, text: string) => ({ kind: "answer", reply: `answer to ${text}` }));
+  meetingEdit = vi.fn(async (_meeting: string, id: string, changes: Record<string, string | null>) => ({ item: { id, kind: "note" as const, status: "discussion", evidence: [], version: 2, edited_by: "user", ...changes } }));
+  meetingRename = vi.fn(async (meeting: string, title: string) => ({ meeting: { id: meeting, title } }));
+  meetingJob = vi.fn(async (_meeting: string, id: string, action: string) => ({ job: { id, kind: "job" as const, status: action === "resume" ? "queued" : action === "pause" ? "paused" : "cancelled", evidence: [], version: 4 } }));
+  meetingEvents = vi.fn(async (meeting: string, _since?: number) => ({ meeting, events: [] as import("../api/types").MeetingEvent[] }));
+  board: import("../pages/Whiteboard").BoardState = { meeting: "p1", items: [], version: 0, history: [], miro: { connected: false, linked: false, url: "", name: "", error: "", sent: 0, failed: 0 } };
+  meetingBoard = vi.fn(async (meeting: string) => ({ ...this.board, meeting }));
+  meetingBoardOp = vi.fn(async (_meeting: string, _op: string, item: Record<string, unknown>, _base?: number) => ({ item }));
+  meetingBoardRestore = vi.fn(async (_meeting: string, _seq: number) => ({ changed: 1 }));
+  meetingBoardMiro = vi.fn(async (meeting: string, _body: Record<string, unknown>) => ({ ...this.board, meeting, miro: { connected: true, linked: true, url: "https://miro.com/app/board/uXjVBoard=/", name: "Planning", error: "", sent: 3, failed: 0 } }));
+  participation: import("../api/types").Participation = { mode: "silent", level: "medium", notify: "important", private_voice: false, public_voice: false,
+    wake: "voice", quiet_until: 0, kinds: { questions: true, owners: true, contradictions: true, context: true, deadlines: true, research: true, agenda: true, risks: true, watch: true }, watch: [], agenda: [] };
+  meetingParticipation = vi.fn(async (meeting: string) => ({ meeting, settings: this.participation, supported: { public_voice: false, public_voice_why: "XENIO has no way to speak into a meeting on this Mac", private_voice: true } }));
+  meetingParticipationSet = vi.fn(async (meeting: string, changes: Partial<import("../api/types").Participation>, _asDefault?: boolean) => {
+    this.participation = { ...this.participation, ...changes };
+    return { meeting, settings: this.participation, supported: { public_voice: false, public_voice_why: "XENIO has no way to speak into a meeting on this Mac", private_voice: true } };
+  });
+  meetingNudge = vi.fn(async (_meeting: string, id: string) => ({ item: { id, kind: "nudge" as const, status: "dismissed", evidence: [], version: 2 } }));
+  meetingUpcoming = vi.fn(async (_fresh?: boolean) => ({ connected: false, why: "Google Calendar is not set up in this XENIO", events: [] as import("../api/types").UpcomingEvent[] }));
+  meetingBriefing = vi.fn(async (_event: string, _fresh?: boolean): Promise<import("../api/types").Briefing> => { throw new Error("no briefing in this test"); });
+  catalog: import("../api/types").ModelCatalog = { current: "openrouter:nvidia/nemotron-3.5-super-vl:free", in_use: "openrouter:nvidia/nemotron-3.5-super-vl:free", listed_at: 1,
+    measured: [{ id: "openrouter:nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super (free)", provider: "OpenRouter", seconds: 2.5, free: true, expires: true, note: "" },
+               { id: "custom:nabh:deepseek-v4-pro", label: "DeepSeek V4 Pro", provider: "Nabh", seconds: 5, free: false, expires: false, note: "" }],
+    more: [{ id: "openrouter:acme/new:free", label: "New thing", provider: "OpenRouter", seconds: null, free: true, expires: true, note: "not measured here" }] };
+  models = vi.fn(async () => this.catalog);
+  chooseModel = vi.fn(async (model: string) => { this.catalog = { ...this.catalog, current: model, in_use: model }; return this.catalog; });
+  meetingList = vi.fn(async () => ({ meetings: [] as import("../api/types").MeetingSummary[], live: "" }));
+  meetingTranscript = vi.fn(async (_meeting?: string) => ({ meeting: null as { id: string; title: string } | null, lines: [] as import("../api/types").MeetingLine[], items: [] as import("../api/types").MeetingItem[] }));
+  meetingCapture = vi.fn(async (action: string) => ({ session: "m1", state: action === "start" ? "starting" : action === "pause" ? "paused" : action === "stop" ? "stopped" : "capturing",
+    app: "", error: "", seconds: 0, started: null, sources: { meeting: { chunks: 0, seconds: 0, level: 0, gaps: 0, dropped: 0, fresh: false },
+      mic: { chunks: 0, seconds: 0, level: 0, gaps: 0, dropped: 0, fresh: false } } }) as unknown as import("../api/types").MeetingCapture);
   newConversation = vi.fn(async () => ({ ok: true }));
   chats = vi.fn(async (_query: string, _signal?: AbortSignal) => ({ chats: [] as import("../api/types").ChatSummary[], current: null as string | null }));
   changeChat = vi.fn(async (_id: string, _action: "open" | "delete") => ({ ok: true }));

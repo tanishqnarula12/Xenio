@@ -1,4 +1,6 @@
+import { ModelPicker } from "./ModelPicker";
 import { ArrowUp, Check, Copy, FileText, Mic, MicOff, Paperclip, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Message, ToolActivity, UploadedFile } from "../api/types";
 import { ImageCard } from "../images/ImageCard";
@@ -281,9 +283,11 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
 
   const hint = !connected ? "XENIO is not connected; your message cannot be sent yet."
     : paused ? "XENIO is paused. Resume it to send."
-    : busy ? "XENIO is answering. Stop it, or wait for the answer." : null;
+    : busy ? "XENIO is working: what you send now guides it as it goes." : null;
 
   return (
+    <>
+    <PhantomBanner />
     <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); } }} onDragLeave={() => setDropping(false)} onDrop={onDrop}>
       {voiceError && <p className="voice-error" role="alert">{voiceError}</p>}
@@ -327,6 +331,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
           </button>
         )}
       </div>
+      <div className="composer__footrow"><ModelPicker />
       <p className="meta composer__foot">
         {listening ? "Listening… stop talking to send, or press the microphone again."
           : transcribing ? "Turning your words into text…"
@@ -334,7 +339,8 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
           : idleHint ? idleHint
           : wakePhrase ? <>Say <strong>“{wakePhrase}”</strong> or press the microphone to talk{speakReplies ? " \u00b7 replies are spoken" : ""}</>
           : speakReplies ? <><Volume2 size={13} aria-hidden="true" /> Replies are spoken aloud</> : "Enter to send, Shift+Enter for a new line"}
-      </p>
+      </p></div>
     </form>
+    </>
   );
 }

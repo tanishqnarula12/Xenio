@@ -1,0 +1,10 @@
+#!/bin/sh
+# XENIO from the terminal. `xenio code ...` is XENIO Code; anything else goes to XENIO itself (python -m app.main).
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+PY="$HERE/.venv/bin/python"
+if [ "$1" = "code" ]; then
+  shift
+  cd_target="$PWD"
+  exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.code --cwd "$cd_target" "$@"
+fi
+exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.main "$@"

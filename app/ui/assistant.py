@@ -65,6 +65,8 @@ class AssistantState:
     voice: str = ""  # the talk engine: listening | transcribing | speaking ("" = not using the mic or speaker)
     voice_since: float = 0.0  # when that phase began (epoch ms): the orb measures how fast it appeared
     action: dict | None = None  # what XENIO's hands are doing inside the running tool (looking, acting, verifying...)
+    phantom: dict | None = None  # Phantom Mode: its 30-second offer, or the session running (app/live/phantom.py)
+    meeting: dict | None = None  # a meeting being captured: its state, time and sources (app/meetings/capture.py)
     running: dict = field(default_factory=dict)  # the tool calls under way in this turn: id -> (name, phase)
     clock: object = time.monotonic
 
@@ -97,7 +99,8 @@ class AssistantState:
         return {"state": self.derive(), "connection": self.connection, "paused": self.paused,
                 "approvals": self.approvals, "turn": self.turn, "tool": self.tool or None,
                 "error": self.error or None, "background": dict(self.background), "voice": self.voice or None,
-                "voice_since": int(self.voice_since) or None, "action": self.action}
+                "voice_since": int(self.voice_since) or None, "action": self.action, "phantom": self.phantom,
+                "meeting": self.meeting}
 
     # ---- transitions (each returns nothing; the controller publishes the new snapshot) -------------------------
 

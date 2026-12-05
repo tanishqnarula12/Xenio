@@ -1516,6 +1516,45 @@ class AX:
         return {"focused": bool(focused), "accepted": bool(accepted), "value": got if isinstance(got, str) else None,
                 "ms": int((time.monotonic() - started) * 1000)}
 
+    _NOT_PRESSED = ("AXWebArea", "AXWindow", "AXApplication", "AXScrollArea", "AXSplitGroup", "AXSplitter", "AXMenuBar", "AXToolbar")
+
+    def _offers_press(self, el) -> bool:
+        """It says it can be pressed (unknown counts as no: a guess here would press the wrong thing)."""
+        out = _P()
+        if self.L.ax.AXUIElementCopyActionNames(el, ctypes.byref(out)) != AX_OK or not out:
+            return False
+        try:
+            return "AXPress" in (self.L.to_py(out.value) or [])
+        finally:
+            self.L.release(out.value)
+
+    def press_at(self, x: float, y: float, climb: int = 4) -> dict:
+        """The control under a point on the screen, pressed the way VoiceOver does: the mouse does not move and the user's
+        cursor stays theirs. The thing under the point (a word in a link, an icon in a button) or the nearest of up to
+        ``climb`` enclosing elements that says it can be pressed; never a whole page or window."""
+        out = _P()
+        if self.L.ax.AXUIElementCopyElementAtPosition(self.system, float(x), float(y), ctypes.byref(out)) != AX_OK or not out:
+            return {"pressed": False, "found": False}
+        held = [out.value]
+        try:
+            el = out.value
+            for _ in range(climb + 1):
+                role = self.get(el, "AXRole")
+                if role in self._NOT_PRESSED:
+                    break
+                if self._offers_press(el):
+                    info = self.describe(self.get_many(el, self._names, _NODE_ATTRS))
+                    return {"pressed": bool(self.act(el, "AXPress")), "found": True, "name": info.get("name"), "type": info.get("type")}
+                parent = self.copy(el, "AXParent")
+                if not parent:
+                    break
+                held.append(parent)
+                el = parent
+            return {"pressed": False, "found": True}
+        finally:
+            for h in held:
+                self.L.release(h)
+
     def _can_press(self, el) -> bool:
         out = _P()
         if self.L.ax.AXUIElementCopyActionNames(el, ctypes.byref(out)) != AX_OK or not out:
@@ -1850,6 +1889,8 @@ def _handle(ax: AX, cmd: str, a: dict):
             raise MacError(str(exc)) from None
     if cmd == "background_press":
         return ax.background_press(int(a["id"]), str(a.get("name") or ""))
+    if cmd == "press_at":
+        return ax.press_at(float(a["x"]), float(a["y"]))
     if cmd == "background_fill":
         return ax.background_fill(int(a["id"]), str(a.get("name") or ""), str(a.get("text") or ""))
     if cmd == "background_read":

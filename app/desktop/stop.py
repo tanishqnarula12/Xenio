@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 STOP_FILE = "gui_stop"
+PERMIT_FILE = "work_permit.json"  # XENIO is working on a request of the user's right now (see grant_work)
 VK_ESCAPE = 0x1B
 
 
@@ -103,3 +104,51 @@ class EscWatcher:
                 return False
 
         return _Pause()
+
+
+# ---- the work permit: XENIO's hands act only inside a request the user started ---------------------------------------
+#
+# Measured 2026-11-21: Stop ended Phantom Mode but the model's step went on clicking; and when XENIO was opened again,
+# Hermes picked its unfinished step back up by itself and typed "flipkart" into the browser with nobody asking. XENIO now
+# writes this permit while it runs a request (typed, said, or a Phantom Mode step) and removes it when the request ends;
+# inside Hermes the guard refuses every screen, mouse, keyboard, browser and form action without a live one.
+
+
+def grant_work(turn: str = "", folder: Path | None = None) -> None:
+    import json
+
+    path = (folder or _data_dir()) / PERMIT_FILE
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(PERMIT_FILE + ".tmp")
+        tmp.write_text(json.dumps({"pid": os.getpid(), "turn": str(turn)[:40], "since": time.time()}), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def end_work(folder: Path | None = None) -> None:
+    try:
+        ((folder or _data_dir()) / PERMIT_FILE).unlink()
+    except OSError:
+        pass
+
+
+def work_permitted(folder: Path | None = None) -> bool:
+    """A request of the user's is running in a XENIO that is alive. A permit left by a XENIO that crashed counts for nothing."""
+    import json
+
+    try:
+        permit = json.loads(((folder or _data_dir()) / PERMIT_FILE).read_text(encoding="utf-8"))
+        pid = int(permit.get("pid") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True  # alive, another user's signals aside
+    except OSError:
+        return False
+    return True

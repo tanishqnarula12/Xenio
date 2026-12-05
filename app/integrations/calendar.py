@@ -157,6 +157,34 @@ class CalendarIntegration(Integration):
                 "events": [e.to_dict() for e in events], "summary": busy_summary(events, start, end),
                 **({"skipped_malformed": skipped} if skipped else {})}
 
+    def meetings_ahead(self, hours: float = 24.0, now: datetime | None = None, limit: int = 15) -> list[dict]:
+        """Coming meetings with what a briefing needs: who is invited (as the invite says, never guessed), the Meet link,
+        the description. Only events with other people or a video call; titles and descriptions are untrusted content."""
+        state = self.auth_state()
+        if not state.connected:
+            raise IntegrationError(state.setup or state.detail)
+        start = _local(now)
+        data = self.client.get(EVENTS_URL, {"timeMin": start.isoformat(), "timeMax": (start + timedelta(hours=hours)).isoformat(),
+                                            "singleEvents": "true", "orderBy": "startTime", "maxResults": max(1, min(limit, 50))})
+        out = []
+        for item in data.get("items") if isinstance(data.get("items"), list) else []:
+            event = _parse_event(item)
+            if event is None or event.all_day:
+                continue
+            people = [{"name": clip(a.get("displayName"), 80), "email": clip(a.get("email"), 120),
+                       "response": str(a.get("responseStatus") or ""), "organizer": bool(a.get("organizer")), "you": bool(a.get("self"))}
+                      for a in (item.get("attendees") or []) if isinstance(a, dict) and not a.get("resource")]
+            meet = str(item.get("hangoutLink") or "")
+            for entry in ((item.get("conferenceData") or {}).get("entryPoints") or []):
+                if isinstance(entry, dict) and entry.get("entryPointType") == "video" and not meet:
+                    meet = str(entry.get("uri") or "")
+            if not meet and not [p for p in people if not p["you"]]:
+                continue  # time blocked for yourself, not a meeting
+            out.append({"id": event.id, "series": str(item.get("recurringEventId") or ""), "title": event.title, "start": event.start,
+                        "end": event.end, "attendees": people, "organizer": event.organizer, "meet": meet, "link": event.link,
+                        "description": clip(item.get("description"), 1500), "updated": str(item.get("updated") or "")})
+        return out
+
     def create_event(self, title: str, start: str, end: str, location: str = "", description: str = "") -> dict:
         state = self.auth_state()
         if not state.connected:

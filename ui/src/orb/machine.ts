@@ -109,6 +109,7 @@ function hands(assistant: AssistantSnapshot | null): StateCopy | null {
   if (!a) return null;
   const steps = a.step && a.total ? ` (step ${a.step} of ${a.total})` : "";
   const doing = a.action ? ACTION_WORDS[a.action] ?? "working" : "working";
+  if (a.say && (a.state === "acting" || a.state === "looking")) return { label: a.say, sentence: `${a.say}${steps}.` };
   switch (a.state) {
     case "looking": return { label: "Reading the screen", sentence: "Reading what is on your screen." };
     case "acting": return { label: "Acting", sentence: `Acting: ${doing}${steps}.` };

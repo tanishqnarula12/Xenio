@@ -363,6 +363,35 @@ class SafariScript:
         self._by_session[session] = found[0]
         return found[0]
 
+    def adopt_site(self, session: str, host: str) -> tuple[int, int]:
+        """The CEO's own open tab on a site (web.whatsapp.com), by its address: exactly one may fit. Read where it is."""
+        want = host.lower().strip()
+        tabs = [(w["id"], i + 1, url.lower(), w["in_front"]) for w in self.tabs()["_all"] for i, url in enumerate(w["urls"])
+                if url.lower().split("://", 1)[-1].split("/", 1)[0] == want]
+        if len(tabs) > 1:  # several: the one open on a chat, then the one in the front window (measured: 2 Instagram tabs)
+            chats = [t for t in tabs if any(p in t[2] for p in ("/direct/", "/t/", "/channels/", "/messages", "/chat", "/im/"))]
+            tabs = chats or tabs
+            if len(tabs) > 1:
+                tabs = [t for t in tabs if t[3]] or tabs
+        found = [(t[0], t[1]) for t in tabs]
+        if len(found) != 1:
+            raise DesktopError(f"{len(found)} Safari tabs are open on {host}: close the extra ones" if found
+                               else f"no Safari tab is open on {host}")
+        self._by_session[session] = found[0]
+        return found[0]
+
+    def run_script(self, session: str, script: str, cmd: dict) -> dict:
+        """One of XENIO's own page scripts (written in this repository, never by a model or a page) in the session's tab.
+        Its command arrives as a JSON literal, never as code."""
+        self._unlocked()
+        wid, tab = self._where(session)
+        out = self._osa(_RUN, str(wid), str(tab), script.replace("__ARGS__", json.dumps(cmd, ensure_ascii=True)))
+        try:
+            answer = json.loads(out or "{}")
+        except ValueError:
+            raise DesktopError("the page answered with something that could not be read") from None
+        return answer if isinstance(answer, dict) else {}
+
     def switch(self, args: dict, session: str = "") -> dict:
         """Another tab of the same window, by part of its title. Read where it is, without bringing it to the front."""
         wid, _ = self._where(session)

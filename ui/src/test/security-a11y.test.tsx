@@ -70,7 +70,8 @@ describe("accessibility", () => {
     await renderApp(new FakeApi(), "warroom");
     const nav = screen.getByRole("navigation", { name: "Mission Control" });
     expect(screen.getByRole("link", { name: "War Room" })).toHaveAttribute("aria-current", "page");
-    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(16); // wordmark + 15 pages (Agents moved into the War Room)
+    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(17); // wordmark + 16 pages (Agents moved into the War Room; Meetings added)
+    expect(screen.getByRole("link", { name: "Meetings" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
     expect(nav.querySelector(".wordmark svg")).not.toBeNull(); // XENIO's X
   });

@@ -22,6 +22,13 @@ export interface AppState {
   conversation: Message[];
   /** the state of each picture, as XENIO reports it */
   images: Record<string, import("../api/types").ImageJob>;
+  /** the live meeting's transcript lines, by id (a partial is replaced by its final), and its gaps */
+  /** the last event about a meeting other than the live one (a past meeting's team work): its page refetches on it */
+  meetingTouched: string;
+  /** the model changed (you, or XENIO after one stopped working): the picker reads it again */
+  modelChanged: string;
+  meeting: { id: string; lines: Record<string, import("../api/types").MeetingLine>; gaps: number; unavailable: string;
+    items: Record<string, import("../api/types").MeetingItem>; intelError: string };
   streaming: { turn: string; text: string } | null;
   tools: ToolActivity[];
   approvals: Approval[];
@@ -35,7 +42,7 @@ export interface AppState {
 }
 
 export const initialState: AppState = {
-  stream: "connecting", snapshot: null, assistant: null, conversation: [], images: {}, streaming: null, tools: [], approvals: [],
+  stream: "connecting", snapshot: null, assistant: null, conversation: [], images: {}, meeting: { id: "", lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" }, meetingTouched: "", modelChanged: "", streaming: null, tools: [], approvals: [],
   voice: IDLE_VOICE, voiceError: null, notices: [], settings: null,
   revision: { runs: 0, tasks: 0, approvals: 0, activity: 0, schedules: 0, health: 0, agents: 0, memory: 0, profile: 0, learning: 0, skills: 0, chats: 0, foundry: 0 },
   loadError: null,
@@ -71,6 +78,15 @@ export class Store {
     return { revision };
   }
 
+  /** the lines said so far (after a reload or opening the page mid-meeting); live events take it from there */
+  meetingLoaded(id: string, lines: import("../api/types").MeetingLine[], items: import("../api/types").MeetingItem[] = []): void {
+    const s = this.state;
+    const base = s.meeting.id === id ? s.meeting : { id, lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" };
+    const merged = { ...Object.fromEntries(lines.map((l) => [l.id, l])), ...base.lines };
+    const known = { ...Object.fromEntries(items.map((i) => [i.id, i])), ...base.items };
+    this.set({ ...s, meeting: { ...base, lines: merged, items: known } });
+  }
+
   notify(notice: Omit<Notice, "id">): void {
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     this.set((s) => ({ notices: [...s.notices.slice(-3), { ...notice, id }] }));
@@ -85,6 +101,26 @@ export class Store {
     const d = event.data as Record<string, unknown>;
     const s = this.state;
     const at = { lastEventAt: event.at };
+    if (event.type.startsWith("meeting.") && d.item && typeof d.item === "object") {
+      // the meeting bus: any event that carries one of XENIO's items (a topic, note, decision, action or question)
+      const item = d.item as import("../api/types").MeetingItem;
+      const mid = String(d.meeting ?? "");
+      if (String((item as { kind?: string }).kind ?? "").startsWith("board")) {  // the whiteboard fetches its own
+        this.set({ ...at, meetingTouched: mid + ":" + String(d.seq ?? "") });
+        return;
+      }
+      if (s.meeting.id && s.meeting.id !== mid && Object.keys(s.meeting.lines).length) {  // another meeting (one from before): its page fetches it
+        this.set({ ...at, meetingTouched: mid + ":" + String(d.seq ?? "") });
+        return;
+      }
+      if (event.type === "meeting.nudge.raised" && d.notify === true) {  // Proactive: something XENIO raises, privately
+        this.notify({ tone: "attention", title: "XENIO, in your meeting", message: String((item as { text?: string }).text ?? "") });
+      }
+      const base = s.meeting.id === mid ? s.meeting : { id: mid, lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" };
+      if ((base.items[item.id]?.version ?? 0) > item.version) return;
+      this.set({ ...at, meeting: { ...base, items: { ...base.items, [item.id]: item }, intelError: "" }, meetingTouched: mid + ":" + String(d.seq ?? "") });
+      return;
+    }
     switch (event.type) {
       case "assistant.state":
         this.set({ ...at, assistant: d as unknown as AssistantSnapshot, ...this.bump("agents") });
@@ -152,6 +188,46 @@ export class Store {
         return;
       case "task.changed":
         this.set({ ...at, ...this.bump("tasks", "activity") });
+        return;
+      case "meeting.transcript.segment.partial":
+      case "meeting.transcript.segment.final": {
+        const line = d as unknown as import("../api/types").MeetingLine & { meeting: string };
+        const base = s.meeting.id === line.meeting ? s.meeting : { id: line.meeting, lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" };
+        const had = base.lines[line.id];
+        if (had?.final && !line.final) return;  // a late partial never undoes a final line
+        this.set({ ...at, meeting: { ...base, lines: { ...base.lines, [line.id]: line } } });
+        return;
+      }
+      case "meeting.transcript.segment.retracted": {
+        const { [String(d.id)]: _gone, ...rest } = s.meeting.lines;
+        this.set({ ...at, meeting: { ...s.meeting, lines: rest } });
+        return;
+      }
+      case "meeting.intel.item": {  // a topic, note, decision, action or question, as XENIO kept it (a newer version replaces it)
+        const item = d as unknown as import("../api/types").MeetingItem & { meeting: string };
+        const base = s.meeting.id === item.meeting ? s.meeting : { id: item.meeting, lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" };
+        if ((base.items[item.id]?.version ?? 0) > item.version) return;
+        this.set({ ...at, meeting: { ...base, items: { ...base.items, [item.id]: item }, intelError: "" } });
+        return;
+      }
+      case "meeting.intel.unavailable":
+        this.set({ ...at, meeting: { ...s.meeting, intelError: String(d.error ?? "") } });
+        return;
+      case "meeting.transcript.gap":
+        this.set({ ...at, meeting: { ...s.meeting, gaps: s.meeting.gaps + 1 } });
+        return;
+      case "model.changed":
+        this.set({ ...at, modelChanged: `${String(d.model)}@${event.at}` });
+        if (d.was) {  // "openrouter:particle-ai/particle-1:free" -> "particle-1:free"; "custom:nabh:glm-5-2" -> "glm-5-2"
+          const name = (id: unknown) => String(id).replace(/^(custom:nabh:|openrouter:)/, "").split("/").pop();
+          this.notify({ tone: "attention", title: "Model switched", message: `${name(d.was)} stopped working (${String(d.why)}). Now using ${name(d.model)}.` });
+        }
+        return;
+      case "meeting.briefing.ready":  // Phase 9: made by itself half an hour before
+        this.notify({ tone: "info", title: "Briefing ready", message: `${String(d.title ?? "Your meeting")}: open Meetings to read it` });
+        return;
+      case "meeting.transcript.unavailable":
+        this.set({ ...at, meeting: { ...s.meeting, unavailable: String(d.why ?? "") } });
         return;
       case "image.job": {
         const job = d as unknown as import("../api/types").ImageJob;

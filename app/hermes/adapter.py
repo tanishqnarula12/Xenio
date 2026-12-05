@@ -117,6 +117,7 @@ class HermesAcpClient(HermesClient):
         self._hermes_home = hermes_home if hermes_home is not None else default_hermes_home()
         self.agent_info: dict[str, Any] = {}
         self.extra_env: dict[str, str] = {}  # e.g. the engineering service's endpoint (this chat's Hermes only)
+        self.preferred_model = ""  # the model you chose in XENIO (app/hermes/models.py): put on every session it opens
 
     # ---- lifecycle ---------------------------------------------------------
 
@@ -206,6 +207,10 @@ class HermesAcpClient(HermesClient):
                 if result is not None:
                     self._session_id = saved
                     event(log, "Hermes session resumed", session=saved)
+                    # measured 2026-11-21: Hermes picked an unfinished step of this session back up by itself, and acted on
+                    # the screen with nobody asking. Whatever was left running is stopped: work starts only on a request
+                    await self.cancel_leftovers()
+                    await self._apply_model()
                     return
                 log.info("Saved Hermes session no longer exists; starting a new one")
             except AcpRemoteError as exc:
@@ -219,6 +224,15 @@ class HermesAcpClient(HermesClient):
         self._session_id = session_id
         self._save_session(session_id)
         event(log, "Hermes session created", session=session_id)
+        await self._apply_model()
+
+    async def _apply_model(self) -> None:
+        if not self.preferred_model or self._conn is None or not self._session_id:
+            return
+        try:
+            await self._conn.request("session/set_model", {"sessionId": self._session_id, "modelId": self.preferred_model}, timeout=60)
+        except (AcpRemoteError, HermesError) as exc:  # the config's model still answers; the picker shows why
+            event(log, "Chosen model not applied", logging.WARNING, model=self.preferred_model, error=str(exc)[:160])
 
     async def new_session(self) -> None:
         await self.start(open_session=False)
@@ -235,6 +249,7 @@ class HermesAcpClient(HermesClient):
         return self.connected
 
     async def close(self) -> None:
+        await self.cancel_leftovers()  # a step running when XENIO closes is stopped, never left to carry on
         await self._drop_connection()
         self._session_id = None
 
@@ -300,6 +315,28 @@ class HermesAcpClient(HermesClient):
     @staticmethod
     def _lost_session(turn: _Turn, result: Any) -> bool:
         return isinstance(result, dict) and result.get("stopReason") == "refusal" and not turn.text and not turn.tools
+
+    async def set_model(self, model_id: str) -> dict:
+        """Switch the model of the current session (ACP ``session/set_model``; ids like ``custom:nabh:deepseek-v4-pro`` or
+        ``openrouter:nvidia/nemotron-3.5-super-vl:free``). Takes effect from the next turn; refused while a turn runs."""
+        if not self.connected:
+            await self.start()
+        assert self._conn is not None
+        async with self._turn_lock:
+            if not self._session_id:
+                await self._open_session(fresh=False)
+            result = await self._conn.request("session/set_model", {"sessionId": self._session_id, "modelId": model_id}, timeout=60)
+        self.preferred_model = model_id
+        event(log, "Hermes model switched", model=model_id)
+        return result if isinstance(result, dict) else {}
+
+    async def cancel_leftovers(self) -> None:
+        """Stop whatever the session may still be running (a step from before), whether or not XENIO started a turn."""
+        if self._conn is not None and self._conn.alive and self._session_id:
+            try:
+                await self._conn.notify("session/cancel", {"sessionId": self._session_id})
+            except HermesUnavailable:
+                pass
 
     async def cancel(self) -> None:
         if self._conn is not None and self._conn.alive and self._session_id and self._turn is not None:

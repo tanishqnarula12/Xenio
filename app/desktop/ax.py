@@ -53,6 +53,10 @@ class AXClient:
     def background_press(self, hwnd: int, name: str) -> dict:
         return self._call("background_press", timeout=8, id=int(hwnd), name=str(name))
 
+    def press_at(self, x: float, y: float) -> dict:
+        """Press what is at a point without moving the mouse (accessibility): {"pressed": bool}."""
+        return self._call("press_at", timeout=6, x=float(x), y=float(y))
+
     def background_fill(self, hwnd: int, name: str, text: str) -> dict:
         return self._call("background_fill", timeout=8, id=int(hwnd), name=str(name), text=str(text))
 

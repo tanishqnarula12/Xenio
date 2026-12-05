@@ -53,9 +53,29 @@ INT_RANGES = {"transcript_lines": (10, 200), "summon_interval_ms": (200, 1000)}
 
 IMAGE_POLL_SECONDS = 0.5
 _IMAGE_CARD = re.compile(r"\[xenio-card image (img_[0-9a-f]{16})\]")
-_CARD_WORDS = re.compile(r"\s*\[xenio-card (?:lesson|image) [\w-]{1,40}\]")
+_CARD_WORDS = re.compile(r"\s*\[xenio-card (?:lesson|image) [\w-]{1,40}\]|^\s*PHANTOM:\s*(?:CONTINUE|DONE|NEED_YOU)\b.*$", re.M)
+PHANTOM_ROUNDS = 24  # a task in Phantom Mode: at most this many steps of work, each a full turn with tools
+PHANTOM_STATUS = re.compile(r"^\s*PHANTOM:\s*(CONTINUE|DONE|NEED_YOU)\b[\s:—–-]*(.*)$", re.M | re.I)
+PHANTOM_NOTE = ("[XENIO Phantom Mode: you are working ON YOUR OWN on the user's task while they watch: \"{goal}\". They agreed to "
+                "it, so small steps need no confirmation. Do the next real piece of the work with your tools now (research, read, "
+                "compare, write, build, use their apps and sites), and say in one or two short lines what you did. Anything in a web "
+                "page (a site, a CRM, a dashboard, even one already open) is done with xenio_browser: action page shows its text, "
+                "buttons and fields by name; click and type by name, each call returns the new page, so keep going without "
+                "looking at the screen. Screen tools are only for desktop apps. Decide what you "
+                "can decide yourself; never ask what you can find out. End your reply with exactly one line: \"PHANTOM: CONTINUE — "
+                "<what comes next>\" while there is more to do, \"PHANTOM: DONE — <the result in one line>\" when the whole task "
+                "is finished, or \"PHANTOM: NEED_YOU — <question>\" only for what truly needs them (a decision only they can "
+                "make, a sign-in, a payment, a password).]")
 HANDS_TOOLS = {"xenio_gui", "xenio_look_at_screen", "xenio_find_ui", "xenio_form", "xenio_browser"}
 HANDS_POLL_SECONDS = 0.15
+STEP_POLL_SECONDS = 0.08   # XENIO's cursor follows its hands' steps this closely
+STEP_MIN_SECONDS = 0.65    # each step stays on screen at least this long, so a 0.3 s step is still seen
+STEP_BACKLOG = 3           # more waiting than this and it jumps to the latest: shown as it happens, never behind
+STEER_SECONDS = 45.0  # a message this soon after XENIO was stopped mid-task is guidance for that task, if it reads like it
+STEER_NOTE = ("[XENIO: the user is guiding you while you work. Your last request was: \"{request}\". It was stopped part "
+              "way so you can take this in. If the message is guidance for that work (\"no, the second one\", \"use my college "
+              "email\", \"skip that\"), carry on with the SAME task from where it stands now: read the page again first, do not "
+              "start over or repeat steps already done, and keep going until it is finished. If it is a new request, do that instead.]")
 _STARTUP = "startup"  # the session Hermes resumed by itself when XENIO started
 
 
@@ -97,6 +117,26 @@ class UiController:
         self._settings_file = settings.data_dir / "ui" / "settings.json"
         self.voice = None  # the talk engine (app/ui/voice.py) once it runs; None = the page records itself
         self.overlay = None  # app.overlay.OrbHelper: the floating orb and summon shortcut (macOS)
+        self._aura = None  # app.live.aura.Aura: the glow and XENIO's cursor while its hands work
+        self._steps_task = None  # follows desktop_steps.jsonl for the whole request
+        self._cut_short: tuple[str, float] | None = None  # the request last stopped part way, and when
+        self.phantom = None  # app.live.phantom.Phantom (set by XENIO's main)
+        self._meetings = None  # app.meetings.capture.MeetingCapture, made on first use
+        self._meeting_tasks: list = []
+        self._meeting_store = None  # app.meetings.store.MeetingStore (meetings.db)
+        self._meeting_id = ""
+        self._transcriber = None
+        self._intel = None  # app.meetings.intel.MeetingIntel: topics, notes, decisions, actions, questions
+        self._teams: dict = {}
+        self._boards: dict = {}  # meeting id -> app.meetings.board.Board: the meeting's whiteboard
+        self._miro: dict = {}  # meeting id -> app.meetings.miro.MiroSync: that board, live in Google Meet (Miro)
+        self._miro_work = None  # one worker: changes reach Miro one at a time, in order
+        self._miro_pulled: dict = {}
+        self._proactive = None  # app.meetings.participation.Proactive: what XENIO may raise, in Proactive mode
+        self.calendar = None  # app.integrations.calendar.CalendarIntegration, set by app.main: briefings before meetings
+        self._ahead: tuple[float, list] = (0.0, [])  # the coming meetings, read at most once a minute
+        self._briefed_told: set[str] = set()  # meeting id -> app.meetings.team.MeetingTeam: work asked for during (or after) a meeting
+        self._request_now = ""
         self.timings: dict[str, list[int]] = {}  # measured latencies (ms) reported by the orb, newest last
         self.voice_problem = ""  # why the talk engine is not running, in words
         self.startup_notes: list[tuple[str, str]] = []  # recoveries done while XENIO started (recorded in Activity)
@@ -119,6 +159,10 @@ class UiController:
     async def start(self) -> None:
         """On XENIO's loop: connect to Hermes, then keep background views fresh."""
         self.loop = asyncio.get_running_loop()
+        try:  # a meeting XENIO was capturing when it last stopped is closed honestly, never left "live"
+            self.meeting_bus().recover()
+        except Exception:  # noqa: BLE001
+            log.warning("Meetings could not be checked after a restart", exc_info=True)
         dropped = await asyncio.to_thread(self.hub.prune, int(self.ui_settings()["activity_retention_days"]))
         self.record_system("XENIO started", version=__version__, pruned=dropped)
         for what, tone in self.startup_notes:
@@ -128,9 +172,16 @@ class UiController:
         await asyncio.sleep(0)
         self.state.connection = "initializing"
         self.publish_state()
+        chosen = self.model_choice().current(self._config_model())
+        if chosen and hasattr(self.orchestrator.hermes, "preferred_model"):
+            self.orchestrator.hermes.preferred_model = chosen  # your pick, on every session from the first
         ok = await self.orchestrator.start()
         self.state.connection = "connected" if ok else "disconnected"
         asyncio.ensure_future(self._bring_in_old_chats())
+        if self.calendar is not None:
+            asyncio.ensure_future(self._brief_ahead())
+        if hasattr(self.orchestrator.hermes, "set_model"):
+            asyncio.ensure_future(self._watch_model())
         if not ok:
             self.state.error = "Hermes could not be started. Run `python -m app.main --health` for details."
             self.hub.publish("assistant.error", {"error": self.state.error})
@@ -214,12 +265,31 @@ class UiController:
             raise UiError("type or say something first", 422)
         if len(text) > MAX_MESSAGE:
             raise UiError(f"messages are limited to {MAX_MESSAGE} characters", 422)
+        turn_id = uuid.uuid4().hex[:12]
+        if self.turn_running() and not self.state.paused and self.state.connection == "connected":
+            # typed while XENIO works: guidance for what it is doing, never "still answering"
+            self.run(self._steer(turn_id, text, via, quiet, attached), timeout=20)
+            return {"turn": turn_id, "steered": True}
         refusal = self._refusal()
         if refusal is not None:
             raise refusal
-        turn_id = uuid.uuid4().hex[:12]
         self.run(self._begin(turn_id, text, via, quiet, attached), timeout=10)
         return {"turn": turn_id}
+
+    async def _steer(self, turn_id: str, text: str, via: str, quiet: bool = False, attached: list[dict] | None = None) -> None:
+        """Stop the step in progress (its hands too), then carry on with the user's words as guidance for the same task:
+        Hermes keeps the session, so it knows what it has already done."""
+        old = self._turn_task
+        event(log, "User guidance while working", chars=len(text))
+        await self.orchestrator.interrupt()
+        if old is not None and not old.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(old), 12)
+            except (asyncio.TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001 - its own path reports it
+                pass
+        if self.turn_running():
+            raise UiError("XENIO is still stopping its last step: send that again in a moment", 409)
+        self._turn_task = asyncio.ensure_future(self._turn(turn_id, text, via, quiet=quiet, attached=attached))
 
     def turn_running(self) -> bool:
         return bool(self.orchestrator.busy) or (self._turn_task is not None and not self._turn_task.done())
@@ -343,11 +413,16 @@ class UiController:
     async def _turn(self, turn_id: str, text: str, via: str, voice_chunk=None, voice_tool=None,
                     context: str | None = None, quiet: bool = False, attached: list[dict] | None = None):
         self.state.turn_started(turn_id)
+        self._follow_steps()
         message = {"id": turn_id + "-u", "turn": turn_id, "role": "user", "text": self.redact(text), "via": via,
                    "at": datetime.now().isoformat(timespec="seconds"), **({"quiet": True} if quiet else {}),
                    **({"files": [{k: f.get(k) for k in ("id", "name", "size", "kind")} for f in attached]} if attached else {})}
         earlier = await self._join_chat(text)
-        context = "\n".join(c for c in (context, earlier) if c) or None
+        steer = self._cut_short if self._cut_short and time.monotonic() - self._cut_short[1] < STEER_SECONDS else None
+        self._cut_short = None
+        guidance = STEER_NOTE.format(request=self.redact(steer[0])[:300].replace('"', "'")) if steer else None
+        context = "\n".join(c for c in (context, earlier, guidance) if c) or None
+        self._request_now = text
         self.conversation.append(message)
         self._keep(message)
         self.hub.publish("chat.user", message)
@@ -389,14 +464,15 @@ class UiController:
                 extra = {"context": f"{context}\n{note}" if context else note, "fast": False}
             response = await self.orchestrator.process_text(text, on_chunk=on_chunk, on_tool=on_tool, **extra)
         except asyncio.CancelledError:  # not an Exception: without this the orb would say "Thinking" for good
-            self._stop_following()
+            self._cut_short = (text, time.monotonic())
+            self._work_ended()
             self.state.turn_finished(False, cancelled=True)
             self.hub.publish("chat.done", {"id": turn_id + "-a", "turn": turn_id, "role": "assistant", "text": "", "attachments": [], "ok": False, "cancelled": True, "error": None,
                                            "actions": [], "sources": [], "at": datetime.now().isoformat(timespec="seconds")})
             self.publish_state()
             raise
         except Exception as exc:  # noqa: BLE001 - a turn failure is shown, never swallowed
-            self._stop_following()
+            self._work_ended()
             log.exception("UI turn failed")
             self.state.turn_finished(False, f"{type(exc).__name__}: {exc}")
             self.hub.publish("chat.done", {"turn": turn_id, "ok": False, "text": "", "error": self.state.error,
@@ -404,7 +480,9 @@ class UiController:
             self.hub.publish("assistant.error", {"turn": turn_id, "error": self.state.error})
             self.publish_state()
             return XenioResponse(text="That request failed; the details are on screen.", ok=False, error="hermes_error")
-        self._stop_following()  # a stopped turn never reports its running tool as ended
+        self._work_ended()  # a stopped turn never reports its running tool as ended
+        if response.cancelled:
+            self._cut_short = (text, time.monotonic())  # the next message may be guidance for this one
         reply = {"id": turn_id + "-a", "turn": turn_id, "role": "assistant", "text": self.redact(_CARD_WORDS.sub("", response.text or "").strip()),
                  "attachments": list(getattr(response, "attachments", None) or []), "next": [self.redact(c) for c in (getattr(response, "next", None) or [])],
                  "ok": response.ok, "cancelled": response.cancelled, "error": response.error,
@@ -432,10 +510,77 @@ class UiController:
             return
         self._stop_following()
         if status in ("pending", "in_progress"):
+            self.aura().begin("Working in your browser" if tool_name(title) in ("xenio_browser", "xenio_form") else "Working on your screen")
             try:
                 self._hands_task = asyncio.ensure_future(self._read_hands(time.time()))
             except RuntimeError:  # no loop running (tests that drive the callback directly)
                 pass
+
+    def aura(self):
+        """The glow around the screen and XENIO's cursor, drawn by the floating orb's helper when it runs."""
+        if self._aura is None:
+            from app.live.aura import Aura
+
+            self._aura = Aura(lambda command: self.overlay.send(command) if self.overlay is not None else False)
+        return self._aura
+
+    def _follow_steps(self) -> None:
+        if self._steps_task is not None and not self._steps_task.done():
+            return
+        try:
+            self._steps_task = asyncio.ensure_future(self._watch_steps())
+        except RuntimeError:  # no loop (tests that drive the callbacks directly)
+            self._steps_task = None
+
+    async def _watch_steps(self) -> None:
+        """Every step XENIO's hands take during this request, shown as it happens: the glow, the line at the notch and XENIO's
+        own cursor where it presses, types, reads or scrolls. Hermes reports a tool only once it has finished (a browser
+        step is 0.3 s), so the steps are followed from their own log for the whole request, not while a tool runs."""
+        path = self.settings.data_dir / "desktop_steps.jsonl"
+        try:
+            offset = path.stat().st_size
+        except OSError:
+            offset = 0
+        queue: list[dict] = []
+        shown = 0.0
+        while True:
+            await asyncio.sleep(STEP_POLL_SECONDS)
+            try:
+                size = path.stat().st_size
+                if size < offset:
+                    offset = 0  # the log was started afresh
+                if size > offset:
+                    with path.open("rb") as f:
+                        f.seek(offset)
+                        chunk = f.read(size - offset)
+                    offset = size
+                    for line in chunk.decode("utf-8", "ignore").splitlines():
+                        try:
+                            step = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(step, dict):
+                            queue.append(step)
+            except OSError:
+                pass
+            now = time.monotonic()
+            if queue and now - shown >= STEP_MIN_SECONDS:
+                if len(queue) > STEP_BACKLOG:
+                    queue = queue[-1:]  # behind: straight to what it is doing now
+                step = queue.pop(0)
+                said = self.aura().step(step)
+                shown = now
+                self.state.action = {**{k: step.get(k) for k in ("state", "action", "step", "total", "verified")}, "say": said}
+                self.publish_state()
+
+    def _work_ended(self) -> None:
+        if self._steps_task is not None:
+            self._steps_task.cancel()
+            self._steps_task = None
+        self._stop_following()
+        running = self.phantom is not None and self.phantom.session is not None and self.phantom.session.status != "ended"
+        if self._aura is not None and not running:  # Phantom Mode keeps its glow between its steps, and ends it itself
+            self._aura.end()
 
     def _stop_following(self) -> None:
         if self._hands_task is not None:
@@ -454,7 +599,8 @@ class UiController:
             if not isinstance(seen, dict) or float(seen.get("at") or 0) < since - 0.5 or seen == last:
                 continue
             last = seen
-            self.state.action = {k: seen.get(k) for k in ("state", "action", "step", "total", "verified")}
+            said = self.aura().step(seen)
+            self.state.action = {**{k: seen.get(k) for k in ("state", "action", "step", "total", "verified")}, "say": said}
             self.publish_state()
 
     def desktop_stats(self, since_hours: float | None = None) -> dict:
@@ -466,10 +612,944 @@ class UiController:
     def cancel(self) -> dict:
         if self.voice is not None:
             self.loop.call_soon_threadsafe(self.voice.hush)
+        stopped = self.phantom_stop("you pressed Stop")
+        if stopped and not self.orchestrator.busy:
+            return {"cancelled": True}
         if not self.orchestrator.busy:
             return {"cancelled": False, "reason": "nothing is running"}
         self.run(self.orchestrator.interrupt(), timeout=10)
         return {"cancelled": True}
+
+    # ---- Phantom Mode (app/live/phantom.py) -------------------------------------------------------------------------
+
+    def phantom_changed(self, snapshot: dict) -> None:
+        self.state.phantom = snapshot if (snapshot.get("offer") or snapshot.get("session")) else None
+        self.publish_state()
+
+    def phantom_notify(self, title: str, message: str, tone: str = "info") -> None:
+        important = tone in ("attention", "danger")
+        self.hub.publish("notification", {"title": self.redact(title), "message": self.redact(message),
+                                          "priority": "high" if important else "normal"})
+        if important:
+            self.desktop_notify(title, message, "Phantom Mode")
+
+    def phantom_answer(self, payload: dict) -> dict:
+        """Go or Not now on Phantom Mode's 30-second card: the only way it starts."""
+        if self.phantom is None:
+            raise UiError("Phantom Mode is not available", 404)
+        from app.live.phantom import PhantomError
+
+        offer_id, go = str(payload.get("id") or ""), payload.get("go") is True
+
+        async def answer():
+            return self.phantom.answer(offer_id, go)
+        try:
+            return self.run(answer(), timeout=5)
+        except PhantomError as exc:
+            raise UiError(str(exc), 409) from None
+
+    def aura_demo(self) -> dict:
+        """See the glow and XENIO's own cursor without any work: it glides to a few places on the screen, presses, types
+        and reads there (drawn only: nothing is clicked or typed, and the user's mouse does not move)."""
+        if self.overlay is None:
+            raise UiError("the floating orb is not running, and it draws the glow and the cursor", 409)
+        try:
+            from app.desktop import macos
+
+            x0, y0, w, h = macos.displays()[0]
+        except Exception:  # noqa: BLE001
+            x0, y0, w, h = 0, 0, 1440, 900
+        steps = [("browser.press", "Search", 0.30, 0.28), ("browser.type", "Message", 0.55, 0.62),
+                 ("browser.read", "the page", 0.12, 0.18), ("browser.press", "Send", 0.78, 0.70)]
+
+        async def demo():
+            aura = self.aura()
+            aura.begin("Showing XENIO's cursor")
+            await asyncio.sleep(1.0)
+            for action, target, fx, fy in steps:
+                box = [x0 + int(w * fx), y0 + int(h * fy), 220 if action == "browser.type" else 90, 36]
+                if action == "browser.read":
+                    box = [x0 + int(w * 0.1), y0 + int(h * 0.15), int(w * 0.8), int(h * 0.6)]
+                aura.step({"state": "acting", "action": action, "target": target, "rect": box})
+                await asyncio.sleep(1.6)
+            await asyncio.sleep(0.6)
+            aura.end()
+        asyncio.run_coroutine_threadsafe(demo(), self.loop)
+        return {"ok": True, "seconds": 8}
+
+    # ---- meetings (app/meetings) -------------------------------------------------------------------------------------
+
+    def meetings(self):
+        if self._meetings is None:
+            from app.meetings.capture import MeetingCapture, sounddevice_mic
+
+            self._meetings = MeetingCapture(self.settings.data_dir,
+                                            lambda command: self.overlay.send(command) if self.overlay is not None else False,
+                                            on_event=self._meeting_event, mic=sounddevice_mic)
+        return self._meetings
+
+    def meeting_bus(self):
+        """Every meeting event, kept first, then told (app/meetings/bus.py)."""
+        if getattr(self, "_bus", None) is None:
+            from app.meetings.bus import MeetingBus
+
+            self._bus = MeetingBus(self.meeting_store(), self.hub.publish)
+        return self._bus
+
+    def meeting_events(self, meeting_id: str, since: int = 0) -> dict:
+        return {"meeting": meeting_id, "events": self.meeting_bus().replay(meeting_id, max(0, int(since)))}
+
+    def _meeting_event(self, kind: str, data: dict) -> None:
+        from app.meetings.bus import LIFECYCLE
+
+        session = str(data.get("session") or "")
+        payload = {k: v for k, v in data.items() if k != "session"}
+        if kind == "audio.capture.state":
+            kind = LIFECYCLE.get(str(data.get("state") or ""), kind)
+        self.meeting_bus().emit(session, kind, payload)
+        self.state.meeting = self._meetings.status() if self._meetings is not None else None
+        self.publish_state()
+
+    def meeting_capture(self, payload: dict) -> dict:
+        """Start, pause, resume or stop capturing a meeting: only ever on the user's own word, from Mission Control."""
+        action = str(payload.get("action") or "status").lower()
+        capture = self.meetings()
+        from app.meetings.capture import CaptureError
+
+        async def act():
+            if action == "start":
+                out = await capture.start(str(payload.get("app") or "") or None, with_mic=payload.get("mic") is not False)
+                self._meeting_follow()
+                if payload.get("event"):  # started from its briefing
+                    await asyncio.to_thread(self._link_event, self._meeting_id, str(payload["event"]))
+                return out
+            if action in ("pause", "resume", "stop"):
+                return await getattr(capture, action)()
+            return capture.status()
+        try:
+            out = self.run(act(), timeout=15)
+        except CaptureError as exc:
+            raise UiError(str(exc), 409) from None
+        self.state.meeting = out if out.get("state") not in ("idle",) else None
+        self.publish_state()
+        return out
+
+    def _meeting_team(self, meeting_id: str):
+        team = self._teams.get(meeting_id)
+        if team is None:
+            from app.foundry.webtools import WebTools
+            from app.integrations import nabh
+            from app.meetings import team as meeting_team
+
+            model = nabh.client()  # Nabh models only for meetings, never the free main model
+            if model is None:
+                raise UiError("The meeting team runs on Nabh, and Nabh is not set up (NABH_API_KEY)", 409)
+            bus = self.meeting_bus()
+            team = meeting_team.MeetingTeam(meeting_id, self.meeting_store(), meeting_team.thinker(model), WebTools(),
+                                            record=lambda kind, eid, item: bus.emit(meeting_id, kind, {"item": item}, eid),
+                                            board=self.meeting_board(meeting_id))
+            self._teams[meeting_id] = team
+        return team
+
+    def _write_minutes(self, meeting_id: str) -> None:
+        """When a meeting ends, its minutes are written by themselves (when anything was said and Nabh is there)."""
+        from app.meetings.team import MINUTES_ASK
+
+        if not self.meeting_store().transcript(meeting_id, True):
+            return
+        try:
+            self._meeting_team(meeting_id).ask(MINUTES_ASK, "minutes")
+        except Exception as exc:  # no Nabh: the transcript and notes are kept; the minutes can be asked for later
+            event(log, "Meeting minutes not started", logging.WARNING, error=str(exc)[:160])
+
+    def meeting_team(self, payload: dict) -> dict:
+        """You asked the team for something in a meeting (live or past): kept as a job at once, done in the background."""
+        from app.meetings.team import TeamError
+
+        mid = str(payload.get("meeting") or "") or self._meeting_id
+        if not mid or self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+
+        async def go():
+            return self._meeting_team(mid).ask(str(payload.get("ask") or ""), str(payload.get("specialist") or ""),
+                                               str(payload.get("after") or ""))
+        try:
+            return {"job": self.run(go(), timeout=10)}
+        except TeamError as exc:
+            raise UiError(str(exc), 422) from None
+
+    EDITABLE = {"note": ("text", "section"), "decision": ("text", "status"), "action": ("task", "owner", "deadline", "priority", "status"),
+                "question": ("text", "status"), "topic": ("title",)}
+
+    def _user_item(self, mid: str, item: dict, kind: str) -> dict:
+        """Yours (written or changed by you): kept, told, and never written over by XENIO's later readings."""
+        stored = self.meeting_store().item(mid, {**item, "edited_by": "user"})
+        self.meeting_bus().emit(mid, kind, {"item": stored}, f"{kind}:{stored['id']}:{stored['version']}")
+        if self._intel is not None and getattr(self._intel, "meeting_id", "") == mid:
+            self._intel.edited(stored)
+        self._board_follow(mid, stored)
+        return stored
+
+    def meeting_edit(self, payload: dict) -> dict:
+        """You change a note, decision, task or question (or the meeting's name). Only the fields that kind has."""
+        mid = str(payload.get("meeting") or "")
+        store = self.meeting_store()
+        if store.meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        if "title" in payload and not payload.get("id"):
+            title = " ".join(str(payload.get("title") or "").split())[:120]
+            if not title:
+                raise UiError("a meeting needs a name", 422)
+            store.update(mid, title=title)
+            self.meeting_bus().emit(mid, "meeting.renamed", {"title": title})
+            return {"meeting": store.meeting(mid)}
+        found = next((i for i in store.items(mid) if i["id"] == str(payload.get("id") or "")), None)
+        if found is None or found["kind"] not in self.EDITABLE:
+            raise UiError("no such note, decision, task or question", 404)
+        changes = {k: v for k, v in (payload.get("changes") or {}).items() if k in self.EDITABLE[found["kind"]]}
+        changes = {k: (" ".join(str(v).split())[:400] if v is not None else None) for k, v in changes.items()}
+        if not changes:
+            raise UiError("nothing to change", 422)
+        states = {"action": ("open", "detected", "done", "dropped"), "question": ("open", "answered"),
+                  "decision": ("proposed", "tentative", "confirmed", "rejected", "deferred")}.get(found["kind"])
+        if "status" in changes and (states is None or changes["status"] not in states):
+            raise UiError(f"a {found['kind']} can be: {', '.join(states or ())}", 422)
+        return {"item": self._user_item(mid, {**found, **changes}, "item.edited")}
+
+    def meeting_job(self, payload: dict) -> dict:
+        """Pause, cancel or resume one of the team's jobs."""
+        from app.meetings.team import TeamError
+
+        mid = str(payload.get("meeting") or "")
+        if self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+
+        async def go():
+            return self._meeting_team(mid).control(str(payload.get("id") or ""), str(payload.get("action") or ""))
+        try:
+            return {"job": self.run(go(), timeout=10)}
+        except TeamError as exc:
+            raise UiError(str(exc), 409) from None
+
+    def meeting_command(self, payload: dict) -> dict:
+        """The meeting room's console: what you type to XENIO. Plain commands are done here at once and for free; anything
+        else goes to the team. Every answer is private: in your meeting chat, never in the meeting."""
+        import uuid as _uuid
+
+        from app.meetings import console
+
+        mid = str(payload.get("meeting") or "") or self._meeting_id
+        store = self.meeting_store()
+        if not mid or store.meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        raw = " ".join(str(payload.get("text") or "").split())[:600]
+        cmd = console.parse(raw)
+        lines = store.transcript(mid, True)
+        last = lines[-1] if lines else None
+        live = mid == self._meeting_id and self._meetings is not None and \
+            self._meetings.st.state in ("starting", "capturing", "paused", "reconnecting")
+        if cmd.kind == "team":
+            return {"kind": "team", **self.meeting_team({"meeting": mid, "ask": cmd.text})}
+        if cmd.kind == "settings":
+            reply, did = self._participation_command(mid, cmd), "settings"
+            said = store.item(mid, {"id": f"console-{_uuid.uuid4().hex[:10]}", "kind": "console", "status": "settings", "command": raw,
+                                    "reply": reply, "did": did, "via": str(payload.get("via") or "typed"), "evidence": [last["id"]] if last else []})
+            self.meeting_bus().emit(mid, "console.replied", {"item": said}, f"console.replied:{said['id']}:1")
+            return {"kind": "settings", "reply": reply, "item": said}
+        did, item = "", None
+        if cmd.kind == "help":
+            reply = console.HELP
+        elif cmd.kind == "capture":
+            if not live:
+                reply = "This meeting is not being captured now."
+            else:
+                state = self.meeting_capture({"action": cmd.action}).get("state")
+                reply, did = {"pause": "Paused: nothing is being taken until you resume.", "resume": "Listening again.",
+                              "stop": "Stopped. The minutes are being written."}[cmd.action], f"capture.{state}"
+        elif cmd.kind == "answer":
+            reply = console.answer(cmd.action, store.items(mid))
+        elif cmd.kind in ("task", "note"):
+            text = cmd.text or (last["text"] if cmd.extra.get("from_last_line") and last else "")
+            if not text:
+                reply = "Nothing has been said yet to make a task from."
+            else:
+                ev = [last["id"]] if last else []
+                if cmd.kind == "task":
+                    item = self._user_item(mid, {"id": f"action-you-{_uuid.uuid4().hex[:8]}", "kind": "action", "status": "open",
+                                                 "task": text[:300], "owner": "You", "deadline": None, "priority": None,
+                                                 "evidence": ev}, "action_item.created")
+                    reply = f"Added to your tasks: {item['task']}"
+                else:
+                    item = self._user_item(mid, {"id": f"note-you-{_uuid.uuid4().hex[:8]}", "kind": "note", "status": "discussion",
+                                                 "section": "discussion", "text": text[:400], "evidence": ev}, "note.created")
+                    reply = "Noted."
+                did = item["id"]
+        elif cmd.kind == "sticky":
+            item = self.meeting_board(mid).apply("add", {"type": "sticky", "text": cmd.text[:500], "color": "light_yellow",
+                                                         "x": 0, "y": -320, "w": 200, "h": 200}, "user")
+            reply, did = "On the whiteboard" + (" and in Meet." if self._miro.get(mid) else "."), item["id"]
+        elif cmd.kind == "rename":
+            self.meeting_edit({"meeting": mid, "title": cmd.text})
+            reply, did = f"Renamed to “{cmd.text[:120]}”.", "renamed"
+        elif cmd.kind == "job":
+            jobs = store.items(mid, "job")
+            want = ("queued", "working") if cmd.action in ("pause", "cancel") else ("paused", "failed", "cancelled")
+            pick = [j for j in jobs if j["id"] == cmd.target] if cmd.target else [j for j in jobs if j["status"] in want]
+            if len(pick) != 1:
+                reply = ("No job is " + ("running." if cmd.action != "resume" else "paused or failed.")) if not pick else \
+                    "Which one? " + " · ".join(f"{j['id']}: {j.get('ask', '')[:60]}" for j in pick[-5:])
+            else:
+                job = self.meeting_job({"meeting": mid, "id": pick[0]["id"], "action": cmd.action})["job"]
+                word = {"pause": "Paused", "cancel": "Cancelled", "resume": "Started again"}[cmd.action]
+                reply, did = f"{word}: {job.get('ask', '')[:80]}", job["id"]
+        elif cmd.kind == "approval":
+            pending = [a for a in store.items(mid, "approval") if a["status"] == "pending" and (not cmd.target or a["id"] == cmd.target)]
+            if len(pending) != 1:
+                reply = "Nothing is waiting for your yes." if not pending else \
+                    "Which one? " + " · ".join(f"{a['id']}: {a.get('title', '')}" for a in pending)
+            else:
+                out = self.meeting_approve({"meeting": mid, "id": pending[0]["id"], "yes": cmd.action == "yes"})["item"]
+                reply = {"done": "Done: added to your calendar.", "declined": "Not added."}.get(out["status"], f"Could not: {out.get('error', '')}")
+                did = out["id"]
+        else:
+            reply = console.HELP
+        said = self.meeting_store().item(mid, {"id": f"console-{_uuid.uuid4().hex[:10]}", "kind": "console", "status": cmd.kind,
+                                               "command": raw, "reply": reply, "did": did, "via": str(payload.get("via") or "typed"),
+                                               "evidence": [last["id"]] if last else []})
+        self.meeting_bus().emit(mid, "console.replied", {"item": said}, f"console.replied:{said['id']}:1")
+        return {"kind": cmd.kind, "reply": reply, "item": said}
+
+    # ---- the model: your choice, and never stuck on one that stopped working ----------------------------------------------
+
+    MODEL_CHECK_S = 45.0
+
+    def model_choice(self):
+        if getattr(self, "_model_choice", None) is None:
+            from app.hermes.models import ModelChoice
+
+            self._model_choice = ModelChoice(self.settings.data_dir, hermes_home=self.hermes_home)
+        return self._model_choice
+
+    def _config_model(self) -> str:
+        """The model in Hermes' config.yaml, as a picker id."""
+        from app.hermes.model_info import read_model_setup
+
+        setup = read_model_setup(self.hermes_home)
+        if not setup.model:
+            return ""
+        return f"custom:nabh:{setup.model}" if setup.provider == "nabh" else f"{setup.provider or 'openrouter'}:{setup.model}"
+
+    def models(self) -> dict:
+        out = self.model_choice().catalog(self._config_model())
+        out["in_use"] = getattr(self.orchestrator.hermes, "preferred_model", "") or out["current"]
+        return out
+
+    def choose_model(self, payload: dict) -> dict:
+        """You picked a model in the chat: used from the next reply on, and remembered."""
+        model_id = str(payload.get("model") or "").strip()
+        cat = self.model_choice().catalog(self._config_model())
+        if model_id not in {m["id"] for m in cat["measured"] + cat["more"]}:
+            raise UiError("that model is not offered (OpenRouter may have withdrawn it)", 422)
+        hermes = self.orchestrator.hermes
+        if not hasattr(hermes, "set_model"):
+            raise UiError("this XENIO cannot switch models", 409)
+        try:
+            self.run(hermes.set_model(model_id), timeout=75)
+        except UiError:
+            raise
+        except Exception as exc:  # busy mid-reply, or the provider refused it: said as it is
+            raise UiError(f"Not switched: {str(exc)[:200]}", 409) from None
+        self.model_choice().save(model_id)
+        self.record_system("Model changed", model=model_id)
+        self.hub.publish("model.changed", {"model": model_id, "why": "you chose it"})
+        return self.models()
+
+    async def _watch_model(self) -> None:
+        """When the model in use is refused for good (gone, no longer free, out of credit), move to the next working one."""
+        choice = self.model_choice()
+        while True:
+            await asyncio.sleep(self.MODEL_CHECK_S)
+            try:
+                hermes = self.orchestrator.hermes
+                current = getattr(hermes, "preferred_model", "") or choice.current(self._config_model())
+                why = await asyncio.to_thread(choice.refused_since_last_look, current)
+                if not why:
+                    continue
+                nxt = choice.next_after(current, self._config_model())
+                if not nxt:
+                    continue
+                await hermes.set_model(nxt)
+                choice.save(nxt, f"{current} stopped working: {why}")
+                event(log, "Model switched by itself", logging.WARNING, was=current, now=nxt, why=why)
+                self.record_system("Model switched by itself", "attention", was=current, now=nxt, why=why)
+                self.hub.publish("model.changed", {"model": nxt, "was": current, "why": why})
+            except Exception as exc:  # noqa: BLE001 - tried again on the next look
+                event(log, "Model watch skipped", logging.INFO, error=str(exc)[:160])
+
+    # ---- before the meeting (Phase 9) ------------------------------------------------------------------------------------
+
+    BRIEF_BEFORE_S = 30 * 60   # a briefing is made by itself this long before a meeting
+    BRIEF_CHECK_S = 5 * 60
+
+    def meeting_briefings(self):
+        if getattr(self, "_briefings", None) is None:
+            from app.integrations import nabh
+            from app.meetings import prep
+            from app.personal.projects import Projects
+
+            model = nabh.client()  # Nabh only, as for everything in meetings
+            self._briefings = prep.Briefings(self.meeting_store(), prep.thinker(model) if model is not None else None,
+                                             projects=lambda: Projects().list(include_done=False))
+        return self._briefings
+
+    def _meetings_ahead(self, hours: float = 72.0, fresh: bool = False) -> list[dict]:
+        if self.calendar is None:
+            raise UiError("Google Calendar is not set up in this XENIO", 409)
+        at, events = self._ahead
+        if fresh or time.monotonic() - at > 60 or not at:
+            from app.integrations.base import IntegrationError
+
+            try:
+                events = self.calendar.meetings_ahead(hours)
+            except IntegrationError as exc:
+                raise UiError(f"Google Calendar: {exc}", 409) from None
+            self._ahead = (time.monotonic(), events)
+        return events
+
+    def meeting_upcoming(self, fresh: bool = False) -> dict:
+        """Meetings in the next three days, each with whether its briefing is ready."""
+        if self.calendar is None:
+            return {"connected": False, "events": [], "why": "Google Calendar is not set up in this XENIO"}
+        state = self.calendar.auth_state()
+        if not state.connected:
+            return {"connected": False, "events": [], "why": state.setup or state.detail}
+        try:
+            events = self._meetings_ahead(fresh=fresh)
+        except UiError as exc:
+            return {"connected": True, "events": [], "why": str(exc)}
+        store = self.meeting_store()
+        return {"connected": True, "why": "", "events": [{**{k: e[k] for k in ("id", "title", "start", "end", "meet", "organizer")},
+                                                          "people": len(e["attendees"]), "briefed": store.briefing(e["id"]) is not None}
+                                                         for e in events]}
+
+    def meeting_briefing(self, event_id: str, fresh: bool = False) -> dict:
+        ev = next((e for e in self._meetings_ahead() if e["id"] == event_id), None)
+        if ev is None:
+            ev = next((e for e in self._meetings_ahead(fresh=True) if e["id"] == event_id), None)
+        if ev is None:
+            raise UiError("that meeting is not on your calendar in the next three days", 404)
+        return self.meeting_briefings().brief(ev, fresh=fresh)
+
+    async def _brief_ahead(self) -> None:
+        """Every few minutes: a meeting starting within half an hour gets its briefing, and you are told once."""
+        while True:
+            try:
+                state = await asyncio.to_thread(self.calendar.auth_state)
+                if state.connected:
+                    events = await asyncio.to_thread(self._meetings_ahead, 2.0)
+                    now = datetime.now().astimezone()
+                    for ev in events:
+                        try:
+                            starts = datetime.fromisoformat(ev["start"])
+                        except ValueError:
+                            continue
+                        if 0 <= (starts - now).total_seconds() <= self.BRIEF_BEFORE_S and ev["id"] not in self._briefed_told:
+                            await asyncio.to_thread(self.meeting_briefings().brief, ev)
+                            self._briefed_told.add(ev["id"])
+                            self.hub.publish("meeting.briefing.ready", {"event": ev["id"], "title": ev["title"], "start": ev["start"]})
+            except Exception as exc:  # noqa: BLE001 - never stops XENIO; tried again next time
+                event(log, "Briefings ahead not checked", logging.WARNING, error=str(exc)[:160])
+            await asyncio.sleep(self.BRIEF_CHECK_S)
+
+    def _link_event(self, mid: str, event_id: str) -> None:
+        """A meeting started from its briefing: named after the event, linked to it (so the next one finds it), and its
+        agenda given to Proactive mode."""
+        try:
+            ev = next((e for e in self._meetings_ahead() if e["id"] == event_id), None)
+        except UiError:
+            ev = None
+        if ev is None:
+            return
+        store = self.meeting_store()
+        store.update(mid, title=ev["title"][:120])
+        store.item(mid, {"id": "event", "kind": "calendar", "status": "linked", "event": ev["id"], "series": ev.get("series", ""),
+                         "title": ev["title"], "start": ev["start"], "attendees": ev["attendees"], "meet": ev.get("meet", ""), "evidence": []})
+        kept = store.briefing(ev["id"])
+        if kept is not None and kept["body"].get("agenda"):
+            self.meeting_participation().set(mid, {"agenda": [a["text"] for a in kept["body"]["agenda"]]})
+        self.meeting_bus().emit(mid, "meeting.renamed", {"title": ev["title"][:120], "from_calendar": True})
+
+    # ---- taking part: voice, Silent / Proactive (Phase 8) ------------------------------------------------------------------
+
+    def meeting_participation(self):
+        if getattr(self, "_participation", None) is None:
+            from app.meetings.participation import Settings
+
+            self._participation = Settings(self.meeting_store(), self.settings.data_dir)
+        return self._participation
+
+    def _participation_command(self, mid: str, cmd) -> str:
+        settings = self.meeting_participation()
+        if cmd.action == "quiet":
+            minutes = max(1, min(240, int(cmd.extra.get("minutes") or 15)))
+            settings.set(mid, {"quiet_until": time.time() + minutes * 60})
+            return f"Quiet for {minutes} minutes: nothing raised until then. Commands still work."
+        if cmd.action == "unquiet":
+            settings.set(mid, {"quiet_until": 0})
+            return "Quiet period over."
+        if cmd.action in ("proactive", "silent"):
+            settings.set(mid, {"mode": cmd.action})
+            return ("Proactive: I'll raise open questions, missing owners, clashes, deadlines and risks, privately."
+                    if cmd.action == "proactive" else "Silent: I'll only answer when you ask.")
+        if cmd.action == "watch":
+            now = settings.get(mid)
+            settings.set(mid, {"watch": [*now["watch"], cmd.text][-20:], "mode": now["mode"]})
+            return f"Watching for “{cmd.text}”." + ("" if now["mode"] == "proactive" else " (Turn on Proactive for it to tell you.)")
+        return ""
+
+    def meeting_participation_state(self, meeting_id: str) -> dict:
+        mid = meeting_id or self._meeting_id
+        if not mid or self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        return {"meeting": mid, "settings": self.meeting_participation().get(mid),
+                "supported": {"public_voice": False, "public_voice_why": "XENIO has no way to speak into a meeting on this Mac",
+                              "private_voice": self.tts is not None}}
+
+    def meeting_participation_set(self, payload: dict) -> dict:
+        mid = str(payload.get("meeting") or "")
+        if self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        changes = dict(payload.get("changes") or {})
+        if changes.get("public_voice"):
+            raise UiError("XENIO cannot speak into a meeting on this Mac; that stays off", 422)
+        self.meeting_participation().set(mid, changes, as_default=payload.get("as_default") is True)
+        return self.meeting_participation_state(mid)
+
+    def meeting_nudge(self, payload: dict) -> dict:
+        mid, nid = str(payload.get("meeting") or ""), str(payload.get("id") or "")
+        store = self.meeting_store()
+        found = next((n for n in store.items(mid, "nudge") if n["id"] == nid), None)
+        if found is None:
+            raise UiError("no such note from XENIO", 404)
+        stored = store.item(mid, {**found, "status": "dismissed"})
+        self.meeting_bus().emit(mid, "nudge.dismissed", {"item": stored}, f"nudge.dismissed:{nid}:{stored['version']}")
+        return {"item": stored}
+
+    def _nudge(self, mid: str, nudge: dict, notify: bool) -> None:
+        """Something XENIO raises in Proactive mode: in the chat; popped up when your notification level says so; in your
+        ears only with private voice on. Never into the meeting."""
+        stored = self.meeting_store().item(mid, nudge)
+        self.meeting_bus().emit(mid, "nudge.raised", {"item": stored, "notify": notify}, f"nudge.raised:{stored['id']}")
+        if notify:
+            self._say_privately(mid, nudge["text"])
+
+    def _say_privately(self, mid: str, text: str) -> None:
+        if not self.meeting_participation().get(mid)["private_voice"] or self.voice is None or self.loop is None:
+            return
+        speak = getattr(self.voice, "speak", None)
+        if speak is not None:
+            asyncio.run_coroutine_threadsafe(speak(text[:240]), self.loop)
+
+    def _hold_voice(self, on: bool) -> None:
+        if self.voice is not None and hasattr(self.voice, "meeting_hold"):
+            self.voice.meeting_hold = on
+
+    def _voice_command(self, mid: str, heard: dict, line: dict) -> None:
+        """You said "Xenio, ..." in the meeting: the same as typing it, kept as said by voice."""
+        import uuid as _uuid
+
+        store = self.meeting_store()
+        if heard.get("ask"):
+            said = store.item(mid, {"id": f"console-{_uuid.uuid4().hex[:10]}", "kind": "console", "status": "ask", "command": line.get("text", ""),
+                                    "reply": "Yes? Say what you want after “Xenio”, or type it here.", "via": "voice", "evidence": [line["id"]]})
+            self.meeting_bus().emit(mid, "console.replied", {"item": said}, f"console.replied:{said['id']}:1")
+            return
+        out = self.meeting_command({"meeting": mid, "text": heard["command"], "via": "voice"})
+        if heard.get("public"):
+            note = store.item(mid, {"id": f"console-{_uuid.uuid4().hex[:10]}", "kind": "console", "status": "public", "command": line.get("text", ""),
+                                    "reply": "I don't speak into the meeting. What I make for this is here, for you to share.", "via": "voice",
+                                    "evidence": [line["id"]]})
+            self.meeting_bus().emit(mid, "console.replied", {"item": note}, f"console.replied:{note['id']}:1")
+        if out.get("reply"):
+            self._say_privately(mid, out["reply"])
+
+    def _past_items(self, mid: str) -> list[dict]:
+        """Other meetings' decisions, tasks and questions, for "last time you decided ..."."""
+        store, out = self.meeting_store(), []
+        for m in store.meetings(limit=30):
+            if m["id"] == mid:
+                continue
+            for i in store.items(m["id"]):
+                if i["kind"] in ("decision", "action", "question"):
+                    out.append({**i, "meeting_title": f"{m['title']}"})
+        return out[:600]
+
+    # ---- the whiteboard (Phase 7) --------------------------------------------------------------------------------------
+
+    def meeting_board(self, meeting_id: str):
+        board = self._boards.get(meeting_id)
+        if board is None:
+            from app.meetings.board import Board
+
+            bus = self.meeting_bus()
+            board = Board(meeting_id, self.meeting_store(), record=lambda kind, eid, payload: bus.emit(meeting_id, kind, payload, eid),
+                          on_change=lambda op, item: self._miro_send(meeting_id, op, item))
+            self._boards[meeting_id] = board
+            board.catch_up(self.meeting_store().items(meeting_id))  # a meeting from before the board: its points, once
+        return board
+
+    def _board_follow(self, mid: str, item: dict) -> None:
+        try:
+            self.meeting_board(mid).follow(item)
+        except Exception as exc:  # the board never stops the notes
+            event(log, "Board did not follow an item", logging.WARNING, error=str(exc)[:160])
+
+    def _miro_worker(self):
+        if self._miro_work is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._miro_work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="xenio-miro")
+        return self._miro_work
+
+    def _miro_sync(self, mid: str):
+        """The Miro link of this meeting's board, when there is one (and the token is in the Keychain)."""
+        sync = self._miro.get(mid)
+        if sync is not None:
+            return sync
+        meta = next((i for i in self.meeting_store().items(mid, "board_meta") if i["id"] == "miro"), None)
+        if meta is None or not meta.get("board"):
+            return None
+        from app.foundry.mcp import Keychain
+        from app.meetings.miro import KEYCHAIN_ACCOUNT, MiroClient, MiroError, MiroSync
+
+        token = Keychain().get(KEYCHAIN_ACCOUNT)
+        if not token:
+            return None
+        try:
+            sync = MiroSync(self.meeting_board(mid), MiroClient(token, meta["board"]))
+        except MiroError:
+            return None
+        self._miro[mid] = sync
+        return sync
+
+    def _miro_send(self, mid: str, op: str, item: dict) -> None:
+        sync = self._miro.get(mid)
+        if sync is not None:
+            self._miro_worker().submit(self._quietly, sync.push, op, item)
+
+    @staticmethod
+    def _quietly(fn, *args):
+        try:
+            return fn(*args)
+        except Exception as exc:  # said on the board's page (last_error), logged; never a crash
+            event(log, "Miro step failed", logging.WARNING, error=str(exc)[:160])
+            return None
+
+    def _miro_pull(self, mid: str, every: float = 6.0) -> None:
+        sync = self._miro.get(mid) if mid else None
+        if sync is None or time.monotonic() - self._miro_pulled.get(mid, 0) < every:
+            return
+        self._miro_pulled[mid] = time.monotonic()
+        self._miro_worker().submit(self._quietly, sync.pull)
+
+    def meeting_board_state(self, meeting_id: str) -> dict:
+        mid = meeting_id or self._meeting_id
+        if not mid or self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        board = self.meeting_board(mid)
+        sync = self._miro_sync(mid)
+        self._miro_pull(mid, 5.0)
+        meta = next((i for i in self.meeting_store().items(mid, "board_meta") if i["id"] == "miro"), None)
+        return {"meeting": mid, "items": board.items(), "version": board.version(), "history": board.history()[-200:],
+                "miro": {"connected": sync is not None, "url": (meta or {}).get("url", ""), "name": (meta or {}).get("name", ""),
+                         "linked": bool(meta), "error": sync.last_error if sync else "",
+                         "sent": sync.stats["sent"] if sync else 0, "failed": sync.stats["failed"] if sync else 0}}
+
+    def meeting_board_op(self, payload: dict) -> dict:
+        """You change the board: add, move, rewrite, recolour or remove one item. From an old view, a conflict is said."""
+        from app.meetings.board import BoardConflict, BoardError
+
+        mid = str(payload.get("meeting") or "")
+        if self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        base = payload.get("base_version")
+        try:
+            item = self.meeting_board(mid).apply(str(payload.get("op") or ""), dict(payload.get("item") or {}), "user",
+                                                 int(base) if base is not None else None)
+        except BoardConflict as exc:
+            raise UiError("Someone changed this meanwhile; the board now shows their version", 409) from None
+        except BoardError as exc:
+            raise UiError(str(exc), 422) from None
+        return {"item": item}
+
+    def meeting_board_restore(self, payload: dict) -> dict:
+        mid = str(payload.get("meeting") or "")
+        if self.meeting_store().meeting(mid) is None:
+            raise UiError("no such meeting", 404)
+        return {"changed": self.meeting_board(mid).restore(int(payload.get("seq") or 0))}
+
+    def meeting_board_miro(self, payload: dict) -> dict:
+        """Put this meeting's board in Google Meet: link a Miro board (or make one), and keep the two in step.
+        The token goes to the Keychain and is never sent back."""
+        from app.foundry.mcp import Keychain, McpError
+        from app.meetings.miro import KEYCHAIN_ACCOUNT, MiroClient, MiroError, MiroSync, board_id
+
+        mid = str(payload.get("meeting") or "")
+        store = self.meeting_store()
+        meeting = store.meeting(mid)
+        if meeting is None:
+            raise UiError("no such meeting", 404)
+        action = str(payload.get("action") or "connect")
+        keychain = Keychain()
+        if action == "disconnect":
+            self._miro.pop(mid, None)
+            store.item(mid, {"id": "miro", "kind": "board_meta", "status": "unlinked", "board": "", "url": "", "evidence": []})
+            if payload.get("forget_token"):
+                keychain.delete(KEYCHAIN_ACCOUNT)
+            return self.meeting_board_state(mid)
+        token = str(payload.get("token") or "").strip()
+        try:
+            if token:
+                keychain.put(KEYCHAIN_ACCOUNT, token)
+            token = token or keychain.get(KEYCHAIN_ACCOUNT)
+            if not token:
+                raise UiError("Paste your Miro token first (from a Miro app with boards:read and boards:write)", 422)
+            if payload.get("create"):
+                made = MiroClient.create_board(token, meeting.get("title") or "XENIO meeting")
+                bid = made["id"]
+            else:
+                bid = board_id(str(payload.get("board") or ""))
+            client = MiroClient(token, bid)
+            info = client.check()
+        except McpError as exc:
+            raise UiError(str(exc), 422) from None
+        except MiroError as exc:
+            raise UiError(str(exc), 422 if exc.status in (0, 401, 403, 404) else 502) from None
+        store.item(mid, {"id": "miro", "kind": "board_meta", "status": "linked", "board": info["id"], "url": info["url"],
+                         "name": info["name"], "evidence": []})
+        sync = MiroSync(self.meeting_board(mid), client)
+        self._miro[mid] = sync
+        self._miro_worker().submit(self._quietly, sync.push_all)
+        event(log, "Meeting board linked to Miro", meeting=mid)
+        return self.meeting_board_state(mid)
+
+    def meeting_approve(self, payload: dict) -> dict:
+        """A team proposal that changes something outside XENIO (a calendar event): done only on your yes, once."""
+        mid, pid, yes = str(payload.get("meeting") or ""), str(payload.get("id") or ""), payload.get("yes") is True
+        store = self.meeting_store()
+        found = next((i for i in store.items(mid, "approval") if i["id"] == pid), None)
+        if found is None:
+            raise UiError("no such proposal", 404)
+        if found["status"] != "pending":
+            raise UiError(f"already {found['status']}", 409)
+        bus = self.meeting_bus()
+
+        def keep(item, kind):
+            stored = store.item(mid, item)
+            bus.emit(mid, kind, {"item": stored}, f"{kind}:{pid}:{stored['version']}")
+            return stored
+        if not yes:
+            return {"item": keep({**found, "status": "declined"}, "approval.declined")}
+        keep({**found, "status": "approved"}, "approval.approved")
+        from app.meetings.team import carry_out
+
+        done = carry_out(found)
+        return {"item": keep({**found, **done}, "approval.done" if done["status"] == "done" else "approval.failed")}
+
+    def meeting_store(self):
+        if self._meeting_store is None:
+            from app.meetings.store import MeetingStore
+
+            self._meeting_store = MeetingStore(self.settings.data_dir / "meetings.db")
+        return self._meeting_store
+
+    def meeting_list(self) -> dict:
+        """Every meeting, newest first: each one a conversation to reopen, with what it holds."""
+        return {"meetings": self.meeting_store().meetings(), "live": self._meeting_id if self._meetings is not None and
+                self._meetings.st.state in ("starting", "capturing", "paused", "reconnecting") else ""}
+
+    def meeting_transcript(self, meeting_id: str = "") -> dict:
+        """The lines so far (the live meeting's, or one from before): the page rebuilds from this once, then follows events."""
+        mid = meeting_id or self._meeting_id
+        if not mid:
+            return {"meeting": None, "lines": []}
+        store = self.meeting_store()
+        return {"meeting": store.meeting(mid), "lines": store.transcript(mid),
+                "items": [i for i in store.items(mid) if not i["kind"].startswith("board")]}  # the board has its own page
+
+    def _meeting_line(self, kind: str, line: dict) -> None:
+        """A transcript line (partial, final, retracted) or a gap: kept, logged in order, and on the page at once."""
+        store, mid = self.meeting_store(), self._meeting_id
+        if kind in ("transcript.segment.partial", "transcript.segment.final"):
+            store.segment(mid, line)
+        self.meeting_bus().emit(mid, kind, line, f"{kind}:{line.get('id')}:{line.get('seq', '')}")
+
+    def _meeting_follow(self) -> None:
+        """While a meeting is captured: its sound is transcribed as it comes (Nabh Whisper, app/meetings/transcribe.py),
+        and its state - time, sources, loudness - is published a few times a second for the indicator and the room."""
+        for task in self._meeting_tasks:
+            task.cancel()
+        capture = self.meetings()
+        from app.meetings.transcribe import LiveTranscriber
+        from app.voice.stt import create_stt
+
+        stt = create_stt(self.settings.stt)  # its own: the voice engine's settings (follow-up rules) never touch it
+        self._meeting_id = capture.st.session
+        self.meeting_store().create(self._meeting_id, f"Meeting {datetime.now().strftime('%d %b %H:%M')}", "mac",
+                                    capture.st.app)
+        from app.integrations import nabh
+        from app.meetings import intel
+
+        model = nabh.client()  # the user's decision: meetings run on Nabh models only, never the free main model
+        mid, bus = self._meeting_id, self.meeting_bus()
+        self._intel = intel.MeetingIntel(mid, self.meeting_store(), intel.writer(model),
+                                         emit=lambda kind, data: bus.emit(mid, kind, data),
+                                         record=lambda kind, eid, item: (bus.emit(mid, kind, {"item": item}, eid), self._board_follow(mid, item))) \
+            if model is not None else None
+        from app.meetings.participation import Proactive, VoiceCommands
+
+        voice = VoiceCommands(name=getattr(self.settings, "name", "") or "Xenio")
+        settings = self.meeting_participation()
+        self._proactive = Proactive(mid, self.meeting_store(), settings, lambda nudge, notify: self._nudge(mid, nudge, notify),
+                                    past=self._past_items)
+
+        def on_final(line: dict) -> None:
+            heard = voice.hear(line, settings.get(mid)["wake"])
+            if heard is not None:  # yours, to XENIO: done privately, and not part of the meeting's notes
+                asyncio.get_running_loop().run_in_executor(None, self._quietly, self._voice_command, mid, heard, line)
+                return
+            if self._intel is not None:
+                self._intel.add_line(line)
+            self._proactive.line(line)
+        self._transcriber = LiveTranscriber(stt, self._meeting_line, on_final=on_final) if stt is not None else None
+        self._hold_voice(True)
+        if stt is None:
+            self.meeting_bus().emit(self._meeting_id, "transcript.unavailable", {"why": "speech recognition is not set up (STT_API_KEY)"})
+
+        async def listen():
+            transcriber = self._transcriber
+            if transcriber is not None:
+                transcriber.start(capture.st.started)
+            async for chunk in capture.chunks():
+                if transcriber is not None:
+                    await transcriber.feed(chunk)
+            if transcriber is not None:
+                await transcriber.flush()
+                event(log, "Meeting transcript totals", meeting=self._meeting_id, **transcriber.summary())
+            if self._intel is not None:
+                await self._intel.finish()
+            self.meeting_store().update(self._meeting_id, state="ended", ended=time.time(), app=capture.st.app)
+            self.meeting_bus().emit(self._meeting_id, "meeting.closed", {"lines": len(self.meeting_store().transcript(self._meeting_id, True))},
+                                    f"closed:{self._meeting_id}")
+            self._hold_voice(False)
+            self._write_minutes(self._meeting_id)
+
+        async def tick():
+            checked = time.monotonic()
+            while capture.st.state not in ("stopped", "error", "idle"):
+                if self._intel is not None:
+                    self._intel.maybe_run()  # a batch that is due by time, not only by lines
+                self._miro_pull(self._meeting_id)
+                if time.monotonic() - checked > 5.0:  # the proactive rules: cheap, but not four times a second
+                    checked = time.monotonic()
+                    self._quietly(self._proactive.check)
+                self.state.meeting = capture.status()
+                self.publish_state()
+                await asyncio.sleep(0.25)
+            self.state.meeting = capture.status()
+            self.publish_state()
+
+        self._meeting_tasks = [asyncio.ensure_future(listen()), asyncio.ensure_future(tick())]
+
+    def phantom_choose(self, payload: dict) -> dict:
+        """Take over, or XENIO joins openly: your choice after they asked whether it is a bot."""
+        if self.phantom is None:
+            raise UiError("Phantom Mode is not available", 404)
+        from app.live.phantom import PhantomError
+
+        choice = str(payload.get("choice") or "")
+
+        async def choose():
+            return self.phantom.choose(choice)
+        try:
+            return self.run(choose(), timeout=5)
+        except PhantomError as exc:
+            raise UiError(str(exc), 409) from None
+
+    def phantom_stop(self, why: str = "you stopped it") -> bool:
+        if self.phantom is None or not (self.phantom.session or self.phantom.offer):
+            return False
+
+        working = self.phantom.session is not None and self.phantom.session.kind == "task"
+
+        async def stop():
+            out = self.phantom.stop(why)
+            if working and self.orchestrator.busy:
+                # measured 2026-11-21: Stop ended Phantom Mode, but the step it was on went on clicking in Safari
+                await self.orchestrator.interrupt()
+            return out
+        try:
+            return bool(self.run(stop(), timeout=10).get("stopped"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def phantom_task(self, s, phantom) -> None:
+        """A task in Phantom Mode: XENIO's main agent works on it step after step, each step a full turn with its tools,
+        until it says it is done, needs you, runs out of time or steps, or you stop it. Small confirmable steps inside
+        XENIO's workspace go ahead under a task grant; anything outside it, or high risk, still asks."""
+        from app.live.phantom import NAME
+
+        for _ in range(240):  # the turn that started it finishes first
+            if not self.turn_running():
+                break
+            await asyncio.sleep(0.25)
+        left = max(60.0, s.until - time.monotonic())
+        if self.gate is not None and hasattr(self.gate, "grant_task"):
+            self.gate.grant_task(f"{NAME}: {s.goal[:120]}", left)
+        text = f"{NAME}: {s.goal}"
+        try:
+            for step in range(1, PHANTOM_ROUNDS + 1):
+                if s.status == "ended" or time.monotonic() >= s.until:
+                    break
+                phantom.progress(f"Working · step {step}")
+                turn_id = uuid.uuid4().hex[:12]
+                task = asyncio.ensure_future(self._turn(turn_id, text, "phantom", context=PHANTOM_NOTE.format(goal=s.goal.replace('"', "'")),
+                                                        quiet=True))
+                self._turn_task = task
+                response = await task
+                if s.status == "ended":
+                    break
+                if response is None or getattr(response, "cancelled", False):
+                    for _ in range(40):  # a steer starts its turn just after this one stops: give it a moment to appear
+                        if self._turn_task is not task or s.status == "ended":
+                            break
+                        await asyncio.sleep(0.05)
+                    steering = self._turn_task
+                    if steering is not None and steering is not task and not steering.done():
+                        await steering  # you guided it mid-step: that turn carried on, and the work goes on after it
+                        text = f"{NAME}: keep going with the task, taking in what the user just said."
+                        continue
+                    break
+                found = PHANTOM_STATUS.findall(response.text or "")
+                status, note = (found[-1][0].upper(), found[-1][1].strip()) if found else ("CONTINUE", "")
+                first = next((line.strip() for line in (response.text or "").splitlines() if line.strip() and not line.strip().upper().startswith("PHANTOM:")), "")
+                phantom.progress(note[:80] or f"Step {step} done", summary=(note if status == "DONE" else first)[:200])
+                if status == "DONE":
+                    s.summary = note[:200] or s.summary
+                    break
+                if status == "NEED_YOU":
+                    phantom.ask(note or "XENIO needs you to decide something to go on.")
+                    while s.status == "waiting_for_you" and time.monotonic() < s.until:
+                        await asyncio.sleep(0.5)
+                    if s.status == "ended":
+                        break
+                    text = f"{NAME}: the user answered: {s.guidance[-1] if s.guidance else 'go on'}. Keep going with the task."
+                    s.nudge = False
+                    continue
+                text = f"{NAME}: keep going with the task." + (f" {note}" if note else "")
+        finally:
+            if self.gate is not None and hasattr(self.gate, "end_task"):
+                self.gate.end_task("Phantom Mode ended")
 
     def set_paused(self, paused: bool) -> dict:
         self.state.paused = bool(paused)

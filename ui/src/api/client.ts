@@ -66,6 +66,31 @@ export interface XenioApi {
   lesson(id: number, signal?: AbortSignal): Promise<Lesson>;
   changeLearning(change: Record<string, unknown>): Promise<LearningResult>;
   cancel(): Promise<{ cancelled: boolean }>;
+  phantomAnswer(id: string, go: boolean): Promise<{ ok: boolean; go: boolean }>;
+  phantomStop(): Promise<{ stopped: boolean }>;
+  phantomChoose(choice: "take_over" | "together"): Promise<{ ok: boolean }>;
+  auraDemo(): Promise<{ ok: boolean; seconds: number }>;
+  meetingCapture(action: "start" | "pause" | "resume" | "stop" | "status", options?: { app?: string; mic?: boolean; event?: string }): Promise<import("./types").MeetingCapture>;
+  meetingUpcoming(fresh?: boolean): Promise<import("./types").Upcoming>;
+  models(): Promise<import("./types").ModelCatalog>;
+  chooseModel(model: string): Promise<import("./types").ModelCatalog>;
+  meetingBriefing(event: string, fresh?: boolean): Promise<import("./types").Briefing>;
+  meetingList(): Promise<{ meetings: import("./types").MeetingSummary[]; live: string }>;
+  meetingTeam(meeting: string, ask: string, specialist?: string): Promise<{ job: import("./types").MeetingItem }>;
+  meetingCommand(meeting: string, text: string): Promise<{ kind: string; reply?: string; item?: import("./types").MeetingItem; job?: import("./types").MeetingItem }>;
+  meetingEdit(meeting: string, id: string, changes: Record<string, string | null>): Promise<{ item: import("./types").MeetingItem }>;
+  meetingRename(meeting: string, title: string): Promise<{ meeting: { id: string; title: string } }>;
+  meetingJob(meeting: string, id: string, action: "pause" | "cancel" | "resume"): Promise<{ job: import("./types").MeetingItem }>;
+  meetingEvents(meeting: string, since?: number): Promise<{ meeting: string; events: import("./types").MeetingEvent[] }>;
+  meetingBoard(meeting: string): Promise<import("../pages/Whiteboard").BoardState>;
+  meetingParticipation(meeting: string): Promise<import("./types").ParticipationState>;
+  meetingParticipationSet(meeting: string, changes: Partial<import("./types").Participation>, asDefault?: boolean): Promise<import("./types").ParticipationState>;
+  meetingNudge(meeting: string, id: string): Promise<{ item: import("./types").MeetingItem }>;
+  meetingBoardOp(meeting: string, op: "add" | "update" | "remove", item: Record<string, unknown>, baseVersion?: number): Promise<{ item: unknown }>;
+  meetingBoardRestore(meeting: string, seq: number): Promise<{ changed: number }>;
+  meetingBoardMiro(meeting: string, body: Record<string, unknown>): Promise<import("../pages/Whiteboard").BoardState>;
+  meetingApprove(meeting: string, id: string, yes: boolean): Promise<{ item: import("./types").MeetingItem }>;
+  meetingTranscript(meeting?: string): Promise<{ meeting: { id: string; title: string } | null; lines: import("./types").MeetingLine[]; items?: import("./types").MeetingItem[] }>;
   newConversation(): Promise<{ ok: boolean }>;
   chats(query: string, signal?: AbortSignal): Promise<{ chats: import("./types").ChatSummary[]; current: string | null }>;
   changeChat(id: string, action: "open" | "delete"): Promise<{ ok: boolean }>;
@@ -206,6 +231,68 @@ export class HttpApi implements XenioApi {
     return this.request<LearningResult>("POST", "/learning", { body: change, timeout: change.action === "compose" || change.action === "add_material" ? 400_000 : 90_000 });
   }
   cancel() { return this.request<{ cancelled: boolean }>("POST", "/chat/cancel", { body: {} }); }
+  phantomAnswer(id: string, go: boolean) { return this.request<{ ok: boolean; go: boolean }>("POST", "/phantom/answer", { body: { id, go } }); }
+  phantomStop() { return this.request<{ stopped: boolean }>("POST", "/phantom/stop", { body: {} }); }
+  phantomChoose(choice: "take_over" | "together") { return this.request<{ ok: boolean }>("POST", "/phantom/choose", { body: { choice } }); }
+  auraDemo() { return this.request<{ ok: boolean; seconds: number }>("POST", "/aura/demo", { body: {} }); }
+  meetingList() { return this.request<{ meetings: import("./types").MeetingSummary[]; live: string }>("GET", "/meetings"); }
+  meetingTeam(meeting: string, ask: string, specialist = "") {
+    return this.request<{ job: import("./types").MeetingItem }>("POST", "/meetings/team", { body: { meeting, ask, specialist } });
+  }
+  meetingCommand(meeting: string, text: string) {
+    return this.request<{ kind: string; reply?: string; item?: import("./types").MeetingItem; job?: import("./types").MeetingItem }>("POST", "/meetings/command", { body: { meeting, text } });
+  }
+  meetingEdit(meeting: string, id: string, changes: Record<string, string | null>) {
+    return this.request<{ item: import("./types").MeetingItem }>("POST", "/meetings/edit", { body: { meeting, id, changes } });
+  }
+  meetingRename(meeting: string, title: string) {
+    return this.request<{ meeting: { id: string; title: string } }>("POST", "/meetings/edit", { body: { meeting, title } });
+  }
+  meetingJob(meeting: string, id: string, action: "pause" | "cancel" | "resume") {
+    return this.request<{ job: import("./types").MeetingItem }>("POST", "/meetings/job", { body: { meeting, id, action } });
+  }
+  meetingEvents(meeting: string, since = 0) {
+    return this.request<{ meeting: string; events: import("./types").MeetingEvent[] }>("GET", `/meetings/events?meeting=${encodeURIComponent(meeting)}&since=${since}`);
+  }
+  meetingParticipation(meeting: string) {
+    return this.request<import("./types").ParticipationState>("GET", `/meetings/participation?meeting=${encodeURIComponent(meeting)}`);
+  }
+  meetingParticipationSet(meeting: string, changes: Partial<import("./types").Participation>, asDefault = false) {
+    return this.request<import("./types").ParticipationState>("POST", "/meetings/participation", { body: { meeting, changes, as_default: asDefault } });
+  }
+  meetingNudge(meeting: string, id: string) {
+    return this.request<{ item: import("./types").MeetingItem }>("POST", "/meetings/nudge", { body: { meeting, id, action: "dismiss" } });
+  }
+  meetingBoard(meeting: string) {
+    return this.request<import("../pages/Whiteboard").BoardState>("GET", `/meetings/board?meeting=${encodeURIComponent(meeting)}`);
+  }
+  meetingBoardOp(meeting: string, op: "add" | "update" | "remove", item: Record<string, unknown>, baseVersion?: number) {
+    return this.request<{ item: unknown }>("POST", "/meetings/board/op", { body: { meeting, op, item, ...(baseVersion != null ? { base_version: baseVersion } : {}) } });
+  }
+  meetingBoardRestore(meeting: string, seq: number) {
+    return this.request<{ changed: number }>("POST", "/meetings/board/restore", { body: { meeting, seq } });
+  }
+  meetingBoardMiro(meeting: string, body: Record<string, unknown>) {
+    return this.request<import("../pages/Whiteboard").BoardState>("POST", "/meetings/board/miro", { body: { meeting, ...body } });
+  }
+  meetingApprove(meeting: string, id: string, yes: boolean) {
+    return this.request<{ item: import("./types").MeetingItem }>("POST", "/meetings/approve", { body: { meeting, id, yes } });
+  }
+  meetingTranscript(meeting = "") {
+    return this.request<{ meeting: { id: string; title: string } | null; lines: import("./types").MeetingLine[]; items?: import("./types").MeetingItem[] }>("GET", `/meetings/transcript${meeting ? `?meeting=${encodeURIComponent(meeting)}` : ""}`);
+  }
+  models() { return this.request<import("./types").ModelCatalog>("GET", "/models"); }
+  chooseModel(model: string) { return this.request<import("./types").ModelCatalog>("POST", "/models", { body: { model } }); }
+  meetingUpcoming(fresh = false) {
+    return this.request<import("./types").Upcoming>("GET", `/meetings/upcoming${fresh ? "?fresh=1" : ""}`);
+  }
+  meetingBriefing(event: string, fresh = false) {
+    return this.request<import("./types").Briefing>("GET", `/meetings/briefing?event=${encodeURIComponent(event)}${fresh ? "&fresh=1" : ""}`);
+  }
+  meetingCapture(action: "start" | "pause" | "resume" | "stop" | "status", options: { app?: string; mic?: boolean; event?: string } = {}) {
+    return action === "status" ? this.request<import("./types").MeetingCapture>("GET", "/meetings/capture")
+      : this.request<import("./types").MeetingCapture>("POST", "/meetings/capture", { body: { action, ...options } });
+  }
   newConversation() { return this.request<{ ok: boolean }>("POST", "/chat/new", { body: {}, timeout: 70_000 }); }
   chats(query: string, signal?: AbortSignal) { return this.request<{ chats: import("./types").ChatSummary[]; current: string | null }>("GET", `/chats?q=${encodeURIComponent(query)}`, { signal }); }
   changeChat(id: string, action: "open" | "delete") { return this.request<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}`, { body: { action } }); }

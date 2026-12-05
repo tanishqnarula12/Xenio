@@ -450,6 +450,23 @@ def describe_devices(input_device: int | str | None = None, output_device: int |
     return AudioDevices(str(inp["name"]), str(out["name"]))
 
 
+MIC_TAPS: set = set()  # other parts of XENIO hearing the same microphone (a meeting's "You"): fn(pcm16 bytes), PortAudio thread
+MIC_RUNNING = {"count": 0}  # open Microphone streams in this process
+
+
+def tap_microphone(fn):
+    """Hear XENIO's own microphone stream, without opening a second one (measured 2026-11-22: a second stream on the same
+    microphone stopped the voice engine's within seconds). Returns something with ``close()``; None when no stream runs."""
+    if MIC_RUNNING["count"] <= 0:
+        return None
+    MIC_TAPS.add(fn)
+
+    class _Tap:
+        def close(self) -> None:
+            MIC_TAPS.discard(fn)
+    return _Tap()
+
+
 class Microphone:
     """Continuous 16 kHz mono int16 capture delivered as 80 ms frames on an asyncio queue."""
 
@@ -472,6 +489,13 @@ class Microphone:
                 self.dropped_frames += 1
             assert self._loop is not None
             self._loop.call_soon_threadsafe(self._put, indata[:, 0].copy())
+            if MIC_TAPS:
+                pcm = indata[:, 0].tobytes()
+                for tap in list(MIC_TAPS):
+                    try:
+                        tap(pcm)
+                    except Exception:  # noqa: BLE001 - a listener never stops the microphone
+                        pass
 
         device, extra = resolve_input_device(self._device)
         try:
@@ -485,6 +509,7 @@ class Microphone:
                 extra_settings=extra,
             )
             self._stream.start()
+            MIC_RUNNING["count"] += 1
         except Exception as exc:
             raise MicrophoneUnavailable(f"Could not open the microphone: {exc}") from exc
         log.info("Microphone started", extra={"fields": {"device": device if device is not None else "default", "wasapi": extra is not None}})
@@ -512,6 +537,7 @@ class Microphone:
     async def stop(self) -> None:
         if self._stream is not None:
             stream, self._stream = self._stream, None
+            MIC_RUNNING["count"] = max(0, MIC_RUNNING["count"] - 1)
             try:
                 stream.stop()
                 stream.close()

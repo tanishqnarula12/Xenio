@@ -8,6 +8,8 @@ export type NativeMessage =
   | { type: "closeChat" }
   | { type: "status"; shortcut: string; shortcut_status: string; accessibility: boolean; screens: number; location?: string }
   | { type: "location"; lat: number; lon: number; accuracy_m: number; label: string }
+  | { type: "stopWork" }
+  | { type: "phantomAnswer"; id: string; go: boolean }  // Go / Not now pressed on the island at the notch  // Stop pressed on the island at the notch while XENIO works
   | { type: "resized"; width: number; height: number; done?: boolean }  // the whole chat resized by its grip (done: the mouse let go)
   | { type: "moved"; dx: number; dy: number }  // the panel is being dragged: how far since the last move (page pixels, y down)
   | { type: "hover"; on: boolean }
@@ -27,6 +29,7 @@ type Outgoing =
   | { type: "open"; url: string }
   | { type: "surface"; glass: boolean }
   | { type: "music"; on: boolean }  // music mode: the orb moves with what the Mac is playing  // glass: no card, the orb floats; otherwise the dark card the chat sits on
+  | { type: "phantomOffer"; id?: string; text?: string; seconds?: number; hide?: boolean }  // the offer at the notch too
   | { type: "glass"; shapes: { x: number; y: number; w: number; h: number; r: number; style?: "regular" | "clear" | "tinted" }[]; instant?: boolean };  // real Liquid Glass behind these
 
 interface WebkitBridge {

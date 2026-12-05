@@ -27,7 +27,94 @@ export interface AssistantSnapshot {
   voice_since?: number | null;
   /** what XENIO's hands are really doing inside the running desktop tool */
   action?: HandsAction | null;
+  /** Phantom Mode: its 30-second offer, or the session running */
+  phantom?: PhantomState | null;
+  /** a meeting being captured on this Mac (app/meetings/capture.py) */
+  meeting?: MeetingCapture | null;
 }
+
+export interface MeetingLine {
+  id: string; seq: number; source: "meeting" | "mic" | string; speaker: string; start_ms: number; end_ms: number;
+  text: string; final: boolean | number; language?: string;
+}
+
+export interface MeetingItem {
+  id: string; kind: "topic" | "note" | "decision" | "action" | "question" | "job" | "approval" | "console" | "nudge"; status: string; evidence: string[]; version: number;
+  /** "user" when you wrote or changed it: XENIO never writes over it */
+  edited_by?: string; created?: number; updated?: number;
+  /** a console exchange: what you typed, and XENIO's private answer */
+  command?: string; reply?: string; did?: string; via?: string;
+  /** something XENIO raised in Proactive mode */
+  type?: string; about?: string;
+  title?: string; text?: string; task?: string; section?: string; owner?: string | null; deadline?: string | null;
+  priority?: string | null; confidence?: number;
+  /** a team job (app/meetings/team.py): what you asked, who did it, how far it is, what it made */
+  ask?: string; specialist?: string; step?: string; error?: string; seconds?: number; after?: string; result?: TeamResult;
+  /** a proposal that waits for your yes */
+  action?: string; start?: string; end?: string; what?: string; outcome?: { link?: string; start?: string; end?: string };
+}
+
+export interface TeamRow { text?: string; task?: string; heading?: string; body?: string; status?: string; owner?: string | null;
+  deadline?: string | null; evidence?: string[]; sources?: number[] }
+
+export interface TeamResult {
+  kind: "research" | "document" | "tasks" | "follow_up" | "minutes"; title: string; dropped: number; summary?: string;
+  points?: TeamRow[]; sources?: { n: number; url: string; title: string }[]; unanswered?: string[];
+  sections?: TeamRow[]; tasks?: TeamRow[]; decisions?: TeamRow[]; actions?: TeamRow[]; open_questions?: TeamRow[]; next_steps?: TeamRow[];
+  to?: string | null; subject?: string; body?: string; draft?: boolean;
+}
+
+export interface MeetingSummary {
+  id: string; title: string; source: string; app: string; state: string; started: number; ended: number | null;
+  lines: number; decisions: number; actions: number; notes: number; open_questions: number; first_line: string | null;
+}
+
+export interface Participation {
+  mode: "silent" | "proactive"; level: "low" | "medium" | "high"; notify: "off" | "important" | "all"; private_voice: boolean;
+  public_voice: boolean; wake: "voice" | "typed"; quiet_until: number; kinds: Record<string, boolean>; watch: string[]; agenda: string[];
+}
+export interface ParticipationState { meeting: string; settings: Participation; supported: { public_voice: boolean; public_voice_why: string; private_voice: boolean } }
+
+export interface UpcomingEvent { id: string; title: string; start: string; end: string; meet: string; organizer: string; people: number; briefed: boolean }
+export interface Upcoming { connected: boolean; why: string; events: UpcomingEvent[] }
+export interface BriefRow { id?: string; text?: string; task?: string; owner?: string | null; deadline?: string | null; meeting_title?: string;
+  minutes?: number | null; sources?: string[]; title?: string; url?: string; kind?: string }
+export interface Briefing {
+  event: { id: string; title: string; start: string; end: string; meet: string; link: string; organizer: string };
+  participants: { name: string; email: string; response: string; organizer: boolean; you: boolean }[]; participants_note: string;
+  description: string; earlier: { id: string; title: string; when: number; why: string }[]; previous_summary: string[];
+  decided: BriefRow[]; pending: BriefRow[]; open_questions: BriefRow[]; documents: BriefRow[];
+  projects: { name: string; status: string; focus: string | null; shared: string[] }[];
+  purpose: string | null; agenda: BriefRow[]; questions: BriefRow[]; model: string | null; dropped: number; made_at: number;
+}
+
+export interface ModelOption { id: string; label: string; provider: string; seconds: number | null; free: boolean; expires: boolean; note: string }
+export interface ModelCatalog { current: string; in_use: string; measured: ModelOption[]; more: ModelOption[]; listed_at: number | null }
+
+export interface MeetingEvent { seq: number; id: string; type: string; at: number; body: Record<string, unknown> }
+
+export interface MeetingSource { chunks: number; seconds: number; level: number; gaps: number; dropped: number; fresh: boolean }
+
+export interface MeetingCapture {
+  session: string; state: "idle" | "starting" | "capturing" | "paused" | "reconnecting" | "stopped" | "error";
+  app: string; error: string; seconds: number; started: number | null;
+  sources: { meeting: MeetingSource; mic: MeetingSource } & Record<string, MeetingSource>;
+}
+
+export interface PhantomOffer {
+  id: string; kind: "chat" | "task"; who: string; where: string; goal: string; style: string;
+  minutes: number; max_messages: number; expires_at: number; seconds: number;
+}
+
+export interface PhantomSession {
+  id: string; kind: "chat" | "task"; who: string; where: string; goal: string;
+  status: "starting" | "watching" | "reading" | "replying" | "waiting_for_you" | "flagged" | "ended";
+  say: string; sent: number; max_messages: number; log: { dir: "in" | "out"; text: string }[];
+  question: string; flag: { kind: string; why: string; message: string } | null; summary: string; ended: string; left_s: number;
+  caught?: boolean; together?: boolean;
+}
+
+export interface PhantomState { name: string; offer: PhantomOffer | null; session: PhantomSession | null }
 
 export interface HandsAction {
   state: "looking" | "acting" | "recovering" | "verifying" | "done" | "failed" | string;
@@ -35,6 +122,8 @@ export interface HandsAction {
   step?: number | null;
   total?: number | null;
   verified?: boolean | null;
+  /** the step in a few plain words, from XENIO itself ("Pressing “Send”", "Typing in “Email”") */
+  say?: string | null;
 }
 
 /** What seeing and acting on the desktop really cost (app/desktop/metrics.py): empty until something was measured */

@@ -263,6 +263,52 @@ describe("the floating orb", () => {
     expect(posted.slice(before).some((m) => m.type === "hide")).toBe(false);  // never gone, not even for a moment
   });
 
+  it("a meeting shows on the orb the whole time: REC, its time, and pause, stop and the notes right there", async () => {
+    const api = new FakeApi();
+    api.snap = engineSnap();
+    await renderOrb(api);
+    const rec = (state: string, seconds = 125) => ({ session: "m1", state, app: "Safari", error: "", seconds, started: 1,
+      sources: { meeting: { chunks: 1, seconds: 1, level: 0.4, gaps: 0, dropped: 0, fresh: true },
+                 mic: { chunks: 1, seconds: 1, level: 0.2, gaps: 0, dropped: 0, fresh: true } } });
+    act(() => api.emit("assistant.state", { ...assistant(), meeting: rec("capturing") }));
+    const badge = await screen.findByRole("group", { name: "Meeting notes" });
+    expect(badge).toHaveTextContent("REC") && expect(badge).toHaveTextContent("2:05");
+    await waitFor(() => expect([...posted].reverse().find((m) => m.type === "show" || m.type === "size")).toBeTruthy());  // the orb is up
+    await userEvent.click(screen.getByRole("button", { name: "Pause the meeting notes" }));
+    expect(api.meetingCapture).toHaveBeenCalledWith("pause", {});
+    act(() => api.emit("assistant.state", { ...assistant(), meeting: rec("paused") }));
+    expect(await screen.findByText("PAUSED")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Stop the meeting notes" }));
+    expect(api.meetingCapture).toHaveBeenCalledWith("stop", {});
+    await userEvent.click(screen.getByRole("button", { name: "Open the meeting notes" }));
+    expect(last("openApp")).toEqual({ type: "openApp", route: "/meetings" });
+  });
+
+  it("shows the meeting's words right under the orb as they are said", async () => {
+    const api = new FakeApi();
+    api.snap = engineSnap();
+    await renderOrb(api);
+    act(() => api.emit("assistant.state", { ...assistant(), meeting: { session: "m1", state: "capturing", app: "Safari", error: "", seconds: 5, started: 1,
+      sources: { meeting: { chunks: 1, seconds: 1, level: 0.5, gaps: 0, dropped: 0, fresh: true }, mic: { chunks: 0, seconds: 0, level: 0, gaps: 0, dropped: 0, fresh: false } } } }));
+    expect(await screen.findByText("Listening to the meeting…")).toBeInTheDocument();
+    act(() => api.emit("meeting.transcript.segment.partial", { meeting: "m1", id: "s1", seq: 1, source: "meeting", speaker: "Others", start_ms: 0, end_ms: 2000, text: "you copy something", final: false }));
+    const captions = await screen.findByRole("log", { name: "Live meeting captions" });
+    expect(captions).toHaveTextContent("Others you copy something");
+    await waitFor(() => expect([...posted].reverse().find((m) => m.type === "size" || m.type === "show")).toMatchObject({ width: 340 }));
+  });
+
+  it("the deck's Meeting button asks once, then starts the notes", async () => {
+    const api = new FakeApi();
+    api.snap = engineSnap();
+    await renderOrb(api);
+    act(() => window.xenioNative!.receive({ type: "summon", via: "triple_space", at: Date.now() }));
+    await userEvent.click(await screen.findByRole("button", { name: "Meeting notes" }));
+    expect(await screen.findByText("Told everyone?")).toBeInTheDocument();
+    expect(api.meetingCapture).not.toHaveBeenCalled();  // not until the second tap
+    await userEvent.click(screen.getByRole("button", { name: "Start meeting notes" }));
+    expect(api.meetingCapture).toHaveBeenCalledWith("start", { mic: true });
+  });
+
   it("floats as a pet: real glass behind a deck that shows only on hover, a handle otherwise, and it stays until hidden", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = new FakeApi();
@@ -274,10 +320,10 @@ describe("the floating orb", () => {
     const shape = () => (last("glass") as { shapes: { w: number; h: number }[] }).shapes[0];
     expect(shape()).toMatchObject({ w: 40, h: 6 });  // a glass handle: the deck waits for the pointer
     act(() => window.xenioNative!.receive({ type: "hover", on: true }));
-    await waitFor(() => expect(shape()!.w).toBe(220));
+    await waitFor(() => expect(shape()!.w).toBe(228));
     act(() => window.xenioNative!.receive({ type: "hover", on: false }));
     act(() => { vi.advanceTimersByTime(120); });
-    expect(shape()!.w).toBe(220);  // passing over the orb does not flicker the deck: it waits a moment
+    expect(shape()!.w).toBe(228);  // passing over the orb does not flicker the deck: it waits a moment
     act(() => window.xenioNative!.receive({ type: "hover", on: true }));  // and coming back keeps it open
     act(() => window.xenioNative!.receive({ type: "hover", on: false }));
     act(() => { vi.advanceTimersByTime(300); });

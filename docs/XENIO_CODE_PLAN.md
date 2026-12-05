@@ -1,0 +1,227 @@
+# XENIO Code: the plan
+
+A coding agent in the terminal (`xenio code`) and in VS Code, at Claude Code's level of features: tool calling, sub-agents,
+permission modes, hooks, slash commands, memory, checkpoints, MCP, headless mode. Written 2026-12-05. This replaces
+section 3 of `docs/HARNESS_PLAN.md` and builds on its sections 1 and 4.
+
+## How the parts fit (the user's architecture note, 2026-12-05)
+
+XENIO Code owns its specialised coding loop. The War Room owns general task orchestration, and the Meeting Manager owns
+meeting lifecycle and intelligence. They talk through defined interfaces and can hand work to each other. For example,
+in a meeting: "Xenio, implement the dashboard changes we just agreed on." The Meeting Manager creates a verified task with
+the transcript context. The War Room coordinates it. XENIO Code makes the repository changes. Mission Control shows the
+diff and the approval. The Meeting Manager records the outcome.
+
+## The one decision: XENIO's own engine, not Hermes
+
+XENIO's chat runs on Hermes (ACP). For coding, XENIO Code runs **its own agent loop**, because:
+- **Speed.** Measured 2026-12-05: every Nabh model sits at about 5.5 s for a trivial turn inside Hermes, mostly reading
+  Hermes' large prompt. A lean coding prompt with cached files is faster on the same models.
+- **Control.** Claude Code's feel comes from the tools' exact behaviour: exact-match edits, diffs you accept, permission
+  modes, sub-agents with their own context. Those have to be ours, not a general assistant's.
+- **Most of it already exists** in XENIO: `app/foundry/runtime.py` has a native tool-calling loop with read/edit/write/
+  grep/terminal, a file cache, step summaries and a budget; `app/foundry/sandbox.py` has the macOS sandbox; `app/safety`
+  has the policy; `app/foundry/mcp.py` is an MCP client; `XENIO.md` project memory is built; the model picker
+  (`app/hermes/models.py`) knows the measured models.
+
+The engine is Python, one per workspace, spoken to over **stdio with JSON-RPC**, in the shape of ACP (Agent Client
+Protocol). The terminal UI and the VS Code extension are two faces of the same engine, and any ACP editor (Zed, and VS Code
+ACP clients) can use it too. It does not need Mission Control running. When XENIO is running, it can also use the orb,
+memory and the War Room.
+
+```
+            ┌──────────── xenio code (terminal UI) ───────────┐
+you ──────► │                                                  │
+            ├──────── VS Code extension (TypeScript) ─────────┤──stdio JSON-RPC──► engine (Python, per workspace)
+            └──────── any ACP editor (Zed, …) ────────────────┘                     │  agent loop, tools, policy,
+                                                                                     │  sandbox, sub-agents, hooks
+                                                                                     └──► models (OpenRouter / Nabh)
+```
+
+## What "Claude Code level" means here, feature by feature
+
+| Area | What XENIO Code does | Exists today |
+|---|---|---|
+| Tools | Read (line ranges, unchanged files not re-sent), Edit (exact text, must match once), MultiEdit, Write, Glob, Grep (ripgrep), Bash (timeout, background, sandbox), WebFetch, WebSearch, TodoWrite, AskUser, NotebookEdit | most, in `runtime.py`/`webtools.py` |
+| Parallel tools | independent reads and searches run at once | no |
+| Sub-agents | a `Task` tool: a child loop with its own context and limited tools, returning only its conclusion; several in parallel; definitions in `.xenio/agents/*.md` (name, description, tools, model) | no |
+| Permission modes | ask (default), accept edits, plan (read-only until you approve the plan), and allow/deny rules such as `Bash(npm test:*)` in settings | the policy exists; modes no |
+| Hooks | shell commands on PreToolUse, PostToolUse, UserPromptSubmit, Stop | no |
+| Memory | `XENIO.md` in the project (also reads `CLAUDE.md`/`AGENTS.md`), `~/.xenio/XENIO.md` for you, `@file` imports | project part built |
+| Context | automatic compaction before the window fills (no-model step summary first), token and cost count, `/compact` | summaries built |
+| Slash commands | `/init` `/clear` `/compact` `/model` `/review` `/cost` `/resume` `/agents` `/permissions`, plus your own in `.xenio/commands/*.md` | no |
+| Sessions | resume, continue the last one, fork | no |
+| Checkpoints | a snapshot before each turn's edits; `/rewind` (code, chat or both) | no |
+| MCP | MCP servers per project or for you | client exists |
+| Headless | `xenio code -p "…" --output-format text\|json\|stream-json` for scripts and CI | no |
+| Interrupt and steer | Esc stops; typing while it works steers the same task | steering exists in XENIO |
+| Models | the measured picker: OpenRouter free models and Nabh, switch with `/model`, automatic switch when one stops working | built today |
+
+**What the editor adds (VS Code):** a chat panel in the sidebar; every edit as a diff you Accept or Reject, through VS
+Code's own edits (Cmd+Z undoes them); "fix this" means your selection; `@file` and `@selection` mentions; tools only an
+editor has: the Problems panel (diagnostics), go to definition, find references, rename a symbol; the terminal; a status
+bar item with the model and mode.
+
+## Honest limit
+
+The harness can match Claude Code feature for feature. How well it codes still depends on the model. The free and Nabh
+models measured here call tools correctly, but they're not Claude. That's why every milestone is measured on a fixed task
+set (section 4 of HARNESS_PLAN), and why the model picker is first-class.
+
+## Milestones (each with tests and a real measured run before the next)
+
+1. **Engine core.** The stdio JSON-RPC engine: a streaming agent loop with parallel tool calls and interrupt; the tool
+   set with exact-edit semantics; permission modes and rules; sessions and resume; `XENIO.md`; compaction; headless
+   `xenio code -p`.
+2. **Terminal UI (`xenio code`).** Streaming text, a card per tool call, diff previews, approvals (yes, always, no), Esc
+   to stop, `/model` and the built-in slash commands, `@file` mentions. Installed as the `xenio` command.
+3. **Sub-agents and planning.** The `Task` tool (parallel, own context, limited tools), `.xenio/agents/`, TodoWrite shown
+   live, and plan mode.
+4. **Extending it.** Hooks, custom slash commands, skills, MCP servers, settings in three layers (you, project, local).
+5. **Safety net and reach.** Checkpoints and `/rewind`, background Bash, WebFetch and WebSearch.
+6. **VS Code extension.** The panel, diffs with Accept/Reject, selection and `@` mentions, diagnostics and language-server
+   tools, terminal, status bar. The same engine, spawned over stdio.
+7. **Team mode.** Send a job to the War Room from the CLI or VS Code and get one diff back; approvals on the orb.
+8. **Evals and release.** The fixed task set before and after; `pipx`/Homebrew for the CLI; a VSIX for the VS Code
+   Marketplace and Open VSX, with XENIO's logo.
+
+## Layout
+
+```
+app/code/                   the engine (Python)
+  server.py                 stdio JSON-RPC (ACP-shaped): initialize, session/new|load|prompt|cancel|set_model|set_mode
+  loop.py                   the agent loop: stream, parallel tools, interrupt, steer, compaction
+  tools/                    read, edit, multiedit, write, glob, grep, bash, web, todo, task (sub-agents), ask, notebook
+  permissions.py            modes and allow/deny rules, on top of app/safety/policy.py
+  hooks.py, commands.py, agents.py, memory.py, checkpoints.py, sessions.py
+app/code/cli.py             `xenio code`: terminal UI (rich + prompt_toolkit), and headless -p
+vscode/                     the extension (TypeScript): panel, diffs, editor tools, engine process
+```
+
+
+## Progress
+
+**Milestone 1 (engine core), built 2026-12-05.** `app/code/`:
+- **`protocol.py`:** JSON-RPC 2.0 over stdio. Strict params per method (unknown keys, wrong types and bools-as-numbers
+  are refused before anything runs), request ids, notifications that never get an answer, cancellation with
+  `$/cancel` (-32800), and a protocol version agreed in `initialize`. Nothing else is accepted before that.
+- **`permissions.py`:** checked inside the execution layer, before every tool call. Modes are default, accept_edits and
+  plan, with no "bypass" mode on purpose. Rules look like `Bash(npm test:*)` and `Edit(src/**)`, and a deny always wins.
+  XENIO's safety policy sits underneath: secret files are never touched, and `classify_command` decides how risky a
+  command is.
+- **`tools.py`:** Read, Glob, Grep, Edit, MultiEdit, Write, Bash and TodoWrite.
+  - Edit and Write need a fresh read, so your edits are never overwritten blind.
+  - An edit must match exactly once; MultiEdit is all or nothing; writes are atomic.
+  - Paths are confined to the project, following symlinks.
+  - Bash runs in the macOS sandbox and is killed on cancel.
+- **`loop.py`:** XENIO Code's own loop, not the War Room's.
+  - Streaming, with bounded parallel reads (4 at a time) and a per-file lock for edits.
+  - Cancellation reaches the model stream and running commands, and a dangling call gets a result, so the conversation
+    stays valid.
+  - It falls back to another model only after that model passes a real tool-call probe, with the conversation kept in
+    one standard shape.
+  - Compaction needs no model call and cuts only at the start of one of your messages; files can be read again
+    afterwards.
+- **`models.py`:** OpenAI-compatible streaming for Nabh and OpenRouter. The OpenRouter key comes from the environment or
+  the Keychain.
+- **`memory.py`:** `XENIO.md`/`CLAUDE.md`/`AGENTS.md` up to the repo root, plus `~/.xenio/XENIO.md` and `@file`
+  imports.
+- **`sessions.py`:** resume, and continue the last session.
+- **`server.py`:** the stdio engine, which asks its client for permission; with no client, the answer is deny.
+- **`cli.py`:** `xenio code -p … --output-format text|json|stream-json`, `--stdio`, `--models`, `--sessions`,
+  `--resume`/`--continue`; the launcher is `bin/xenio`.
+- **Measured live:** with nabh:deepseek-v4-pro on a small buggy repo, the task was "find the bug, fix it, run the
+  tests". It took 12 s and 5 tools (ls, Read ×2, Edit, the tests in the sandbox), 10,148 prompt tokens, a one-line diff,
+  and the tests passed.
+- **Tests:** tests/test_code_engine.py (19).
+
+**Milestone 2 (terminal UI), built 2026-12-05.** `xenio code` with no arguments opens the interactive terminal:
+`app/code/tui.py`, with `render.py` doing the drawing. It uses rich (live Markdown, panels, diffs) and prompt_toolkit
+(input, history, completion, keys), now listed in requirements.txt.
+- **While it works:** the answer streams as Markdown; every tool call is a card (`● Edit(calc.py)` with `⎿ result`
+  under it); paths are shown relative to the project; to-do lists appear as checkboxes.
+- **Edits:** the diff of every change is shown **before** the question "Allow Edit calc.py? [y] yes [a] always this
+  session [n/Esc] no". In accept_edits mode the diff is shown as the edit happens.
+- **Approvals only from a deliberate key.** In a real terminal run, a stray Enter approved an edit nobody had said yes
+  to. Now Enter is not "yes"; keys already waiting when the question appears are thrown away, and so is any key in its
+  first 0.25 s.
+- **Stopping and modes:** Esc or Ctrl+C stops a turn at once; Shift+Tab cycles default → accept_edits → plan.
+- **`@path`** attaches a file through the Read tool, so it counts as read; completion offers the project's files.
+- **Slash commands:** /help /model (numbered list; a switch is checked with a real tool call first) /mode /clear
+  /compact /cost /resume /sessions /todos /memory /permissions /init (writes XENIO.md) /exit.
+- **The status line** shows the model, mode, tokens used and the estimated context.
+- **Measured live** in a real pseudo-terminal with nabh:deepseek-v4-pro: "add multiply with a test, run the tests". It
+  read 2 files, showed 2 diffs and was approved each time after the question. Its test run failed on the existing `add`
+  bug, so it fixed that too, reran (3 passed) and explained.
+- **Tests:** tests/test_code_tui.py (9): a scripted keyboard drives the real interface.
+
+**Milestone 3 (helpers and planning), built 2026-12-05.** `app/code/agents.py` and the `Task` and `ExitPlanMode` tools
+in `loop.py`.
+- **Helpers:** the `Task` tool hands one task to a helper with its own context; only its final result comes back.
+  - Built in: **explore** (read-only search), **general** (a side task that may edit) and **review** (read-only plus
+    commands that only read).
+  - Your own go in `.xenio/agents/<name>.md` or `~/.xenio/agents/`. The front matter is name, description, tools,
+    model, max_steps, timeout and context, and the body is the instructions. Unknown tools and `Task` are dropped, and
+    limits are clamped.
+- **What every helper has:**
+  - a limited tool set; a tool it lacks is refused before anything runs;
+  - a context budget, compacted within it;
+  - a step limit and a timeout; past either, it returns what it has, marked incomplete;
+  - an output contract (`## Result`, `## Evidence` with file:line, `## Open points`), asked for once if missing.
+- **Under your permissions:** helpers use the same rules and the same questions to you, and share one lock per file with
+  the main agent. They cannot start helpers of their own.
+- **Parallel and cancellation:** read-only helpers run side by side, and a helper that may edit runs alone. Stopping the
+  turn stops its helpers. Their tokens count towards the session.
+- **Plan mode:** `ExitPlanMode` (offered only in plan mode) shows the plan for approval. y means approve, still asking
+  before each edit (default); a means approve and let edits go ahead (accept_edits); n means keep planning.
+- **Terminal:** helper cards (`● Task explore#1: …`, with its steps indented), a plan panel, and `/agents`.
+- **Measured live:** with nabh:deepseek-v4-pro in plan mode on XENIO's own code ("find where XENIO Code checks
+  permissions before a tool runs"), the explore helper made 6 searches and 4 reads in 18.8 s. The answer arrived in 23 s
+  total, and all three file:line references were exact.
+- **Tests:** tests/test_code_agents.py (9).
+
+**The terminal redesigned to Claude Code's standard (2026-12-05, the user's ask), in XENIO's own look** (orb logo, violet
+and xenon accents):
+- **Welcome and input:** a welcome box ("Welcome back Tanishq!", the logo, model, folder, tips, recent activity). The
+  input sits between two rules, with `? for shortcuts` and the mode underneath.
+- **While it works:** a live line ("✻ Thinking… (12s · ↓ 1.2k tokens · esc to interrupt)"), and tool cards with one-line
+  summaries (`⏺ Update(calc.py)` / `⎿ Updated calc.py with 1 addition and 1 removal`) and line-numbered red and green
+  diffs.
+- **Questions** are boxes with options. You choose with ↑/↓, a number, y or n.
+  - "No, and tell XENIO what to do differently" stops the turn.
+  - "Yes, allow all edits this session" switches to accept_edits.
+- **Pickers and keys:** arrow pickers for /model and /resume; `?` shows the shortcuts; `\` + Enter starts a new line;
+  Ctrl+C twice exits.
+- **Fixed after a real-terminal audit:**
+  - Esc did nothing until another key arrived (a lone Esc is now flushed after 50 ms);
+  - `\` + Enter and `?` were missing;
+  - the model could get one more call after a "no" (the loop now checks before every call);
+  - Ctrl+C, typing, then Ctrl+C quit the program.
+- **Tokens:** Nabh caches a repeated prompt (measured: 2,812 of 2,815 tokens cached on a repeat), so the instructions
+  stay byte-identical within a session (git status is taken once). Cached tokens are shown apart ("110 new tokens (900
+  cached)") and tool descriptions were trimmed 15%. A user's "30,624 tokens" session was 12 model calls with the same
+  1.2k-token preamble each time, mostly cached.
+
+**Milestone 4 (making it yours), built 2026-12-05.**
+- **Settings** (`settings.py`) come in three layers: `~/.xenio/settings.json`, `.xenio/settings.json` and
+  `.xenio/settings.local.json`. They hold the model, permissions (`defaultMode`, `allow`, `deny`), `hooks` and
+  `mcpServers`.
+- **Trust:** a folder's own hooks, MCP servers, allow rules and accept-edits default apply only after you trust that folder
+  (in the terminal, a question box; headless, `--trust`). That trust is for exactly what you saw, so a change asks again.
+  Deny rules and the model need no trust.
+- **Hooks** (`hooks.py`): PreToolUse (block with exit 2, or `{"decision":"approve"}`, which never overrides a deny),
+  PostToolUse (feedback to the model), UserPromptSubmit (context added, or the message blocked) and Stop (up to 3 sends
+  back to work). The event arrives as JSON on stdin, with XENIO_PROJECT_DIR set.
+- **Extensions** (`extensions.py`):
+  - your slash commands in `.xenio/commands/*.md` and `~/.xenio/commands`, with `$ARGUMENTS` and `$1`…`$9`, folders as
+    namespaces, and `.claude/commands` read too;
+  - skills in `.xenio/skills/<name>/SKILL.md` (`.claude/skills` too), loaded with the `Skill` tool, which can only read
+    inside the skill's folder.
+- **MCP:** servers from settings (stdio or http, through XENIO's own `app/foundry/mcp.py` client). Their tools appear as
+  `mcp__<server>__<tool>`, each call is asked about unless a rule allows it, and they're refused in plan mode. A server
+  that fails is reported, not fatal.
+- **Terminal:** /hooks, /mcp and /skills; your commands appear in /help and in completion.
+- **Measured live** with nabh:deepseek-v4-pro: `-p "/explain calc.py" --trust` expanded the command, the project's
+  UserPromptSubmit hook added its rule, the PostToolUse hook logged the Read, and the answer was correct. Without
+  `--trust`, the hooks were ignored with a warning on stderr.
+- **Tests:** tests/test_code_extend.py (9). tests/test_code_tui.py was rewritten for the redesign (13).

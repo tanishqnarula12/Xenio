@@ -114,6 +114,33 @@ export class DemoApi implements XenioApi {
   }
 
   async foundry() { return { available: false, reason: "The team only runs in the real XENIO, not in this demo.", workflows: [], agents: [], skills: [] }; }
+  async phantomAnswer(): Promise<{ ok: boolean; go: boolean }> { throw new Error("Phantom Mode only runs in the real XENIO."); }
+  async phantomStop(): Promise<{ stopped: boolean }> { return { stopped: false }; }
+  async phantomChoose(): Promise<{ ok: boolean }> { throw new Error("Phantom Mode only runs in the real XENIO."); }
+  async auraDemo(): Promise<{ ok: boolean; seconds: number }> { throw new Error("The glow is drawn by the real XENIO's orb."); }
+  async meetingCapture(): Promise<import("./types").MeetingCapture> { throw new Error("Meetings are captured only by the real XENIO on your Mac."); }
+  async meetingTranscript(): Promise<{ meeting: null; lines: [] }> { return { meeting: null, lines: [] }; }
+  async meetingList(): Promise<{ meetings: []; live: string }> { return { meetings: [], live: "" }; }
+  async meetingTeam(): Promise<{ job: import("./types").MeetingItem }> { throw new Error("XENIO's meeting team works only in the real XENIO on your Mac."); }
+  async meetingApprove(): Promise<{ item: import("./types").MeetingItem }> { throw new Error("Nothing to approve in the demo."); }
+  async meetingCommand(): Promise<{ kind: string }> { throw new Error("The meeting console works only in the real XENIO on your Mac."); }
+  async meetingEdit(): Promise<{ item: import("./types").MeetingItem }> { throw new Error("Nothing to edit in the demo."); }
+  async meetingRename(): Promise<{ meeting: { id: string; title: string } }> { throw new Error("Nothing to rename in the demo."); }
+  async meetingJob(): Promise<{ job: import("./types").MeetingItem }> { throw new Error("No team jobs in the demo."); }
+  async meetingBoard(meeting: string): Promise<import("../pages/Whiteboard").BoardState> {
+    return { meeting, items: [], version: 0, history: [], miro: { connected: false, linked: false, url: "", name: "", error: "", sent: 0, failed: 0 } };
+  }
+  async models(): Promise<import("./types").ModelCatalog> { throw new Error("Only in the real XENIO on your Mac."); }
+  async chooseModel(): Promise<import("./types").ModelCatalog> { throw new Error("Only in the real XENIO on your Mac."); }
+  async meetingUpcoming(): Promise<import("./types").Upcoming> { return { connected: false, why: "Only in the real XENIO on your Mac.", events: [] }; }
+  async meetingBriefing(): Promise<import("./types").Briefing> { throw new Error("Only in the real XENIO on your Mac."); }
+  async meetingParticipation(): Promise<import("./types").ParticipationState> { throw new Error("Only in the real XENIO on your Mac."); }
+  async meetingParticipationSet(): Promise<import("./types").ParticipationState> { throw new Error("Only in the real XENIO on your Mac."); }
+  async meetingNudge(): Promise<{ item: import("./types").MeetingItem }> { throw new Error("Only in the real XENIO on your Mac."); }
+  async meetingBoardOp(): Promise<{ item: unknown }> { throw new Error("The whiteboard works only in the real XENIO on your Mac."); }
+  async meetingBoardRestore(): Promise<{ changed: number }> { throw new Error("The whiteboard works only in the real XENIO on your Mac."); }
+  async meetingBoardMiro(): Promise<import("../pages/Whiteboard").BoardState> { throw new Error("Linking Miro works only in the real XENIO on your Mac."); }
+  async meetingEvents(meeting: string): Promise<{ meeting: string; events: [] }> { return { meeting, events: [] }; }
   async foundryState(): Promise<import("./types").FoundryState> { throw new Error("The team only runs in the real XENIO."); }
   async foundryDo(): Promise<Record<string, unknown>> { throw new Error("The team only runs in the real XENIO."); }
   async foundryPicture(): Promise<ArrayBuffer> { throw new Error("The team only runs in the real XENIO."); }

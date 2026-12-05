@@ -332,6 +332,11 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
     if not command:
         raise ConfigError("HERMES_COMMAND is empty")
 
+    nabh_key = r.str("NABH_API_KEY") or (r.str("STT_API_KEY") if "nabh.cloud" in r.str("STT_API_URL") else "")
+    nabh_base = r.str("NABH_BASE_URL", "https://api.nabh.cloud/v1")
+    # Screens get their own vision model (2026-12-05): the main model is chosen for speed and may see no images at all
+    # (particle-1:free going paid broke every screenshot). With a Nabh account that is qwen2-5-vl-72b, unless set otherwise.
+    vision_kind = r.str("XENIO_VISION_PROVIDER", "nabh" if nabh_key else "main").lower()
     hermes = HermesSettings(
         command=command,
         workspace=Path(r.str("XENIO_WORKSPACE") or Path.home() / "Xenio").expanduser(),
@@ -349,17 +354,17 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
         proactive=r.bool("XENIO_PROACTIVE", True),
         vision=VisionSettings(
             enabled=r.bool("XENIO_VISION", True),
-            provider=_choice(r.str("XENIO_VISION_PROVIDER", "main").lower(), ("main", "auto", "openai-compatible"),
-                             "XENIO_VISION_PROVIDER"),
-            model=r.str("XENIO_VISION_MODEL"),
+            provider="openai-compatible" if vision_kind == "nabh" else _choice(vision_kind, ("main", "auto", "openai-compatible"),
+                                                                                "XENIO_VISION_PROVIDER"),
+            model=r.str("XENIO_VISION_MODEL", "qwen2-5-vl-72b" if vision_kind == "nabh" else ""),
             max_edge=int(r.float("XENIO_VISION_MAX_EDGE", 1600, minimum=320, maximum=4096)),
-            api_url=r.str("XENIO_VISION_API_URL"),
-            api_key=Secret(r.str("XENIO_VISION_API_KEY")),
+            api_url=f"{nabh_base.rstrip('/')}/chat/completions" if vision_kind == "nabh" else r.str("XENIO_VISION_API_URL"),
+            api_key=Secret(nabh_key if vision_kind == "nabh" else r.str("XENIO_VISION_API_KEY")),
         ),
         nabh=NabhSettings(
             # one Nabh account: the key already there for speech serves, unless NABH_API_KEY names another
-            api_key=Secret(r.str("NABH_API_KEY") or (r.str("STT_API_KEY") if "nabh.cloud" in r.str("STT_API_URL") else "")),
-            base_url=r.str("NABH_BASE_URL", "https://api.nabh.cloud/v1"), teacher_model=r.str("NABH_TEACHER_MODEL"), review_model=r.str("NABH_REVIEW_MODEL"), fast_model=r.str("NABH_FAST_MODEL"),
+            api_key=Secret(nabh_key),
+            base_url=nabh_base, teacher_model=r.str("NABH_TEACHER_MODEL"), review_model=r.str("NABH_REVIEW_MODEL"), fast_model=r.str("NABH_FAST_MODEL"),
             embedding_model=r.str("NABH_EMBEDDING_MODEL"), ocr_model=r.str("NABH_OCR_MODEL"), image_model=r.str("NABH_IMAGE_MODEL"),
         ),
     )

@@ -1,0 +1,134 @@
+"""What XENIO Code may do, decided where the tool runs, never only in the interface.
+
+Every tool call is judged here before it executes (app/code/loop.py calls ``decide`` and nothing else runs a tool), so a
+client that shows no dialog, or a model that tries anyway, changes nothing.
+
+Modes (as in Claude Code):
+  * ``default``      reading is free; every edit and every command that changes something asks you;
+  * ``accept_edits`` edits inside the project go ahead; commands still ask;
+  * ``plan``         read-only: nothing is edited or run until you approve the plan (and change the mode).
+There is no "bypass everything" mode, on purpose.
+
+Rules, from settings or the command line, like Claude Code's: ``Bash(npm test:*)``, ``Edit(src/**)``, ``Read(docs/**)``.
+A deny rule always wins; an allow rule makes that call go ahead without asking.
+
+Under all of it is XENIO's own safety policy (app/safety/policy.py): secret files (.env, keys) are never read or written,
+and a shell command's risk comes from ``classify_command`` (read-only commands such as ``git status`` or ``ls`` go
+ahead; deleting, installing, pushing ask; reading secrets, dumping the environment are blocked).
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.safety import policy
+
+MODES = ("default", "accept_edits", "plan")
+KINDS = ("read", "edit", "exec", "mcp")  # what a tool does
+_RULE = re.compile(r"^(\w+)(?:\((.*)\))?$")
+
+
+@dataclass
+class Verdict:
+    outcome: str            # allow | ask | deny
+    reason: str = ""
+    summary: str = ""       # what will happen, for the question to you
+
+
+@dataclass
+class Rules:
+    allow: list[str] = field(default_factory=list)
+    deny: list[str] = field(default_factory=list)
+
+    @staticmethod
+    def _matches(rule: str, tool: str, target: str) -> bool:
+        m = _RULE.match(rule.strip())
+        if not m or m.group(1).lower() != tool.lower():
+            return False
+        pattern = m.group(2)
+        if pattern is None or pattern in ("", "*"):
+            return True
+        if pattern.endswith(":*"):  # Bash(npm test:*) = the command starts with "npm test"
+            prefix = pattern[:-2].strip()
+            return target == prefix or target.startswith(prefix + " ")
+        return fnmatch.fnmatch(target, pattern)
+
+    def denies(self, tool: str, target: str) -> bool:
+        return any(self._matches(r, tool, target) for r in self.deny)
+
+    def allows(self, tool: str, target: str) -> bool:
+        return any(self._matches(r, tool, target) for r in self.allow)
+
+
+class Permissions:
+    """``root`` is the project; nothing outside it is ever written, and secret files anywhere are never touched."""
+
+    def __init__(self, root: Path, mode: str = "default", rules: Rules | None = None):
+        self.root = Path(root).resolve()
+        self.mode = mode if mode in MODES else "default"
+        self.rules = rules or Rules()
+        self.paths = policy.PathPolicy(workspace=self.root)
+        self.always: set[tuple[str, str]] = set()  # "yes, always" answers, this session: (tool, target)
+
+    def set_mode(self, mode: str) -> None:
+        if mode not in MODES:
+            raise ValueError(f"no such mode: {mode} (modes: {', '.join(MODES)})")
+        self.mode = mode
+
+    def inside(self, raw: str) -> Path:
+        """The path, resolved (links followed) and required to be inside the project. Raises ValueError otherwise."""
+        p = Path(raw)
+        full = (p if p.is_absolute() else self.root / p).resolve()
+        if full != self.root and self.root not in full.parents:
+            raise ValueError(f"{raw} is outside the project ({self.root})")
+        return full
+
+    def rel(self, path: Path) -> str:
+        try:
+            return str(path.relative_to(self.root)) or "."
+        except ValueError:
+            return str(path)
+
+    def decide(self, tool: str, kind: str, target: str) -> Verdict:
+        """``target`` is a path inside the project (relative) for read/edit, or the command for exec."""
+        if self.rules.denies(tool, target):
+            return Verdict("deny", f"a deny rule covers {tool}({target})")
+        if kind in ("read", "edit"):
+            try:
+                full = self.inside(target)
+            except ValueError as exc:
+                return Verdict("deny", str(exc))
+            if self.paths.category(full) == "secret":
+                return Verdict("deny", f"{target} is a secrets file: XENIO never reads or writes those")
+        if kind == "read":
+            return Verdict("allow")
+        if kind == "mcp":  # another program's tool: asked about unless a rule allows it; never in plan mode
+            if self.mode == "plan":
+                return Verdict("deny", "plan mode is read-only: MCP tools may change things, so they wait for the plan's approval")
+            if self.rules.allows(tool, target) or (tool, target) in self.always:
+                return Verdict("allow", "allowed by a rule")
+            return Verdict("ask", summary=tool)
+        if self.mode == "plan":
+            return Verdict("deny", "plan mode is read-only: nothing is changed or run until you approve the plan")
+        if self.rules.allows(tool, target) or (tool, target) in self.always:
+            return Verdict("allow", "allowed by a rule")
+        if kind == "edit":
+            if self.mode == "accept_edits":
+                return Verdict("allow")
+            return Verdict("ask", summary=f"{tool} {target}")
+        decision = policy.classify_command(target, self.paths, self.root)
+        if decision.blocked:
+            return Verdict("deny", decision.reason or "XENIO's safety policy blocks this command")
+        if decision.level == policy.RiskLevel.READ:
+            return Verdict("allow")
+        return Verdict("ask", summary=decision.summary or f"run: {target}")
+
+    def remember(self, tool: str, target: str) -> None:
+        """You said "yes, always" for this exact thing (this session only)."""
+        self.always.add((tool, target))
+
+
+__all__ = ["Permissions", "Rules", "Verdict", "MODES", "KINDS"]

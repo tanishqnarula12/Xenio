@@ -90,6 +90,25 @@ class MemoryKey:
         return self.key
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_permit: XENIO's work permit is checked for real (no request counts as running)")
+
+
+@pytest.fixture(autouse=True)
+def _own_data_folder(monkeypatch, tmp_path, request):
+    """Tests never read the data folder of the XENIO running on this Mac (its work permit, its stop marker). XENIO's hands
+    act only while a request runs, so by default one counts as running; a test marked real_permit checks the permit itself."""
+    import os
+
+    from app.desktop import stop
+
+    if not os.environ.get("XENIO_DATA_DIR"):
+        monkeypatch.setenv("XENIO_DATA_DIR", str(tmp_path / "xenio-data"))
+    if request.node.get_closest_marker("real_permit") is None:
+        real = stop.work_permitted
+        monkeypatch.setattr(stop, "work_permitted", lambda folder=None: True if folder is None else real(folder))
+
+
 @pytest.fixture(autouse=True)
 def _no_real_vault(monkeypatch, tmp_path):
     """Tests never read or write the real Keychain, the real profile, or browser windows of the Mac running them."""

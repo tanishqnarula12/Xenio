@@ -271,12 +271,20 @@ def test_the_turn_carries_the_steps_and_overrides_old_claims(monkeypatch, tmp_pa
     assert "editor" in ctx.tools["xenio_gui"][1]["parameters"]["properties"]
 
 
+@pytest.mark.real_permit
 def test_reading_the_screen_needs_the_users_words_like_copying(monkeypatch, tmp_path):
+    from app.desktop.stop import grant_work
+
+    monkeypatch.setenv("XENIO_DATA_DIR", str(tmp_path / "data"))
     module, ctx, _ws = load(monkeypatch, tmp_path)
     svc, _backend = service(tmp_path / "svc", [Win(1, "Two Sum - LeetCode", "Safari", True)], PageUIA())
     desktop_tools.set_service(svc)
     try:
         pre = ctx.hooks["pre_tool_call"]
+        _turn(ctx, "solve this problem on my screen", session="s0", turn="t0")
+        refused = pre(tool_name="xenio_gui", args={"action": "read"}, session_id="s0")
+        assert refused is not None and refused.get("action") == "block"  # no request of XENIO's running: nothing acts
+        grant_work("t1", tmp_path / "data")  # what XENIO does while it runs a request
         _turn(ctx, "play some music")
         out = pre(tool_name="xenio_gui", args={"action": "read"}, session_id="s1")
         assert out is not None and out.get("action") != "block"  # asks the user first

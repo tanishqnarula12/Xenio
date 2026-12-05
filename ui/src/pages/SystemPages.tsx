@@ -148,6 +148,18 @@ const SHORTCUTS = [["triple_space", "Press Space three times quickly"], ["ctrl_o
   ["off", "Off"]] as const;
 
 function OrbSettings({ settings, save }: { settings: UiSettings; save: (c: Partial<UiSettings>) => Promise<void> }) {
+  const { app } = useApp();
+  const [showing, setShowing] = useState(false);
+  const showCursor = async () => {  // the glow and XENIO's own cursor, drawn only: nothing is clicked, your mouse stays put
+    setShowing(true);
+    try {
+      const { seconds } = await app.api.auraDemo();
+      window.setTimeout(() => setShowing(false), seconds * 1000);
+    } catch (error) {
+      setShowing(false);
+      app.store.notify({ tone: "danger", title: "Could not show it", message: error instanceof Error ? error.message : String(error) });
+    }
+  };
   const overlay = useAppState((s) => s.snapshot?.overlay);
   if (overlay && !overlay.supported) return null;
   const st = overlay?.status ?? {};
@@ -159,6 +171,11 @@ function OrbSettings({ settings, save }: { settings: UiSettings; save: (c: Parti
     <Section title="Floating orb" id="set-orb-overlay">
       <label className="choice"><input type="checkbox" checked={settings.orb_overlay ?? true}
         onChange={(e) => void save({ orb_overlay: e.target.checked })} /> Show XENIO's orb over your apps</label>
+      <div className="button-row">
+        <Button onClick={() => void showCursor()} disabled={showing}>{showing ? "Watch your screen…" : "Show XENIO's cursor and glow"}</Button>
+      </div>
+      <p className="meta">XENIO works with its own glowing cursor and a glow round the screen, and the island at the notch says what it
+        is doing (Stop is there). This shows them for a few seconds: nothing is clicked, and your mouse stays yours.</p>
       <fieldset className="choices" disabled={!(settings.orb_overlay ?? true)}>
         <legend className="sr-only">When the orb shows</legend>
         <label className="choice"><input type="radio" name="orb-mode" checked={(settings.orb_overlay_mode ?? "active") === "active"}

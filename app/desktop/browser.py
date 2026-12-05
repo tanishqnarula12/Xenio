@@ -153,6 +153,13 @@ class BrowserWork:
             out["human_note"] = "This page checks that a person is here. Only the user can do this: ask them, never try to pass it."
         return out
 
+    def _show(self, doing: str, what: str, rect) -> None:
+        """What XENIO is doing in the browser and where, for the glow around the screen and XENIO's own cursor (app/live)."""
+        publish = getattr(self.desktop, "publish", None)
+        if publish is not None:
+            publish("acting", action=f"browser.{doing}", target=" ".join(str(what or "").split())[:80],
+                    rect=list(rect) if rect else None)
+
     def _timed(self, action: str, ok: bool, started: float, **fields) -> None:
         metrics.record("action", (self._clock() - started) * 1000, getattr(self.desktop, "_data_dir", None),
                        action=f"browser_{action}", ok=ok, **fields)
@@ -176,6 +183,7 @@ class BrowserWork:
     def open(self, url: str, session: str = "") -> dict:
         """A new window of the user's browser. Nothing they have open is touched, and the screen stays theirs."""
         self._check()
+        self._show("open", url, None)
         started = self._clock()
         browser = self._which_browser()
         lowered = browser.lower()
@@ -283,6 +291,7 @@ class BrowserWork:
         self._check()
         started = self._clock()
         target = self.pick(args, session)
+        self._show("read", str(getattr(target, "title", "") or "the page"), _window_rect(target))
         view = self._view(target, self._form(target), fresh=args.get("fresh") is True)
         metrics.record("perception", (self._clock() - started) * 1000, getattr(self.desktop, "_data_dir", None),
                        source="browser", kind="browser", unchanged=bool(view.get("unchanged")))
@@ -322,6 +331,7 @@ class BrowserWork:
             names = [b["name"] for b in form.buttons][:15] + form.links[:15]
             raise DesktopError(f"nothing called {name!r} on this page, or more than one thing: be exact. It has: {', '.join(names)[:300]}")
         before = f"{form.url}\n{form.text}"
+        self._show("press", control["name"], control.get("rect"))
         pressed = self._reader().form_press(form.token, control["index"]).get("pressed")
         if not pressed:
             self._timed("click", False, started)
@@ -355,6 +365,7 @@ class BrowserWork:
             raise DesktopError("that field is not visible on the page, so XENIO leaves it alone")
         if not target.foreground and not self.desktop.windows.focus(target.hwnd):
             raise DesktopError(f"{target.title!r} could not be brought to the front, so nothing was typed")
+        self._show("type", field.label, field.rect)
         done = self._reader().form_set(form.token, field.index, text)
         from app.autofill.matching import same_value
 
@@ -451,3 +462,11 @@ def _find_field(form: Form, name: str):
         return exact[0]
     partial = [f for f in fields if wanted in f.label.lower() or wanted in f.placeholder.lower()]
     return partial[0] if len(partial) == 1 else None
+
+
+def _window_rect(target):
+    """A window's place on the screen, when its reader knows it: XENIO's cursor sweeps it while reading."""
+    rect = getattr(target, "rect", None)  # a window's is (left, top, right, bottom); the cursor takes (x, y, width, height)
+    if rect and len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
+        return [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
+    return None
