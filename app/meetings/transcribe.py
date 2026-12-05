@@ -25,7 +25,6 @@ import uuid
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
-from app.logging_setup import event
 
 log = logging.getLogger("xenio.meetings.transcribe")
 

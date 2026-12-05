@@ -534,11 +534,11 @@ def test_the_meeting_board_over_http_and_miro_linked_without_the_token_ever_comi
     assert call(stack.server, "POST", "/api/v1/meetings/board/op", {"meeting": "mb", "op": "update", "item": {"id": sid, "x": 90}, "base_version": v})[0] == 409
 
     status, state, _ = call(stack.server, "POST", "/api/v1/meetings/board/miro",
-                            {"meeting": "mb", "token": "miro-secret-abc", "board": "https://miro.com/app/board/uXjVBoard=/"})
+                            {"meeting": "mb", "token": "testsecretvalue-miro", "board": "https://miro.com/app/board/uXjVBoard=/"})
     assert status == 200 and state["miro"]["connected"] and state["miro"]["url"].startswith("https://miro.com/")
-    assert kept == {"miro": "miro-secret-abc"} and "miro-secret-abc" not in json.dumps(state)
+    assert kept == {"miro": "testsecretvalue-miro"} and "testsecretvalue-miro" not in json.dumps(state)
     assert wait_for(lambda: any(m == "POST" and u.endswith("/sticky_notes") for m, u, _ in seen))
-    assert all(a == "Bearer miro-secret-abc" for _, _, a in seen)
+    assert all(a == "Bearer testsecretvalue-miro" for _, _, a in seen)
     status, again, _ = call(stack.server, "GET", "/api/v1/meetings/board?meeting=mb")
-    assert status == 200 and len(again["items"]) == 1 and "miro-secret-abc" not in json.dumps(again)
+    assert status == 200 and len(again["items"]) == 1 and "testsecretvalue-miro" not in json.dumps(again)
     assert call(stack.server, "POST", "/api/v1/meetings/board/miro", {"meeting": "mb", "board": "not a board"})[0] == 422

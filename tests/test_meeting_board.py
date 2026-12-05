@@ -118,7 +118,7 @@ class FakeMiro:
 def linked(tmp_path):
     board, store = make(tmp_path)
     miro = FakeMiro()
-    sync = MiroSync(board, MiroClient("tok-123", "uXjVBoard=", miro))
+    sync = MiroSync(board, MiroClient("testsecretvalue-123", "uXjVBoard=", miro))
     board.on_change = sync.push
     return board, store, miro, sync
 
@@ -136,7 +136,7 @@ def test_each_change_reaches_the_board_in_meet_as_one_change(tmp_path):
     posts = [c for c in miro.calls if c[0] == "POST"]
     assert [p[1] for p in posts] == ["/boards/uXjVBoard=/frames", "/boards/uXjVBoard=/sticky_notes"]
     assert posts[1][2]["style"]["fillColor"] == "yellow" and "<p>Ship in December</p>" in posts[1][2]["data"]["content"]
-    assert posts[1][3] == "Bearer tok-123"
+    assert posts[1][3] == "Bearer testsecretvalue-123"
     board.follow(decision("confirmed"))
     patch = [c for c in miro.calls if c[0] == "PATCH"][-1]
     assert patch[1] == f"/boards/uXjVBoard=/sticky_notes/{sync.links[s['id']]['remote']}" and patch[2]["style"]["fillColor"] == "light_green"
@@ -167,18 +167,18 @@ def test_connecting_later_sends_the_whole_board_once_frames_first(tmp_path):
     board, store = make(tmp_path)
     board.follow(decision())
     miro = FakeMiro()
-    sync = MiroSync(board, MiroClient("tok", "uXjVBoard=", miro))
+    sync = MiroSync(board, MiroClient("testsecretvalue", "uXjVBoard=", miro))
     assert sync.push_all() == 2 and sync.push_all() == 0
     assert [c[1].rsplit("/", 1)[-1] for c in miro.calls] == ["frames", "sticky_notes"]
-    assert MiroSync(board, MiroClient("tok", "uXjVBoard=", miro)).links == sync.links  # kept across a restart
+    assert MiroSync(board, MiroClient("testsecretvalue", "uXjVBoard=", miro)).links == sync.links  # kept across a restart
 
 
 def test_miro_saying_no_is_said_plainly_and_the_token_never_in_it(tmp_path):
     def refuse(req, timeout):
         raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
     with pytest.raises(MiroError) as caught:
-        MiroClient("secret-token-xyz", "uXjVBoard=", refuse).check()
-    assert "did not accept the token" in str(caught.value) and "secret-token-xyz" not in str(caught.value)
+        MiroClient("testsecretvalue-xyz", "uXjVBoard=", refuse).check()
+    assert "did not accept the token" in str(caught.value) and "testsecretvalue-xyz" not in str(caught.value)
     with pytest.raises(MiroError):
         MiroClient("", "b")
 

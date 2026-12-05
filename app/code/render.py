@@ -21,6 +21,7 @@ from rich.text import Text
 
 ACCENT = "#a78bfa"       # XENIO violet
 ACCENT2 = "#7dd3fc"      # xenon blue
+_MATCH_LINE = re.compile(r"^.+?:\d+:")  # a Grep content line: path:line:text
 _MENTION = re.compile(r"(?<!\S)@([\w./\-]+[\w/])")
 MENTION_CHARS = 40_000
 VERSION = "0.1"
@@ -151,7 +152,8 @@ def summarize(tool: str, args: dict, output: str, ok: bool) -> str:
         if out == "no matches":
             return "Found 0 matches"
         if a.get("output_mode") == "content":
-            return f"Found {sum(1 for line in out.splitlines() if re.match(r'^.+?:\d+:', line))} matching lines"
+            matching = sum(1 for line in out.splitlines() if _MATCH_LINE.match(line))
+            return f"Found {matching} matching lines"
         return out if a.get("output_mode") == "count" else f"Found {len(out.splitlines())} file{'s' if len(out.splitlines()) != 1 else ''}"
     if tool == "Bash":
         lines = out.splitlines()

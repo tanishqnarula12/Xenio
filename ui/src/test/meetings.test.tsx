@@ -265,10 +265,10 @@ describe("Meetings: the whiteboard", () => {
     const api = await open();
     const token = screen.getByLabelText("Miro token");
     expect(token).toHaveAttribute("type", "password");
-    await userEvent.type(token, "tok-1");
+    await userEvent.type(token, "testsecretvalue-1");
     await userEvent.type(screen.getByLabelText("Miro board link"), "https://miro.com/app/board/uXjVBoard=/");
     await userEvent.click(screen.getByRole("button", { name: "Link this board" }));
-    expect(api.meetingBoardMiro).toHaveBeenCalledWith("p1", { action: "connect", token: "tok-1", board: "https://miro.com/app/board/uXjVBoard=/" });
+    expect(api.meetingBoardMiro).toHaveBeenCalledWith("p1", { action: "connect", token: "testsecretvalue-1", board: "https://miro.com/app/board/uXjVBoard=/" });
     expect(await screen.findByText("Live in Google Meet")).toBeInTheDocument();
     expect(screen.queryByLabelText("Miro token")).toBeNull();  // linked: nothing to paste
   });
