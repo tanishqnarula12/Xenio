@@ -32,6 +32,7 @@ log = logging.getLogger("xenio.ui")
 
 MAX_JSON = 256_000  # a 32,000-character message, escaped
 UPLOAD_LIMIT = 80 * 1024 * 1024
+DRAIN_CAP = 4 * 1024 * 1024  # a too-large request up to this size is read (and dropped) so its 413 arrives
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
        "frame-src http://127.0.0.1:*; frame-ancestors 'none'; form-action 'self'")  # the one thing it may frame: an app the team built, running on this Mac
@@ -158,6 +159,16 @@ def _handler_for(server: UiServer):
             except ValueError:
                 raise UiError("bad Content-Length", 400) from None
             if length > limit:
+                # Read what is still coming before saying no, or the client is mid-send when the answer comes and sees a
+                # reset instead of "too large" (seen in CI, 2026-12-06). Past DRAIN_CAP the connection is just closed.
+                self.close_connection = True
+                if length <= DRAIN_CAP:
+                    left = length
+                    while left > 0:
+                        chunk = self.rfile.read(min(65536, left))
+                        if not chunk:
+                            break
+                        left -= len(chunk)
                 raise UiError("the request is too large", 413)
             return self.rfile.read(length) if length > 0 else b""
 
