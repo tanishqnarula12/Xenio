@@ -192,7 +192,10 @@
       drawComposer();
     } else if (["error", "notice", "model_switched", "compacted"].includes(u.kind)) {
       const s = step(u.kind === "error" ? "error" : "note");
-      s.body.appendChild(el("div", "muted", u.text || (u.kind === "model_switched" ? `Switched to ${u.model}` : `Conversation summarised`)));
+      const k = (n) => `${Math.round(n / 1000)}k`;
+      s.body.appendChild(el("div", "muted", u.text || (u.kind === "model_switched" ? `Switched to ${u.model}`
+        : u.after_tokens != null ? `Conversation summarised · ${k(u.before_tokens || 0)} → ${k(u.after_tokens)} tokens` : `Conversation summarised`)));
+      if (u.kind === "compacted" && u.after_tokens != null) { state.context = u.after_tokens; drawComposer(); } // the ring empties to match
     }
     scroll();
   }
@@ -464,17 +467,30 @@
     if (menu) menu.remove();
   }
 
+  function userMessage(m) {
+    state.current = null;
+    const u = el("div", "user");
+    u.appendChild(el("div", "", m.text));
+    if (m.images && m.images.length) u.appendChild(el("div", "context", "🖼 " + m.images.join(", ")));
+    if (m.context) u.appendChild(el("div", "context", m.context));
+    log.appendChild(u);
+    log.scrollTop = log.scrollHeight;
+  }
+
   // ---- from the extension ------------------------------------------------------------------------------------------------
   window.addEventListener("message", (event) => {
     const m = event.data;
     if (m.type === "update") onUpdate(m.update);
-    else if (m.type === "user") {
+    else if (m.type === "user") userMessage(m);
+    else if (m.type === "history") {  // a session reopened: every message and step as it was shown
+      for (const item of m.items || []) {
+        if (item.kind === "user_msg") userMessage(item);
+        else onUpdate(item);
+      }
+      state.live = 0;
+      for (const id in state.cards) state.cards[id].row.classList.remove("running");  // nothing from then is still running
       state.current = null;
-      const u = el("div", "user");
-      u.appendChild(el("div", "", m.text));
-      if (m.images && m.images.length) u.appendChild(el("div", "context", "🖼 " + m.images.join(", ")));
-      if (m.context) u.appendChild(el("div", "context", m.context));
-      log.appendChild(u);
+      if (m.context != null) { state.context = m.context; state.window = m.window || state.window; drawComposer(); }
       log.scrollTop = log.scrollHeight;
     } else if (m.type === "permission") permission(m);
     else if (m.type === "permissionDone") permissionDone(m);

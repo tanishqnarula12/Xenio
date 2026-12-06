@@ -63,6 +63,7 @@ class ToolContext:
     readable: list = field(default_factory=list)  # more folders commands may read (never write): the skills' folders
     show: Any = None                             # (event) -> None: an image for the editor to show (Screenshot)
     vision: Any = None                           # the vision provider (None: XENIO's configured one; tests swap it)
+    host: Any = None                             # (argv, cwd, timeout) -> (code, output): the GitHub tool's own commands (tests swap it)
 
 
 @dataclass
@@ -425,7 +426,155 @@ def _command_env(root: Path) -> dict:
     project, seen in the evals 2026-12-06), and your real home stays unreadable to commands (the sandbox)."""
     home = Path(tempfile.gettempdir()) / "xenio-code-home" / hashlib.sha1(str(root).encode()).hexdigest()[:12]
     home.mkdir(parents=True, exist_ok=True)
-    return {"HOME": str(home), "TMPDIR": tempfile.gettempdir(), "PYTHONUNBUFFERED": "1"}
+    env = {"HOME": str(home), "TMPDIR": tempfile.gettempdir(), "PYTHONUNBUFFERED": "1"}
+    for key, value in _git_identity().items():  # commits made in the sandbox carry your name, not "user@host.local"
+        env[key] = value
+    return env
+
+
+_IDENTITY: dict | None = None
+
+
+def _git_identity() -> dict:
+    """Your git name and email (git config --global), read once. Only these two values go into the sandbox."""
+    global _IDENTITY
+    if _IDENTITY is None:
+        _IDENTITY = {}
+        for key, names in (("user.name", ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME")), ("user.email", ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"))):
+            code, out = _host_run(["git", "config", "--global", "--get", key], Path.home(), 10)
+            if code == 0 and out.strip() and "\n" not in out.strip():
+                for n in names:
+                    _IDENTITY[n] = out.strip()
+    return _IDENTITY
+
+
+# ---- GitHub: two fixed actions with your own gh login, never a shell -------------------------------------------------
+# Commands run in the sandbox without your logins, so a push could never work (2026-12-06: "it's not using GitHub").
+# Handing your token to the sandbox would let any command the model writes send it anywhere, so instead XENIO runs these
+# few commands itself, on your Mac, with fixed arguments, after you say yes. The project's git config is checked first:
+# a model-written .git/config could otherwise run a program of its choice (core.sshCommand, credential helpers, hooks).
+
+_REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+_BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
+_GITHUB_URL = re.compile(r"^(?:https://github\.com/|git@github\.com:)([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?$")
+_SAFE_GIT_KEY = re.compile(r"^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)"
+                           r"|remote\.origin\.(?:url|fetch)|branch\.[A-Za-z0-9._/-]+\.(?:remote|merge)|user\.(?:name|email)"
+                           r"|init\.defaultbranch|extensions\.objectformat)$", re.I)
+_TOKEN = re.compile(r"\b(?:gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
+_SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
+
+
+def _host_run(argv: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
+    import subprocess
+
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS"):
+        env.pop(k, None)
+    try:
+        proc = subprocess.run(argv, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, env=env, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return 127, f"{argv[0]}: not installed"
+    except subprocess.TimeoutExpired:
+        return 124, f"{argv[0]}: timed out after {timeout:.0f}s"
+    return proc.returncode, (proc.stdout + proc.stderr).strip()
+
+
+def _checked_repo(ctx: ToolContext) -> tuple[dict, Path]:
+    """The project's git config, read as a file (nothing runs), refused if it has anything but plain settings."""
+    git = ctx.root / ".git"
+    if not git.is_dir() or git.is_symlink():
+        raise ToolError("the project is not a git repository yet: run `git init` and commit with Bash first")
+    if (git / "objects" / "info" / "alternates").exists() or (git / "commondir").exists():
+        raise ToolError("Not done: this repository borrows objects or settings from another folder (alternates/commondir); "
+                        "XENIO pushes only a self-contained repository. The user can push it from their own terminal.")
+    run_ = ctx.host or _host_run
+    code, out = run_(["git", "config", "--file", str(git / "config"), "--list", "--no-includes"], ctx.root, 15)
+    if code != 0:
+        raise ToolError(f"could not read .git/config: {out[:300]}")
+    config, odd = {}, []
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        if not _SAFE_GIT_KEY.match(key):
+            odd.append(key)
+        config[key.lower()] = value
+    if odd:
+        raise ToolError("Not done: .git/config has settings XENIO will not run on the user's Mac (" + ", ".join(sorted(set(odd))[:6]) +
+                        "). Tell the user; they can remove them, or push from their own terminal.")
+    return config, git
+
+
+def _gh() -> str:
+    import shutil
+
+    gh = shutil.which("gh") or next((p for p in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh") if Path(p).exists()), "")
+    if not gh:
+        raise ToolError("GitHub CLI (gh) is not installed. The user can install it (brew install gh) and run `gh auth login`.")
+    return gh
+
+
+async def github(args: dict, ctx: ToolContext) -> str:
+    action = str(args.get("action") or "")
+    raw = ctx.host or _host_run
+
+    def run_(argv, cwd, timeout):  # whatever ran it, a token in the output never reaches the model or the screen
+        code, out = raw(argv, cwd, timeout)
+        return code, _TOKEN.sub("[token hidden]", out)
+    config, _ = await asyncio.to_thread(_checked_repo, ctx)
+    gh = _gh() if ctx.host is None else "gh"
+    code, out = await asyncio.to_thread(run_, [gh, "auth", "status"], ctx.root, 20)
+    if code != 0:
+        raise ToolError("the user is not signed in to GitHub CLI on this Mac. Ask them to run `gh auth login` in their own "
+                        "terminal once, then try again.")
+    git = ["git", *_SAFE_GIT]
+    if action == "create_repo":
+        name = str(args.get("name") or "")
+        if not _REPO_NAME.match(name):
+            raise ToolError("name: letters, digits, '.', '-' and '_' only (e.g. xyz-college-site)")
+        if "remote.origin.url" in config:
+            raise ToolError(f"this repository already has a remote 'origin' ({config['remote.origin.url']}): use action=push")
+        visibility = "--public" if args.get("visibility") == "public" else "--private"
+        argv = [gh, "repo", "create", name, visibility]
+        if args.get("description"):
+            argv += ["--description", str(args["description"])[:300]]
+        code, out = await asyncio.to_thread(run_, argv, ctx.root, 60)
+        if code != 0:
+            raise ToolError(f"gh repo create failed: {out[-800:]}")
+        url = next((w for w in out.split() if _GITHUB_URL.match(w.rstrip("/"))), "")
+        m = _GITHUB_URL.match(url.rstrip("/"))
+        if not m:
+            raise ToolError(f"the repository was created but its address was not in gh's output: {out[-400:]}")
+        remote = f"https://github.com/{m.group(1)}/{m.group(2)}.git"
+        code, out2 = await asyncio.to_thread(run_, [*git, "remote", "add", "origin", remote], ctx.root, 15)
+        if code != 0:
+            raise ToolError(f"created {url} but could not add it as 'origin': {out2[-400:]}")
+        return (f"Created the {visibility[2:]} repository {url} on the user's GitHub account and added it as 'origin'. "
+                "Push with action=push.")
+    if action == "push":
+        url = config.get("remote.origin.url", "")
+        m = _GITHUB_URL.match(url)
+        if not m:
+            raise ToolError("there is no GitHub remote 'origin' (or it is not on github.com): use action=create_repo first"
+                            if not url else f"origin is {url}, not a github.com repository: XENIO only pushes to GitHub")
+        branch = str(args.get("branch") or "")
+        if not branch:
+            code, out = await asyncio.to_thread(run_, [*git, "symbolic-ref", "--short", "HEAD"], ctx.root, 15)
+            branch = out.strip() if code == 0 else ""
+        if not _BRANCH.match(branch):
+            raise ToolError(f"not a branch XENIO can push: {branch!r}")
+        helper = f"!'{gh}' auth git-credential"
+        argv = [*git, "-c", "credential.helper=", "-c", f"credential.https://github.com.helper={helper}",
+                "push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"]
+        code, out = await asyncio.to_thread(run_, argv, ctx.root, 180)
+        if code != 0:
+            raise ToolError(f"git push failed (exit {code}): {out[-1200:]}")
+        return f"Pushed {branch} to https://github.com/{m.group(1)}/{m.group(2)}\n{out[-800:]}"
+    raise ToolError("action must be create_repo or push")
+
+
+def _github_target(args: dict) -> str:
+    if args.get("action") == "create_repo":
+        return f"create {'public' if args.get('visibility') == 'public' else 'private'} repo {args.get('name') or '?'}"
+    return f"push {args.get('branch') or 'the current branch'}"
 
 
 _COMMIT = re.compile(r"(\bgit(?:\s+-[cC]\s+\S+)*\s+commit)(?=\s|$|;|&|\|)")
@@ -501,8 +650,8 @@ def sandbox_note(out: str, network: bool, code) -> str:
                 "If it needs the internet, run it again with network=true.]")
     if _NO_LOGIN.search(out):
         return ("\n[XENIO: commands run in a sandbox without the user's logins (no GitHub or npm credentials, no Keychain, a private "
-                "HOME), so this cannot sign in from here. Do not retry it. Tell the user plainly, and give them the exact command "
-                "to run in their own terminal (e.g. git push).]")
+                "HOME), so this cannot sign in from here. Do not retry it in Bash. For GitHub, use the GitHub tool (create_repo, "
+                "push): it runs with the user's own login after they approve. Otherwise give the user the exact command to run.]")
     return ""
 
 
@@ -692,6 +841,16 @@ TOOLS: list[Tool] = [
          {"type": "object", "properties": {"target": {"type": "string", "description": "a project file or http://localhost:PORT/…"},
                                            "width": {"type": "number"}, "height": {"type": "number"}}, "required": ["target"]},
          screenshot, lambda a: "preview"),
+    Tool("GitHub", "publish", False, "Create a GitHub repository on the user's account or push to it, with the user's own GitHub "
+         "login (Bash cannot: it has no logins). The user approves each call. create_repo makes the repo (private unless "
+         "visibility=public) and adds it as 'origin'; push pushes a branch (default: the current one). Commit with Bash first.",
+         {"type": "object", "properties": {"action": {"type": "string", "enum": ["create_repo", "push"]},
+                                           "name": {"type": "string", "description": "create_repo: the repository's name"},
+                                           "visibility": {"type": "string", "enum": ["private", "public"]},
+                                           "description": {"type": "string"},
+                                           "branch": {"type": "string", "description": "push: the branch (default: the current one)"}},
+          "required": ["action"]},
+         github, _github_target),
     Tool("WebSearch", "web", True, "Search the web; returns titles, addresses and snippets.",
          {"type": "object", "properties": {"query": _P}, "required": ["query"]}, web_search, lambda a: "search"),
     Tool("WebFetch", "web", True, "Read a public web page as text (part=2… for long pages).",

@@ -336,3 +336,9 @@ from `vscode/xenio-code.vsix`. The user's brief: "the code extension of Claude i
   - **Screenshot tool.** It renders a project page or a localhost server in a headless Chromium inside the sandbox and saves a PNG. The vision model describes it (prompted for clipped text, overlap, contrast and overflow), and the image shows in the panel (click for full size; the terminal draws it inline in iTerm2/WezTerm).
     - Live: XENIO took desktop, tablet and mobile shots on its own.
     - The first vision prompt missed a clipped "FRESH" badge; the sharper prompt caught it in both tests.
+
+**2026-12-06 (later):** from live sessions. Stop works in the panel (the "working" status was sent before the engine set
+it). A turn that changes no file gets a reminder at 10 steps and a write-only step at 18. GitHub tool: create a repo and
+push with the user's own `gh` login, run by XENIO on the Mac with fixed arguments, asked every time (Auto too), refused if
+`.git/config` could run a program; tokens hidden. Sandbox commits carry the user's git name and email. The panel keeps its
+history (`session.shown`) and redraws it on reopening and `/resume`; the context ring empties after a compaction.

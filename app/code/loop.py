@@ -50,6 +50,14 @@ KEEP_RESULTS = 6           # the latest tool results always stay whole
 CLEARED_KEEPS = 400        # characters an old result keeps (its start), so the model still knows what it was
 MAX_OUT = 12_000           # output tokens a reply may use, thinking included (8,000 cut a page off mid-Write)
 MAX_OUT_RETRY = 24_000     # after a cut-off
+# Steps in one turn that change no file (a session on 2026-12-06: 42 steps reading a skill's references and photo
+# catalogues, 1.6M prompt tokens, no page, and "I'm creating the page now" followed by six more reads).
+LOOK_NUDGE = 10            # a reminder to write or answer
+LOOK_FORCE = 18            # then one step with only the tools that make something (or a plain answer)
+ACT_TOOLS = ("Write", "Edit", "MultiEdit", "TodoWrite")
+SHOWN_KINDS = {"text", "tool_start", "tool_end", "thought", "todos", "compacted", "notice", "error", "model_switched", "image_preview"}
+SHOWN_MAX = 800            # events kept for redrawing the panel
+SHOWN_TEXT = 40_000        # characters of one reply kept
 TAIL_STEPS = 3             # in one long turn, the latest steps kept whole when the rest is summarised
 
 Ask = Callable[[str, str, str], Awaitable[str]]   # (tool, target, summary) -> allow_once | allow_always | deny
@@ -79,6 +87,9 @@ How to work:
   soon as it is done.
 - Request independent reads and searches together in one reply: they run at the same time. Use the Task tool for a wide
   search that would fill this conversation. Load a Skill when one fits the task.
+- Size the work to the request. A "basic" or "simple" page gets a basic page, written early: use a skill's taste and
+  rules, not every step of its full process (catalogues, generators, effects) unless the user asks for that. When the
+  user tells you to stop exploring or to start, your very next step writes.
 - Make progress you can show. Read what the next step needs, then act: when asked to build something, have a first working
   version written within your first dozen or so steps and improve it from there. A skill's guide tells you which
   references matter; read those, not every file it lists. Don't spend searches on side questions (a name, a colour)
@@ -118,7 +129,7 @@ class Agent:
         self.root = Path(session.cwd).resolve()
         self.store = store
         self._ask = ask
-        self._emit = emit
+        self._emit = self._recording(emit)
         self._factory = model_factory
         self.fallbacks = list(fallbacks or [])
         self.permissions = permissions or Permissions(self.root, session.mode)
@@ -132,6 +143,7 @@ class Agent:
         self._stop = threading.Event()
         self._turn_running = False
         self._max_out = MAX_OUT       # the reply's output limit, thinking included (doubled after a cut-off)
+        self._only_act = False        # the next step offers only ACT_TOOLS (after LOOK_FORCE steps that changed nothing)
         self._compact_asked = False   # /compact during a turn: done before its next step
         self.context_tokens = context_tokens
         self._home = home
@@ -189,12 +201,35 @@ class Agent:
 
     # ---- a turn ----------------------------------------------------------------------------------------------------------
 
+    def _recording(self, emit):
+        """Every event goes out as before; the ones that make up the conversation are kept in session.shown too, so the
+        panel can draw it again when you reopen it (2026-12-06: "the history disappears if I reopen")."""
+        def out(ev: dict) -> None:
+            if ev.get("kind") in SHOWN_KINDS and not ev.get("agent"):
+                self.remember_shown(ev)
+            emit(ev)
+        return out
+
+    def remember_shown(self, ev: dict) -> None:
+        shown = self.session.shown
+        if ev.get("kind") == "text" and shown and shown[-1].get("kind") == "text":
+            if len(shown[-1]["text"]) < SHOWN_TEXT:
+                shown[-1]["text"] += ev.get("text") or ""
+        else:
+            shown.append({k: v for k, v in ev.items() if k not in ("usage",)})
+        if len(shown) > SHOWN_MAX:
+            del shown[: len(shown) - SHOWN_MAX]
+
     async def run(self, text: str, images: list | None = None) -> str:
+        typed = text.split("\n\n<editor_context>")[0]
+        self.remember_shown({"kind": "user_msg", "text": typed[:4000], "images": [i.name for i in images or []]})
         self._turn_running = True
         try:
             return await self._run_turn(text, images)
         finally:
             self._turn_running = False
+            await asyncio.sleep(0)  # the reply's last words arrive as scheduled events: let them land, then keep them
+            self._save()
 
     async def _run_turn(self, text: str, images: list | None = None) -> str:
         """Your message, worked to the end. Returns why it stopped: end_turn | max_steps | cancelled | error.
@@ -228,6 +263,7 @@ class Agent:
         loop = asyncio.get_running_loop()
         stop_nudges = 0
         cut_offs = 0
+        looking = 0  # steps in a row that changed no file
         try:
             for _step in range(self.max_steps):
                 if self._stop.is_set():  # stopped between steps: no further model call
@@ -288,6 +324,19 @@ class Agent:
                     return "end_turn"
                 results = await self._run_calls(calls)
                 self.session.messages.extend(results)
+                looking = 0 if any(BY_NAME.get(c["name"]) is not None and BY_NAME[c["name"]].kind == "edit" for c in calls) else looking + 1
+                if looking == LOOK_NUDGE:
+                    self.session.messages.append({"role": "user", "content": (
+                        f"[XENIO: {LOOK_NUDGE} steps without changing a file. If the user asked you to make or change something, "
+                        "write a first version now with what you already know and improve it after; read more only for a "
+                        "step you cannot write without it. If they asked a question, answer it with what you have found.]")})
+                elif looking == LOOK_FORCE:
+                    self._only_act = True
+                    self._emit({"kind": "notice", "text": f"{LOOK_FORCE} steps without a change: XENIO asks the model to write now."})
+                    self.session.messages.append({"role": "user", "content": (
+                        f"[XENIO: {LOOK_FORCE} steps and still nothing written. This step offers only Write, Edit, MultiEdit and "
+                        "TodoWrite: write the first version now from what you have read. If you truly cannot, say in plain "
+                        "words what is missing and stop.]")})
                 self._save()
             self._emit({"kind": "notice", "text": f"Stopped after {self.max_steps} steps: say 'go on' to continue."})
             return "max_steps"
@@ -314,6 +363,9 @@ class Agent:
                        f"{self.role.prompt}\nYour tools: {', '.join(sorted(self.allowed or []))}.\n\n{agents_mod.CONTRACT}\n")
         messages = [{"role": "system", "content": system}, *self.session.messages]
         specs = self.specs()
+        if self._only_act:  # one step that can only make something, or answer in words
+            self._only_act = False
+            specs = [s for s in specs if s["function"]["name"] in ACT_TOOLS] or specs
 
         def on_text(piece: str) -> None:
             loop.call_soon_threadsafe(self._emit, {"kind": "text", "text": piece})

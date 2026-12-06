@@ -24,7 +24,7 @@ export class ChatPanel implements vscode.WebviewViewProvider {
   private asked = 0;
 
   constructor(private ctx: vscode.ExtensionContext, private engine: () => Engine | null, private root: string, private proposals: ProposedContent,
-              private onStatus: () => void) {}
+              private onStatus: () => void, private onReady: () => void = () => undefined) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -93,6 +93,7 @@ export class ChatPanel implements vscode.WebviewViewProvider {
       case "ready":
         for (const q of this.queue.splice(0)) this.post(q);
         this.status();
+        this.onReady();  // the last session in this folder, drawn again
         return;
       case "send":
         return this.send(String(m.text ?? ""), Array.isArray(m.images) ? m.images : []);
@@ -162,10 +163,11 @@ export class ChatPanel implements vscode.WebviewViewProvider {
     const job = mode ? arg.slice(first.length).trim() : arg;
     if (!job) return void this.post({ type: "system", text: "/team <the job> · /team plan|review|explain|test <the job>" });
     this.post({ type: "user", text: `/team ${arg}`, context: "" });
+    const running = e.team(job, mode); // marks the engine working at once, so the status below shows the Stop button
     this.onStatus();
     void vscode.commands.executeCommand("setContext", "xenio.working", true);
     try {
-      const done = await e.team(job, mode);
+      const done = await running;
       this.post({ type: "done", stopReason: done?.status === "cancelled" ? "cancelled" : "end_turn" });
     } catch (err: any) {
       this.post({ type: "error", text: String(err?.message ?? err) });
@@ -197,10 +199,11 @@ export class ChatPanel implements vscode.WebviewViewProvider {
     const include = vscode.workspace.getConfiguration("xenio").get<boolean>("includeSelection", true);
     const context = include ? editorContext(this.root) : null;
     this.post({ type: "user", text: shown || text, context: context?.label ?? "", images: images.map((i) => i.name) });
+    const running = e.prompt(text + (context?.text ?? ""), images); // marks the engine working at once, so the status below shows the Stop button
     this.onStatus();
     void vscode.commands.executeCommand("setContext", "xenio.working", true);
     try {
-      const done = await e.prompt(text + (context?.text ?? ""), images);
+      const done = await running;
       this.post({ type: "done", stopReason: done?.stopReason, usage: done?.usage });
     } catch (err: any) {
       this.post({ type: "error", text: String(err?.message ?? err) });

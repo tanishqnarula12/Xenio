@@ -180,7 +180,8 @@ class Engine:
                 raise P.RpcError(P.INVALID_PARAMS, str(exc)) from None
             agent = self._make(session)
             return {"sessionId": session.id, "model": session.model, "mode": session.mode, "cwd": session.cwd,
-                    "messages": len(session.messages), "todos": session.todos, "memory": agent.note_files}
+                    "messages": len(session.messages), "todos": session.todos, "memory": agent.note_files,
+                    "shown": session.shown, "context": agent.estimate_tokens(), "window": agent.context_tokens}
         sid = params["sessionId"]
         agent = self._agent(sid)
         if method == "session/prompt":

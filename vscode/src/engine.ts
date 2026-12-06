@@ -26,6 +26,8 @@ export interface EngineEvents {
   update(update: any): void;
   permission(ask: PermissionAsk): Promise<string>;
   stopped(why: string): void;
+  /** the session in use changed (new or loaded): remembered for this folder, so reopening shows it again */
+  session?(id: string): void;
 }
 
 /** The launcher: the setting, else `xenio` on PATH, else ~/.local/bin/xenio. Null when none is found. */
@@ -87,6 +89,7 @@ export class Engine {
     if (model) params.model = model;
     const s = await this.rpc!.request("session/new", params, 30000);
     this.sessionId = s.sessionId;
+    this.events.session?.(s.sessionId);
     this.model = s.model;
     this.mode = s.mode;
   }
@@ -95,6 +98,7 @@ export class Engine {
     await this.start();
     const s = await this.rpc!.request("session/load", { sessionId }, 30000);
     this.sessionId = s.sessionId;
+    this.events.session?.(s.sessionId);
     this.model = s.model;
     this.mode = s.mode;
     return s;
@@ -106,10 +110,10 @@ export class Engine {
   }
 
   async prompt(text: string, images: { name: string; mime: string; data: string }[] = []): Promise<any> {
-    if (!this.sessionId) await this.newSession(vscode.workspace.getConfiguration("xenio").get("mode") || undefined,
-                                              vscode.workspace.getConfiguration("xenio").get("model") || undefined);
-    this.working = true;
+    this.working = true; // before anything is awaited: the panel reads it right after calling this
     try {
+      if (!this.sessionId) await this.newSession(vscode.workspace.getConfiguration("xenio").get("mode") || undefined,
+                                                vscode.workspace.getConfiguration("xenio").get("model") || undefined);
       const params: any = { sessionId: this.sessionId, text };
       if (images.length) params.images = images;
       return await this.rpc!.request("session/prompt", params);
@@ -120,10 +124,10 @@ export class Engine {
 
   /** Milestone 7: the job goes to XENIO's War Room; its progress arrives as session/update events. */
   async team(request: string, mode = ""): Promise<any> {
-    if (!this.sessionId) await this.newSession(vscode.workspace.getConfiguration("xenio").get("mode") || undefined,
-                                              vscode.workspace.getConfiguration("xenio").get("model") || undefined);
-    this.working = true;
+    this.working = true; // before anything is awaited: the panel reads it right after calling this
     try {
+      if (!this.sessionId) await this.newSession(vscode.workspace.getConfiguration("xenio").get("mode") || undefined,
+                                                vscode.workspace.getConfiguration("xenio").get("model") || undefined);
       const params: any = { sessionId: this.sessionId, request };
       if (mode) params.mode = mode;
       return await this.rpc!.request("session/team", params);

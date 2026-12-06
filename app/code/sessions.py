@@ -28,6 +28,8 @@ class Session:
     messages: list[dict] = field(default_factory=list)   # without the system prompt: that is rebuilt each time
     todos: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0})
+    shown: list[dict] = field(default_factory=list)      # what you saw (your messages, replies, steps): the panel redraws it on reopen;
+                                                         # compaction never touches it
 
 
 def _masked(value):

@@ -43,11 +43,32 @@ export function activate(ctx: vscode.ExtensionContext): void {
       update: (update) => panel.post({ type: "update", update: withPicture(update) }),
       permission: (ask) => panel.permission(ask),
       stopped: (why) => { panel.post({ type: "system", text: why }); showStatus(); },
+      session: (id) => void ctx.workspaceState.update("xenio.session", id),
     }, log);
     return engine;
   };
 
-  const panel = new ChatPanel(ctx, getEngine, root, proposals, () => showStatus());
+  // What you saw, drawn again: on reopening VS Code (the folder's last session) and on /resume.
+  const showHistory = (s: any) => {
+    panel.post({ type: "clear" });
+    panel.post({ type: "history", items: (s?.shown ?? []).map(withPicture), context: s?.context, window: s?.window });
+  };
+  let restored = false;
+  const restore = async () => {
+    if (restored || !root) return;
+    restored = true;
+    const id = ctx.workspaceState.get<string>("xenio.session");
+    const e = id ? getEngine() : null;
+    if (!e || e.sessionId) return;
+    try {
+      showHistory(await e.load(id!));
+      showStatus();
+    } catch (err: any) {
+      log.appendLine(`could not reopen session ${id}: ${err?.message ?? err}`);  // deleted or moved: start fresh
+      void ctx.workspaceState.update("xenio.session", undefined);
+    }
+  };
+  const panel = new ChatPanel(ctx, getEngine, root, proposals, () => showStatus(), () => void restore());
   ctx.subscriptions.push(vscode.window.registerWebviewViewProvider("xenio.chat", panel, { webviewOptions: { retainContextWhenHidden: true } }));
 
   const command = (id: string, fn: () => unknown) => ctx.subscriptions.push(vscode.commands.registerCommand(id, async () => {
@@ -81,8 +102,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
                                                    { placeHolder: "Resume a session" });
     if (!pick) return;
     const s = await e.load((pick as any).id);
-    panel.post({ type: "clear" });
-    panel.post({ type: "system", text: `Resumed “${pick.label}” · ${s.messages} messages` });
+    showHistory(s);
+    panel.post({ type: "system", text: `Resumed “${pick.label}”` });
     showStatus();
   });
   command("xenio.pickMode", async () => {

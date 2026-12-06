@@ -35,7 +35,7 @@ MODE_INFO = {
     "plan": ("Plan", "Explores and presents a plan before editing"),
     "auto": ("Auto", "Runs what it judges lower-risk, blocks the rest, rarely asks"),
 }
-KINDS = ("read", "edit", "exec", "mcp", "web")  # what a tool does
+KINDS = ("read", "edit", "exec", "mcp", "web", "publish")  # what a tool does (publish: sends your work out, e.g. GitHub)
 _RULE = re.compile(r"^(\w+)(?:\((.*)\))?$")
 
 
@@ -143,6 +143,12 @@ class Permissions:
             if tool == "Screenshot":
                 return Verdict("ask", summary="open your pages in a headless browser and look at them (screenshots)")
             return Verdict("ask", summary=f"read pages from {target.removeprefix('domain:')}")
+        if kind == "publish":  # out into the world with your own login: you say yes each time, in every mode (Auto too)
+            if self.mode == "plan":
+                return Verdict("deny", "plan mode is read-only: nothing is published until you approve the plan")
+            if self.rules.allows(tool, target) or (tool, target) in self.always:
+                return Verdict("allow", "allowed by a rule")
+            return Verdict("ask", summary=f"GitHub, with your login: {target}")
         if kind == "mcp":  # another program's tool: asked about unless a rule allows it; never in plan mode
             if self.mode == "plan":
                 return Verdict("deny", "plan mode is read-only: MCP tools may change things, so they wait for the plan's approval")

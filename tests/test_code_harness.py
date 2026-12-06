@@ -220,3 +220,150 @@ def test_screenshot_takes_only_the_projects_files_and_localhost(tmp_path, monkey
         except Exception as exc:  # noqa: BLE001
             assert why in str(exc) or "not inside" in str(exc) or "outside" in str(exc).lower(), (bad, exc)
     assert "Screenshot of http://localhost:5173/" in run(tools.screenshot({"target": "http://localhost:5173/"}, a.ctx))
+
+
+def test_a_turn_that_only_reads_is_told_to_write_then_offered_only_the_tools_that_write(tmp_path):
+    """The session of 2026-12-06: 42 steps of reading a skill, no page, "I'm creating the page now" and more reads."""
+    root = project(tmp_path)
+    reads = [Reply(tool_calls=[call("Read", f"r{i}", path="src/app.py")]) for i in range(loop_mod.LOOK_FORCE)]
+    write = Reply(tool_calls=[call("Write", "w1", path="index.html", content="<h1>SKIT</h1>")])
+    a, events, _, _ = agent(tmp_path, root, [*reads, write, Reply(content="written")], answers={"Write": "allow_once"})
+    offered = []
+    stream = a.model.stream
+    a.model.stream = lambda messages, tools, *args, **kw: (offered.append([t["function"]["name"] for t in tools]), stream(messages, tools, *args, **kw))[1]
+    assert run(a.run("create a basic landing page")) == "end_turn"
+    said = [m["content"] for m in a.session.messages if m["role"] == "user"]
+    assert any(f"{loop_mod.LOOK_NUDGE} steps without changing a file" in s for s in said)
+    assert any("offers only Write, Edit" in s for s in said)
+    assert sorted(offered[loop_mod.LOOK_FORCE]) == sorted(loop_mod.ACT_TOOLS)  # the step after LOOK_FORCE reads
+    assert "Read" in offered[loop_mod.LOOK_FORCE - 1] and "Read" in offered[-1]  # only that one step
+    assert (root / "index.html").read_text() == "<h1>SKIT</h1>"
+    assert any("XENIO asks the model to write now" in (e.get("text") or "") for e in events)
+
+
+def test_writing_resets_the_count_so_long_real_work_is_never_nudged(tmp_path):
+    root = project(tmp_path)
+    steps = []
+    for i in range(3):
+        steps += [Reply(tool_calls=[call("Read", f"r{i}{j}", path="src/app.py")]) for j in range(loop_mod.LOOK_NUDGE - 1)]
+        steps.append(Reply(tool_calls=[call("Write", f"w{i}", path=f"part{i}.html", content="x")]))
+    a, _, _, _ = agent(tmp_path, root, [*steps, Reply(content="done")], answers={"Write": "allow_always"})
+    run(a.run("build it in parts"))
+    assert not any("[XENIO:" in str(m.get("content")) for m in a.session.messages if m["role"] == "user")
+
+
+class FakeHost:
+    """The GitHub tool's commands on the user's Mac, recorded; nothing reaches GitHub."""
+    def __init__(self, config="core.bare=false\n", signed_in=True):
+        self.calls, self.config, self.signed_in = [], config, signed_in
+
+    def __call__(self, argv, cwd, timeout):
+        self.calls.append(argv)
+        if argv[:2] == ["git", "config"]:
+            return 0, self.config
+        if argv[1:3] == ["auth", "status"]:
+            return (0, "Logged in") if self.signed_in else (1, "You are not logged into any GitHub hosts")
+        if argv[1:3] == ["repo", "create"]:
+            return 0, f"https://github.com/someone/{argv[3]}"
+        if "symbolic-ref" in argv:
+            return 0, "main"
+        if "push" in argv:
+            return 0, "To https://github.com/someone/site.git\n * [new branch] main -> main ghp_abcdefghijklmnopqrstuvwxyz0123"
+        return 0, ""
+
+
+def git_project(tmp_path):
+    root = project(tmp_path)
+    (root / ".git").mkdir()
+    return root
+
+
+def test_github_creates_a_private_repo_and_pushes_with_the_users_login_after_asking_each_time(tmp_path):
+    root = git_project(tmp_path)
+    host = FakeHost()
+    steps = [Reply(tool_calls=[{"id": "g1", "name": "GitHub", "arguments": json.dumps({"action": "create_repo", "name": "xyz-college"})}])]
+    a, _, asked, _ = agent(tmp_path, root, [*steps, Reply(content="made")], answers={"GitHub": "allow_once"}, mode="auto")
+    a.ctx.host = host
+    run(a.run("make a repo"))
+    assert asked == [("GitHub", "create private repo xyz-college")]  # asked even in Auto
+    assert ["gh", "repo", "create", "xyz-college", "--private"] in host.calls
+    added = next(c for c in host.calls if "remote" in c)
+    assert added[-3:] == ["add", "origin", "https://github.com/someone/xyz-college.git"] and "core.hooksPath=/dev/null" in added
+    assert "Created the private repository" in results(a)[0]["content"]
+
+    host.config = "core.bare=false\nremote.origin.url=https://github.com/someone/site.git\nbranch.main.remote=origin\n"
+    out = run(BY_NAME["GitHub"].run({"action": "push"}, a.ctx))
+    push = host.calls[-1]
+    assert push[-3:] == ["-u", "origin", "refs/heads/main:refs/heads/main"] and "credential.helper=" in push
+    assert "Pushed main to https://github.com/someone/site" in out and "ghp_" not in out  # a token in the output is hidden
+
+
+def test_github_refuses_a_repo_whose_git_config_could_run_a_program_and_says_when_gh_is_signed_out(tmp_path):
+    import pytest
+
+    from app.code.tools import ToolError
+
+    root = git_project(tmp_path)
+    a, _, _, _ = agent(tmp_path, root, [])
+    for config in ("core.sshCommand=/tmp/evil\n", "credential.helper=!evil\n", "include.path=/tmp/x\n", "core.hooksPath=.hooks\n"):
+        a.ctx.host = FakeHost(config=config)
+        with pytest.raises(ToolError, match="will not run"):
+            run(BY_NAME["GitHub"].run({"action": "push"}, a.ctx))
+        assert not any("push" in c for c in a.ctx.host.calls)
+    a.ctx.host = FakeHost(signed_in=False)
+    with pytest.raises(ToolError, match="gh auth login"):
+        run(BY_NAME["GitHub"].run({"action": "create_repo", "name": "x"}, a.ctx))
+    (root / ".git" / "commondir").write_text("/elsewhere")
+    with pytest.raises(ToolError, match="self-contained"):
+        run(BY_NAME["GitHub"].run({"action": "push"}, a.ctx))
+
+
+def test_github_is_never_allowed_in_plan_mode_and_never_without_asking():
+    from app.code.permissions import Permissions
+    from pathlib import Path
+
+    for mode in ("default", "accept_edits", "auto"):
+        assert Permissions(Path("/tmp"), mode).decide("GitHub", "publish", "push main").outcome == "ask"
+    assert Permissions(Path("/tmp"), "plan").decide("GitHub", "publish", "push main").outcome == "deny"
+
+
+def test_what_the_user_saw_is_kept_in_the_session_and_survives_compaction_and_reopening(tmp_path):
+    """2026-12-06: "the history disappears if I reopen". The panel redraws session.shown on reopening."""
+    root = project(tmp_path)
+    steps = [Reply(content="Reading it first.", tool_calls=[call("Read", "r1", path="src/app.py")]), Reply(content="All good.")]
+    a, _, _, store = agent(tmp_path, root, [*steps, Reply(content="Summary: read app.py.")])
+    run(a.run("check app.py\n\n<editor_context>\nThe user has app.py open.\n</editor_context>"))
+    kinds = [e["kind"] for e in a.session.shown]
+    assert kinds[0] == "user_msg" and a.session.shown[0]["text"] == "check app.py"  # what was typed, not the editor's note
+    assert "tool_start" in kinds and "tool_end" in kinds
+    texts = [e["text"] for e in a.session.shown if e["kind"] == "text"]
+    assert texts == ["Reading it first.", "All good."]  # streamed pieces kept as whole replies
+    before = list(a.session.shown)
+    big_turn(a)
+    assert a.compact()
+    assert a.session.shown[:len(before)] == before  # compaction changes what the model sees, not the history
+    again = store.load(a.session.id)
+    assert again.shown[0]["text"] == "check app.py" and len(again.shown) >= len(before)
+
+
+def test_reopening_a_session_gives_the_editor_its_history_and_context(tmp_path):
+    import asyncio
+
+    from app.code.server import Engine
+    from app.code.sessions import SessionStore
+    from tests.test_code_engine import FakeModel
+
+    root = project(tmp_path)
+    FakeModel.scripts["nabh:main"] = [Reply(content="Hello from before.")]
+
+    async def go():
+        first = Engine(SessionStore(tmp_path / "s"), model_factory=FakeModel, fallbacks=[], default_model="nabh:main")
+        await first.handle("initialize", {"protocolVersion": 1, "capabilities": {}}, 1)
+        sid = (await first.handle("session/new", {"cwd": str(root)}, 2))["sessionId"]
+        await first.handle("session/prompt", {"sessionId": sid, "text": "hi"}, 3)
+        later = Engine(SessionStore(tmp_path / "s"), model_factory=FakeModel, fallbacks=[], default_model="nabh:main")  # VS Code reopened
+        await later.handle("initialize", {"protocolVersion": 1, "capabilities": {}}, 1)
+        return await later.handle("session/load", {"sessionId": sid}, 2)
+    s = asyncio.run(go())
+    assert [e["kind"] for e in s["shown"]][:2] == ["user_msg", "text"] and s["shown"][1]["text"] == "Hello from before."
+    assert s["context"] > 0 and s["window"] > 0
