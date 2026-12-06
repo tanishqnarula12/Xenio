@@ -9,6 +9,7 @@ sherpa-onnx>=1.13,<2      # local wake-word keyword spotting
 sentencepiece>=0.2,<1     # tokenises the wake phrase for sherpa-onnx
 rich>=13,<15              # XENIO Code's terminal: live Markdown, diffs, tool cards
 prompt_toolkit>=3.0.40,<4 # XENIO Code's terminal: input, history, completion, keys
+pyyaml>=6.0,<7             # XENIO Code: skills' front matter (multi-line descriptions, hooks)
 
 # Not listed on purpose: Hermes Agent. XENIO talks to the separately installed
 # `hermes` CLI over ACP and never imports Hermes code.

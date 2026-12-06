@@ -128,6 +128,110 @@ def test_skills_are_offered_and_loaded_only_from_their_own_folder(tmp_path):
     assert res["s3"].startswith("Error") and "not inside the skill" in res["s3"]
 
 
+NPX_SKILL = """---
+name: front
+description: >-
+  The whole front-end pack.
+  Use it for pages and motion.
+hooks:
+  Stop:
+    - hooks:
+        - type: command
+          command: 'node "$CLAUDE_SKILL_DIR/gate.mjs" --hook claude'
+          timeout: 600
+---
+Read the guide that fits. Scripts live in ${CLAUDE_SKILL_DIR}/scripts.
+"""
+
+
+def npx_install(home):
+    """What `npx skills add … -g` leaves: the skill in ~/.agents/skills, linked into ~/.claude/skills."""
+    real = home / ".agents" / "skills" / "front"
+    write(real / "SKILL.md", NPX_SKILL)
+    write(real / "gsap" / "gsap-react" / "SKILL.md", "---\nname: gsap-react\ndescription: GSAP in React\n---\nuseGSAP")
+    write(real / "licenses" / "gsap-LICENSE.txt", "MIT License")
+    for i in range(200):
+        write(real / "taste" / "assets" / f"icon{i:03}.svg", "<svg/>")
+    (home / ".claude" / "skills").mkdir(parents=True)
+    (home / ".claude" / "skills" / "front").symlink_to(real)
+    return real
+
+
+def test_skills_installed_npx_style_are_found_with_multi_line_front_matter_and_their_hooks(tmp_path):
+    root, home = project(tmp_path), tmp_path / "home"
+    real = npx_install(home)
+    write(root / ".agents" / "skills" / "local" / "SKILL.md", "---\nname: local\ndescription: a project skill from npx\n---\nhi")
+    found = extensions.skills(root, home)
+    assert set(found) == {"front", "local"} and found["local"].source == "this project (npx skills)"
+    front = found["front"]
+    assert front.description == "The whole front-end pack. Use it for pages and motion."  # the folded block, not ">-"
+    assert list(front.hooks) == ["Stop"] and "gate.mjs" in front.hooks["Stop"][0]["hooks"][0]["command"]
+    assert real.resolve() in extensions.folders(found)  # the link followed: commands may read the real folder
+    text = extensions.load_skill(front)
+    assert text.startswith("Read the guide that fits.") and f"{real.resolve()}/scripts" in text  # ${CLAUDE_SKILL_DIR}
+    assert f"Skill folder: {real.resolve()}" in text
+    listed = text.split("Files in this skill", 1)[1]
+    assert "gsap/gsap-react/SKILL.md" in listed and "licenses/gsap-LICENSE.txt" in listed  # the pack's guides come first
+    assert "taste/assets/ (" in listed and listed.count(".svg") < 80  # a pile of assets is counted, not listed
+    assert extensions.load_skill(front, "gsap/gsap-react/SKILL.md").endswith("useGSAP")
+    write(real / "big.md", "x" * (extensions.SKILL_CHARS + 50))
+    assert "cut here: the file has" in extensions.load_skill(front, "big.md")
+
+
+def test_the_one_line_parser_still_works_without_yaml(tmp_path, monkeypatch):
+    meta, _ = extensions._split("---\nargument-hint: [file]\ndescription: Fix: the bug\nmodel: 5\n---\nb")
+    assert meta["argument-hint"] == "[file]" and meta["description"] == "Fix: the bug" and meta["model"] == "5"
+    monkeypatch.setattr(extensions, "yaml", None)
+    meta, body = extensions._split("---\nname: x\ndescription: one line\nhooks:\n  Stop: []\n---\nbody")
+    assert meta["name"] == "x" and meta["description"] == "one line" and "stop" not in meta and body == "body"
+
+
+def test_a_skills_hooks_turn_on_when_it_is_loaded_and_run_only_in_the_sandbox(tmp_path):
+    from app.foundry.sandbox import SandboxResult
+
+    root, home = project(tmp_path), tmp_path / "home"
+    real = npx_install(home)
+    sandboxed, plain = [], []
+
+    def sandbox_run(argv, cwd, writable, **kw):
+        sandboxed.append((argv, kw))
+        return SandboxResult(2 if len(sandboxed) == 1 else 0, "the page fails the gate: 2 FAILs", 0.1)
+
+    hooks = Hooks({}, root, "s1", runner=lambda *a, **k: plain.append(a))
+    hooks.sandbox_run = sandbox_run
+    script = [Reply(tool_calls=[{"id": "k1", "name": "Skill", "arguments": json.dumps({"name": "front"})}]),
+              Reply(content="done"), Reply(content="fixed, done")]
+    a, events, _, _ = agent(tmp_path, root, script, hooks=hooks)
+    assert not hooks.has("Stop")  # nothing until the skill is loaded
+    run(a.run("build the page"))
+    assert any("turned on its hooks (Stop), in the sandbox" in (e.get("text") or "") for e in events)
+    assert len(sandboxed) == 2 and plain == []  # never run on your Mac directly
+    argv, kw = sandboxed[0]
+    assert kw["env"]["CLAUDE_SKILL_DIR"] == str(real.resolve()) and real.resolve() in kw["readable"]
+    assert kw["env"]["HOME"] != str(home) and kw["timeout"] == 600 and kw["localhost"] is True
+    assert any("Stop hook says this is not done yet" in str(m.get("content")) and "2 FAILs" in str(m.get("content"))
+               for m in a.session.messages)  # exit 2 sent it back to work
+    assert hooks.add_skill("front", {"Stop": []}, real, {}, []) == []  # once per session
+
+
+def test_commands_may_read_the_skills_folders_and_nothing_more_of_home(tmp_path):
+    from app.foundry.sandbox import SandboxResult
+
+    root, home = project(tmp_path), tmp_path / "home"
+    real = npx_install(home)
+    seen = []
+
+    def runner(argv, cwd, writable, **kw):
+        seen.append((writable, kw["readable"]))
+        return SandboxResult(0, "ok", 0.1)
+
+    script = [Reply(tool_calls=[call("Bash", "b1", command="node scripts/x.mjs")]), Reply(content="ok")]
+    a, _, _, _ = agent(tmp_path, root, script, runner=runner, answers={"Bash": "allow_once"})
+    run(a.run("run it"))
+    writable, readable = seen[0]
+    assert real.resolve() in readable and real.resolve() not in writable and home not in readable
+
+
 class FakeConn:
     calls = []
 

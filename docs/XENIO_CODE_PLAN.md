@@ -313,3 +313,11 @@ from `vscode/xenio-code.vsix`. The user's brief: "the code extension of Claude i
   - One task's spec was unclear (spaces around a duration) and was fixed; the failure was the task's fault, not the model's.
   - `install.sh`: one-line install of the `xenio` command and the extension (VS Code, Cursor, Antigravity, Windsurf), with --upgrade, --no-editor and --uninstall. Tested in a throwaway HOME.
   - vscode/PUBLISHING.md: the store steps that need the user's own accounts.
+- 2026-12-06, **skills installed with `npx skills`, as in Claude Code**:
+  - Also read from `~/.agents/skills` and `<project>/.agents/skills` (where `npx skills add` puts them), links followed. A project's skill wins a name clash, and XENIO's own folders beat Claude Code's, which beat npx skills'.
+  - Front matter is read as YAML (PyYAML), so a multi-line `description: >-` and a skill's `hooks:` come through. One-line values stay as written, so `argument-hint: [file]` is still text.
+  - A loaded skill is told its folder, and `${CLAUDE_SKILL_DIR}` is filled in. Commands may read the skills' folders, never write them; the rest of home stays closed. So a skill's scripts run (`node <skill>/scripts/…`).
+  - A skill's own hooks turn on when it is loaded and run in the sandbox, never directly on the Mac.
+  - A big skill's file list puts its guides and text files first and counts its assets by folder. A file over 20k characters says where to read on.
+  - Live run: a GSAP task loaded `xenio-frontend` on its own, then read `gsap/gsap-scrolltrigger` and `emil/animate` from it, and wrote matchMedia and reduced-motion code.
+  - The `xenio-frontend` skill (a separate repo, `../xenio-frontend-skills`) bundles Taste Skill, Emil Kowalski's skills and GSAP's skills (all MIT, with credits) behind one router `SKILL.md`. `sources.json` and `scripts/sync.py` add more packs later.

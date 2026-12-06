@@ -130,6 +130,8 @@ class Agent:
         self.settings = settings
         self.hooks = hooks or Hooks(getattr(settings, "hooks", {}) or {}, self.root, session.id)
         self.skills = extensions.skills(self.root, home) if role is None else {}
+        self.ctx.readable = extensions.folders(self.skills) if role is None else list(getattr(hooks, "skill_folders", []))
+        self.hooks.skill_folders = self.ctx.readable  # helpers run a loaded skill's scripts too
         self._mcp_config = dict(getattr(settings, "mcp", {}) or {}) if role is None else {}
         self._mcp: dict = {}          # server name -> app.foundry.mcp.Connection, started on first need
         self._mcp_tools: dict = {}    # "mcp__server__tool" -> (server, tool, spec)
@@ -361,9 +363,17 @@ class Agent:
                 a = json.loads(call["arguments"] or "{}")
                 sk = self.skills[str(a.get("name"))]
                 result["content"] = await asyncio.to_thread(extensions.load_skill, sk, str(a.get("file") or ""))
+                if sk.hooks and not a.get("file"):
+                    from app.code.tools import _command_env
+                    from app.foundry import sandbox
+                    events = self.hooks.add_skill(sk.name, sk.hooks, sk.folder.resolve(), _command_env(self.root),
+                                                  sandbox.tool_roots("node", "npm", "python3", "uv", "git"))
+                    if events:
+                        self._emit({"kind": "notice", "text": f"The skill {sk.name} turned on its hooks ({', '.join(events)}), in the sandbox."})
                 self._emit({"kind": "tool_start", "id": call["id"], "tool": "Skill", "target": sk.name, "args": a})
                 self._emit({"kind": "tool_end", "id": call["id"], "tool": "Skill", "target": sk.name, "ok": True, "seconds": 0.0,
-                            "summary": f"Loaded skill {sk.name}", "output": f"Loaded skill {sk.name}"})
+                            "summary": f"Loaded skill {sk.name}" + (f" · {a['file']}" if a.get("file") else ""),
+                            "output": f"Loaded skill {sk.name}" + (f" · {a['file']}" if a.get("file") else "")})
             except (ValueError, KeyError, OSError) as exc:
                 result["content"] = f"Error: {exc}"
             return result

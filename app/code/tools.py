@@ -59,6 +59,7 @@ class ToolContext:
     web: Any = None                              # app.foundry.webtools.WebTools, made on first use
     writer: Any = None                           # async (path, text): an editor applies the change itself (undoable there)
     client: Any = None                           # async (method, params): ask the editor (diagnostics, definitions, references)
+    readable: list = field(default_factory=list)  # more folders commands may read (never write): the skills' folders
 
 
 @dataclass
@@ -369,7 +370,7 @@ async def bash(args: dict, ctx: ToolContext) -> str:
 
     def go():
         return runner(["/bin/bash", "-c", command], ctx.root, [ctx.root, Path(tempfile.gettempdir())],
-                      network=bool(args.get("network")), timeout=timeout, readable=sandbox.tool_roots("node", "npm", "python3", "uv", "git"),
+                      network=bool(args.get("network")), timeout=timeout, readable=[*sandbox.tool_roots("node", "npm", "python3", "uv", "git"), *ctx.readable],
                       env=_command_env(ctx.root), on_start=on_start)
     try:
         result = await asyncio.to_thread(go)
@@ -406,7 +407,7 @@ def _background(command: str, ctx: ToolContext) -> str:
     spawn = ctx.spawner or sandbox.spawn
     try:
         proc = spawn(["/bin/bash", "-c", command], ctx.root, [ctx.root, Path(tempfile.gettempdir())],
-                     readable=sandbox.tool_roots("node", "npm", "python3", "uv", "git"), env=_command_env(ctx.root),
+                     readable=[*sandbox.tool_roots("node", "npm", "python3", "uv", "git"), *ctx.readable], env=_command_env(ctx.root),
                      log=log)
     except sandbox.SandboxUnavailable as exc:
         raise ToolError(str(exc)) from None
