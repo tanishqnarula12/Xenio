@@ -165,6 +165,16 @@
       head.appendChild(el("span", "", u.name));
       s.body.appendChild(head);
       state.cards["image:" + u.name] = s;
+    } else if (u.kind === "preview") {  // a live preview, opened beside the editor by the extension
+      const s = step("tool");
+      s.row.classList.add("ok");
+      const head = el("div", "head");
+      head.appendChild(el("b", "", "Live preview "));
+      const link = el("a", "file", u.target || u.url);
+      link.title = `${u.url} · reloads by itself after every change · click to open it again`;
+      link.onclick = () => vscode.postMessage({ type: "openPreview", url: u.url });
+      head.appendChild(link);
+      s.body.appendChild(head);
     } else if (u.kind === "image_preview") {  // a Screenshot XENIO took of a page it built
       const s = step("tool");
       s.row.classList.add("ok");

@@ -142,6 +142,8 @@ class Permissions:
                 return Verdict("allow")
             if tool == "Screenshot":
                 return Verdict("ask", summary="open your pages in a headless browser and look at them (screenshots)")
+            if tool == "Preview":
+                return Verdict("ask", summary="serve this project on 127.0.0.1 (only this Mac) and show it live beside your editor")
             return Verdict("ask", summary=f"read pages from {target.removeprefix('domain:')}")
         if kind == "publish":  # out into the world with your own login: you say yes each time, in every mode (Auto too)
             if self.mode == "plan":

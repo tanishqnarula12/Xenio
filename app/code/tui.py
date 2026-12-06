@@ -281,6 +281,12 @@ class Tui:
             self._live_chars = 0
             self._tokens = self._out_tokens
             return
+        if kind == "preview":  # a live preview: the address, to open in your browser (Cmd+click)
+            self._commit()
+            url = str(ev.get("url", ""))
+            self.console.print(Text(f"  ⎿  Live preview of {ev.get('target', '')}: ", style="dim") + Text(url, style=f"link {url}")
+                               + Text("  (reloads by itself)", style="dim"))
+            return
         if kind == "image_preview":  # a Screenshot: the file, and the picture itself where the terminal can draw one
             self._commit()
             self.console.print(Text(f"  ⎿  Screenshot of {ev.get('target', '')} · {ev.get('width')}×{ev.get('height')}: ", style="dim")

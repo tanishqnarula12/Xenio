@@ -127,6 +127,8 @@ export class ChatPanel implements vscode.WebviewViewProvider {
       case "link":
         if (/^https?:\/\//.test(String(m.href))) await vscode.env.openExternal(vscode.Uri.parse(m.href));
         return;
+      case "openPreview":
+        return openPreview(String(m.url ?? ""));
       case "openImage":  // a Screenshot, full size in VS Code's image viewer
         if (typeof m.path === "string" && m.path.includes("/xenio-code-previews/") && m.path.endsWith(".png"))
           await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.path), { preview: true });
@@ -211,5 +213,15 @@ export class ChatPanel implements vscode.WebviewViewProvider {
       void vscode.commands.executeCommand("setContext", "xenio.working", false);
       this.onStatus();
     }
+  }
+}
+
+/** A live preview beside your code, in VS Code's own browser (Simple Browser). Only an address on this Mac. */
+export async function openPreview(url: string): Promise<void> {
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(url)) return;
+  try {
+    await vscode.commands.executeCommand("simpleBrowser.api.open", vscode.Uri.parse(url), { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true });
+  } catch {
+    await vscode.env.openExternal(vscode.Uri.parse(url));  // an editor without Simple Browser: your own browser
   }
 }

@@ -367,3 +367,94 @@ def test_reopening_a_session_gives_the_editor_its_history_and_context(tmp_path):
     s = asyncio.run(go())
     assert [e["kind"] for e in s["shown"]][:2] == ["user_msg", "text"] and s["shown"][1]["text"] == "Hello from before."
     assert s["context"] > 0 and s["window"] > 0
+
+
+def _get(url, host=None):
+    import http.client
+    from urllib.parse import urlsplit
+
+    u = urlsplit(url)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    c.request("GET", u.path or "/", headers={"Host": host} if host else {})
+    r = c.getresponse()
+    return r.status, r.read().decode("utf-8", "replace")
+
+
+def test_the_live_preview_serves_only_the_projects_pages_and_reloads_after_a_change(tmp_path):
+    import threading
+    import time
+    from app.code import preview as preview_mod
+
+    root = project(tmp_path)
+    (root / "index.html").write_text("<html><body><h1>XYZ</h1></body></html>")
+    (root / "style.css").write_text("h1{}")
+    (root / ".env").write_text("KEY=1")
+    (root / ".git").mkdir()
+    (root / ".git" / "config").write_text("[core]")
+    (tmp_path / "outside.txt").write_text("no")
+    p = preview_mod.Preview(root)
+    try:
+        status, body = _get(p.url + "/")
+        assert status == 200 and "<h1>XYZ</h1>" in body and preview_mod.RELOAD_PATH in body  # reload script injected
+        assert _get(p.url + "/style.css")[0] == 200
+        for bad in ("/.env", "/.git/config", "/../outside.txt", "/%2e%2e/outside.txt", "/nope.html"):
+            assert _get(p.url + bad)[0] == 404, bad
+        assert _get(p.url + "/", host="evil.example:80")[0] == 403  # a DNS-rebinding page cannot read through it
+
+        got = []
+        t = threading.Thread(target=lambda: got.append(_get(p.url + preview_mod.RELOAD_PATH)))
+        t.start()
+        time.sleep(1.0)
+        (root / "index.html").write_text("<html><body><h1>XYZ v2</h1></body></html>")
+        t.join(10)
+        assert got and "data: reload" in got[0][1]
+    finally:
+        p.stop()
+
+
+def test_preview_tool_opens_it_beside_the_editor_once_and_a_written_page_asks_for_it(tmp_path):
+    from app.code import preview as preview_mod
+
+    root = project(tmp_path)
+    write = Reply(tool_calls=[call("Write", "w1", path="index.html", content="<h1>hi</h1>")])
+    look = Reply(tool_calls=[call("Preview", "p1", target="index.html")])
+    a, events, asked, _ = agent(tmp_path, root, [write, look, Reply(content="ok")], answers={"Write": "allow_once", "Preview": "allow_always"})
+    try:
+        run(a.run("make a page"))
+        res = results(a)
+        assert "Call Preview once now" in res[0]["content"]
+        shown = next(e for e in events if e["kind"] == "preview")
+        assert shown["url"].startswith("http://127.0.0.1:") and shown["url"].endswith("/index.html")
+        assert ("Preview", "live") in asked and a.ctx.previewing
+        assert _get(shown["url"])[0] == 200
+    finally:
+        preview_mod.stop_all()
+
+
+def test_github_pages_publishes_the_site_and_says_live_only_once_it_answers(tmp_path):
+    root = git_project(tmp_path)
+    a, _, _, _ = agent(tmp_path, root, [])
+    config = "remote.origin.url=https://github.com/someone/site.git\n"
+
+    class PagesHost(FakeHost):
+        def __call__(self, argv, cwd, timeout):
+            if argv[:2] == ["gh", "api"]:
+                self.calls.append(argv)
+                if "builds/latest" in argv[2]:
+                    return 0, "built"
+                if argv[2].endswith("/pages") and "-q" in argv:
+                    return 0, "https://someone.github.io/site/"
+                return 0, "{}"
+            return super().__call__(argv, cwd, timeout)
+
+    a.ctx.host = PagesHost(config=config)
+    a.ctx.fetch = lambda url: 200
+    out = run(BY_NAME["GitHub"].run({"action": "pages"}, a.ctx))
+    assert out.startswith("Live: https://someone.github.io/site/")
+    post = next(c for c in a.ctx.host.calls if "POST" in c)
+    assert "source[branch]=main" in post and "source[path]=/" in post
+
+    a.ctx.fetch = lambda url: 404  # built, but the address does not answer yet
+    out = run(BY_NAME["GitHub"].run({"action": "pages", "wait": 1}, a.ctx))
+    assert "do not tell the user it is live" in out
+    assert BY_NAME["GitHub"].target({"action": "pages"}).startswith("publish")

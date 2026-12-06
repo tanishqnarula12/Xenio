@@ -6,7 +6,7 @@ import * as fs from "fs";
 import * as vscode from "vscode";
 import { Engine, findLauncher } from "./engine";
 import { PROPOSED_SCHEME, ProposedContent } from "./editor";
-import { ChatPanel, MODES } from "./panel";
+import { ChatPanel, MODES, openPreview } from "./panel";
 
 let engine: Engine | null = null;
 
@@ -40,7 +40,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
       return null;
     }
     engine = new Engine(root, launcher, {
-      update: (update) => panel.post({ type: "update", update: withPicture(update) }),
+      update: (update) => {
+        panel.post({ type: "update", update: withPicture(update) });
+        if (update?.kind === "preview" && vscode.workspace.getConfiguration("xenio").get<boolean>("livePreview", true)) void openPreview(String(update.url));
+      },
       permission: (ask) => panel.permission(ask),
       stopped: (why) => { panel.post({ type: "system", text: why }); showStatus(); },
       session: (id) => void ctx.workspaceState.update("xenio.session", id),

@@ -169,6 +169,11 @@
           "type": "boolean",
           "default": true,
           "description": "Send the open file and your selection with each message."
+        },
+        "xenio.livePreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open XENIO's live preview of a page beside your code when it starts one (it reloads after every change)."
         }
       }
     }

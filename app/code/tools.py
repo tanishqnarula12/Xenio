@@ -64,6 +64,8 @@ class ToolContext:
     show: Any = None                             # (event) -> None: an image for the editor to show (Screenshot)
     vision: Any = None                           # the vision provider (None: XENIO's configured one; tests swap it)
     host: Any = None                             # (argv, cwd, timeout) -> (code, output): the GitHub tool's own commands (tests swap it)
+    previewing: bool = False                     # a live preview of this project is open (Preview)
+    fetch: Any = None                            # (url) -> status code: is a published site up yet (tests swap it)
 
 
 @dataclass
@@ -414,7 +416,10 @@ async def write(args: dict, ctx: ToolContext) -> str:
     content = str(args["content"])
     await _commit(ctx, path, content)
     ctx.seen[str(path)] = _stamp(path)
-    return f"{'replaced' if existed else 'created'} {rel} ({content.count(chr(10)) + (1 if content else 0)} lines)"
+    done = f"{'replaced' if existed else 'created'} {rel} ({content.count(chr(10)) + (1 if content else 0)} lines)"
+    if path.suffix.lower() in (".html", ".htm") and not ctx.previewing:
+        done += "\n[XENIO: a page. Call Preview once now so the user watches it live while you work (it reloads by itself).]"
+    return done
 
 
 # ---- run -------------------------------------------------------------------------------------------------------------
@@ -446,6 +451,33 @@ def _git_identity() -> dict:
                 for n in names:
                     _IDENTITY[n] = out.strip()
     return _IDENTITY
+
+
+# ---- Preview: the project live on 127.0.0.1, beside your code ------------------------------------------------------
+
+
+async def preview(args: dict, ctx: ToolContext) -> str:
+    from app.code import preview as preview_mod
+
+    target = str(args.get("target") or "").strip()
+    if re.match(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", target):
+        url, label = target, target  # your own dev server (npm run dev): shown as it is
+    elif re.match(r"^[a-z]+://", target):
+        raise ToolError("Preview shows a file of this project or a localhost address")
+    else:
+        path = ctx.inside(target or "index.html")
+        if not path.is_file():
+            raise ToolError(f"{_rel(ctx, path)} does not exist: write the page first")
+        server = await asyncio.to_thread(preview_mod.serve, ctx.root)
+        rel = _rel(ctx, path)
+        if server.resolve("/" + rel) is None:
+            raise ToolError(f"{rel} cannot be previewed (a dot folder or a secrets file)")
+        url, label = f"{server.url}/{rel}", rel
+    ctx.previewing = True
+    if ctx.show:
+        ctx.show({"kind": "preview", "url": url, "target": label})
+    return (f"Live preview of {label} at {url}, open beside the user's editor (or for them to open). It reloads by itself "
+            "after every change, so carry on: no need to call Preview again for this project.")
 
 
 # ---- GitHub: two fixed actions with your own gh login, never a shell -------------------------------------------------
@@ -568,10 +600,59 @@ async def github(args: dict, ctx: ToolContext) -> str:
         if code != 0:
             raise ToolError(f"git push failed (exit {code}): {out[-1200:]}")
         return f"Pushed {branch} to https://github.com/{m.group(1)}/{m.group(2)}\n{out[-800:]}"
-    raise ToolError("action must be create_repo or push")
+    if action == "pages":
+        url = config.get("remote.origin.url", "")
+        m = _GITHUB_URL.match(url)
+        if not m:
+            raise ToolError("there is no GitHub remote 'origin': create_repo and push first")
+        repo = f"{m.group(1)}/{m.group(2)}"
+        branch = str(args.get("branch") or "")
+        if not branch:
+            code, out = await asyncio.to_thread(run_, [*git, "symbolic-ref", "--short", "HEAD"], ctx.root, 15)
+            branch = out.strip() if code == 0 else ""
+        if not _BRANCH.match(branch):
+            raise ToolError(f"not a branch XENIO can publish: {branch!r}")
+        folder = "/docs" if str(args.get("folder") or "/").strip("/") == "docs" else "/"
+        code, out = await asyncio.to_thread(run_, [gh, "api", f"repos/{repo}/branches/{branch}", "-q", ".name"], ctx.root, 30)
+        if code != 0:
+            raise ToolError(f"{branch} is not on GitHub yet: push it first (action=push)")
+        code, out = await asyncio.to_thread(run_, [gh, "api", "-X", "POST", f"repos/{repo}/pages", "-f", "build_type=legacy",
+                                                   "-f", f"source[branch]={branch}", "-f", f"source[path]={folder}"], ctx.root, 60)
+        if code != 0 and "already" not in out.lower() and "409" not in out:
+            hint = " (GitHub Pages on a private repository needs a paid plan: make it public, or ask the user)" if "plan" in out.lower() or "422" in out else ""
+            raise ToolError(f"could not turn on GitHub Pages: {out[-600:]}{hint}")
+        code, out = await asyncio.to_thread(run_, [gh, "api", f"repos/{repo}/pages", "-q", ".html_url"], ctx.root, 30)
+        site = out.strip() if code == 0 and out.strip().startswith("https://") else f"https://{m.group(1).lower()}.github.io/{m.group(2)}/"
+        status, waited = "", 0.0
+        while waited < float(args.get("wait") or 180):  # the build, then the site itself: said only when seen
+            code, out = await asyncio.to_thread(run_, [gh, "api", f"repos/{repo}/pages/builds/latest", "-q", ".status"], ctx.root, 30)
+            status = out.strip() if code == 0 else status
+            if status == "errored":
+                raise ToolError(f"GitHub Pages could not build {repo}: see https://github.com/{repo}/settings/pages")
+            if status == "built":
+                live = await asyncio.to_thread(ctx.fetch or _status_of, site)
+                if live == 200:
+                    return f"Live: {site} (GitHub Pages, from {branch}{folder}). Every push to {branch} updates it."
+            await asyncio.sleep(5)
+            waited += 5
+        return (f"GitHub Pages is on for {repo} (from {branch}{folder}); build status: {status or 'queued'}. The site will be at "
+                f"{site}; it did not answer yet, so do not tell the user it is live: tell them it is on its way.")
+    raise ToolError("action must be create_repo, push or pages")
+
+
+def _status_of(url: str) -> int:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "XENIO-Code"}), timeout=15) as r:
+            return r.status
+    except Exception as exc:  # noqa: BLE001 - 404 while it propagates
+        return getattr(exc, "code", 0) or 0
 
 
 def _github_target(args: dict) -> str:
+    if args.get("action") == "pages":
+        return f"publish {args.get('branch') or 'the current branch'} as a public website (GitHub Pages)"
     if args.get("action") == "create_repo":
         return f"create {'public' if args.get('visibility') == 'public' else 'private'} repo {args.get('name') or '?'}"
     return f"push {args.get('branch') or 'the current branch'}"
@@ -841,10 +922,18 @@ TOOLS: list[Tool] = [
          {"type": "object", "properties": {"target": {"type": "string", "description": "a project file or http://localhost:PORT/…"},
                                            "width": {"type": "number"}, "height": {"type": "number"}}, "required": ["target"]},
          screenshot, lambda a: "preview"),
-    Tool("GitHub", "publish", False, "Create a GitHub repository on the user's account or push to it, with the user's own GitHub "
-         "login (Bash cannot: it has no logins). The user approves each call. create_repo makes the repo (private unless "
-         "visibility=public) and adds it as 'origin'; push pushes a branch (default: the current one). Commit with Bash first.",
-         {"type": "object", "properties": {"action": {"type": "string", "enum": ["create_repo", "push"]},
+    Tool("Preview", "web", False, "Show a page live beside the user's editor: serves the project on 127.0.0.1 (or shows your "
+         "localhost dev server) and reloads it by itself after every change. Call it once, right after writing the first "
+         "version of a page, so the user watches it come together.",
+         {"type": "object", "properties": {"target": {"type": "string", "description": "a project page (default index.html) or http://localhost:PORT/"}}},
+         preview, lambda a: "live"),
+    Tool("GitHub", "publish", False, "Create a GitHub repository on the user's account, push to it, or publish it as a website, "
+         "with the user's own GitHub login (Bash cannot: it has no logins). The user approves each call. create_repo makes the "
+         "repo (private unless visibility=public) and adds it as 'origin'; push pushes a branch (default: the current one); "
+         "pages deploys a static site (index.html at the top, or folder=docs) to GitHub Pages and returns its address once it "
+         "answers. For a site built with a bundler, build it and commit the output folder first. Commit with Bash first.",
+         {"type": "object", "properties": {"action": {"type": "string", "enum": ["create_repo", "push", "pages"]},
+                                           "folder": {"type": "string", "enum": ["/", "docs"], "description": "pages: where index.html is"},
                                            "name": {"type": "string", "description": "create_repo: the repository's name"},
                                            "visibility": {"type": "string", "enum": ["private", "public"]},
                                            "description": {"type": "string"},

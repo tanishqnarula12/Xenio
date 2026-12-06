@@ -342,3 +342,9 @@ it). A turn that changes no file gets a reminder at 10 steps and a write-only st
 push with the user's own `gh` login, run by XENIO on the Mac with fixed arguments, asked every time (Auto too), refused if
 `.git/config` could run a program; tokens hidden. Sandbox commits carry the user's git name and email. The panel keeps its
 history (`session.shown`) and redraws it on reopening and `/resume`; the context ring empties after a compaction.
+
+**Live preview and deploy (2026-12-06):** `Preview` serves the project on 127.0.0.1 (`app/code/preview.py`: GET only,
+no dot paths or secrets files, nothing outside the folder, Host checked) with a reload script, and the editor opens it
+in Simple Browser beside the code (`xenio.livePreview`); writing a page asks the model to call it once. The reload
+script stays off in headless browsers (it kept Chrome's screenshot waiting). `GitHub` action `pages` deploys to GitHub
+Pages with the user's `gh` login and says "Live" only once the address answers 200.
