@@ -33,11 +33,12 @@ from app.code.sessions import SessionStore
 from app.code.tools import BY_NAME
 
 COMMANDS = {
-    "/help": "commands and shortcuts", "/model": "choose the model (checked with a real tool call first)", "/mode": "default | accept_edits | plan",
+    "/help": "commands and shortcuts", "/model": "choose the model (checked with a real tool call first)", "/mode": "Manual | Accept edits | Plan | Auto",
     "/clear": "start a new session", "/compact": "summarise the conversation to free context", "/cost": "tokens used",
     "/resume": "carry on an earlier session", "/sessions": "recent sessions here", "/todos": "the to-do list",
     "/memory": "the notes XENIO read (XENIO.md…)", "/permissions": "mode, rules, what you allowed", "/agents": "the helpers",
     "/hooks": "your hooks", "/mcp": "MCP servers and their tools", "/skills": "skills XENIO can load",
+    "/rewind": "go back to before a message: code, conversation or both (or Esc twice)", "/bashes": "background commands",
     "/init": "write XENIO.md for this project", "/exit": "leave",
 }
 INIT_PROMPT = ("Explore this repository and write XENIO.md at its root, for a coding agent working here later: how to install, "
@@ -71,6 +72,8 @@ class Tui:
         self._verb = "Thinking"
         self._tokens = 0
         self._last_ctrl_c = 0.0
+        self.prefill = ""  # put back in the input after /rewind, to edit and send again
+        self.pasted: dict[str, object] = {}  # "[Image #1]" -> images.Attached, from Ctrl+V
         self.settings = settings
         self.home = home
         from app.code import extensions
@@ -87,8 +90,9 @@ class Tui:
     async def run(self) -> int:
         a = self.agent
         recent = [s for s in self.store.list(self.cwd, 4) if s["id"] != a.session.id]
-        self.console.print(render.welcome(render.first_name(), a.session.model, a.permissions.mode, str(self.cwd),
-                                          bool(a.note_files), recent))
+        name = render.first_name()
+
+        self.console.print(render.welcome(name, a.session.model, a.permissions.mode, str(self.cwd), bool(a.note_files), recent))
         if a.session.messages:
             self.console.print(Text(f"  ⎿  Resumed: {len(a.session.messages)} messages", style="dim"))
         for problem in getattr(self.settings, "problems", []) or []:
@@ -130,7 +134,8 @@ class Tui:
     def footer(self) -> tuple[str, str]:
         """(left, right) under the input: the shortcut hint and the mode."""
         m = self.agent.permissions.mode
-        right = {"default": "", "accept_edits": "⏵⏵ accept edits on (shift+tab to cycle)", "plan": "⏸ plan mode on (shift+tab to cycle)"}[m]
+        right = {"default": "", "accept_edits": "⏵⏵ accept edits on (shift+tab to cycle)", "plan": "⏸ plan mode on (shift+tab to cycle)",
+                 "auto": "⏵⏵ auto mode on (shift+tab to cycle)"}[m]
         return "? for shortcuts", right
 
     def cycle_mode(self) -> str:
@@ -140,10 +145,41 @@ class Tui:
 
     # ---- one turn --------------------------------------------------------------------------------------------------------
 
+    def paste_image(self) -> str:
+        """Ctrl+V: the clipboard's image (a screenshot), kept for the next message; its placeholder, or "" if none."""
+        from app.code import images
+
+        data = clipboard_image()
+        if not data:
+            return ""
+        tag = f"[Image #{len(self.pasted) + 1}]"
+        self.pasted[tag] = images.Attached(tag.strip("[]"), "image/png", data)
+        return tag
+
+    def attached_images(self, text: str) -> list:
+        """The images for this message: pasted ones whose [Image #n] is still in it, and @image.png mentions."""
+        from app.code import images
+
+        out = [img for tag, img in self.pasted.items() if tag in text]
+        for path in render.mentions(text):
+            kind = IMAGE_KINDS.get(Path(path).suffix.lower())
+            if not kind:
+                continue
+            try:
+                full = self.agent.permissions.inside(path)
+            except ValueError:
+                continue
+            if full.is_file() and full.stat().st_size <= images.MAX_BYTES:
+                out.append(images.Attached(full.name, kind, full.read_bytes()))
+        self.pasted = {}
+        return out
+
     async def with_mentions(self, text: str) -> str:
         """Each @path that is a file in the project is read (through the Read tool, so it counts as read) and attached."""
         out = text
         for path in render.mentions(text):
+            if Path(path).suffix.lower() in IMAGE_KINDS:
+                continue  # an image: read by the vision model (attached_images)
             try:
                 full = self.agent.permissions.inside(path)
             except ValueError:
@@ -184,13 +220,14 @@ class Tui:
             self.console.print(Markdown(text))
 
     async def turn(self, text: str) -> str:
+        pictures = self.attached_images(text)
         message = await self.with_mentions(text)
         self._buf, self._started, self._tokens = "", time.monotonic(), 0
         self._verb = random.choice(render.VERBS)
         reason = "cancelled"
         async with self.io.keys() as keys:
             self._start_live()
-            task = asyncio.ensure_future(self.agent.run(message))
+            task = asyncio.ensure_future(self.agent.run(message, pictures) if pictures else self.agent.run(message))
             self._turn_task = task
             watcher = asyncio.ensure_future(self._watch(keys, task))
             try:
@@ -244,6 +281,10 @@ class Tui:
             p(Text(f"  ⎿  {ev['agent']} {how.lower()} · {ev.get('steps', 0)} steps · {ev.get('seconds', 0)}s", style="dim" if ev.get("ok") else "yellow"))
         elif kind == "plan":
             pass  # shown in its question box
+        elif kind == "image_reading":
+            p(Text("⏺ ", style=render.ACCENT2) + Text(f"Look({ev.get('name')})", style="bold"))
+        elif kind == "image_read":
+            p(Text(f"  ⎿  Read the image · {ev.get('seconds', 0)}s", style="dim"))
         elif kind == "tool_start":
             self._args[ev["id"]] = ev.get("args") or {}
             colour = render.ACCENT2 if ev["tool"] in ("Read", "Grep", "Glob") else "#86efac"
@@ -336,7 +377,10 @@ class Tui:
             title = "Bash command" if tool == "Bash" else tool
             body = Text(target, style="bold")
             prompt = "Do you want to proceed?"
-            options = ["Yes", "Yes, and don't ask again for this command this session", "No, and tell XENIO what to do differently (esc)"]
+            again = "for this site" if tool == "WebFetch" else "for this command"
+            if tool == "WebFetch":
+                title, body = "Read a web page", Text(f"{target.removeprefix('domain:')}", style="bold")
+            options = ["Yes", f"Yes, and don't ask again {again} this session", "No, and tell XENIO what to do differently (esc)"]
         while not self._answers.empty():
             self._answers.get_nowait()
         self._asking = True
@@ -364,6 +408,39 @@ class Tui:
         if self._turn_task is not None and answer != NO:
             self._start_live()
         return answer
+
+    async def rewind(self) -> None:
+        """Back to before one of your messages: the code (only files still as XENIO left them), the conversation, or both."""
+        cp = self.agent.checkpoints
+        turns = list(reversed(cp.list())) if cp is not None else []
+        if not turns:
+            self.console.print(Text("  ⎿  Nothing to go back to yet", style="dim"))
+            return
+        rows = [f"{render.ago(t['at']):>8}  {t['prompt'][:64] or '(empty)'}  " + (f"({len(t['files'])} file{'s' if len(t['files']) != 1 else ''})" if t["files"] else "(no file changes)")
+                for t in turns]
+        picked = await self._pick("Rewind: go back to before…", rows)
+        if picked is None:
+            return
+        turn = turns[picked]
+        options = ["Restore code and conversation", "Restore conversation only", "Restore code only", "Never mind"]
+        async with self.io.keys() as keys:
+            how = await self.choose(lambda sel: render.question("Rewind", Text(turn["prompt"][:200], style="bold"),
+                                                              "What should go back?", options, sel), 4, keys.get, cancel=3, settle=0.0)
+        if how in (None, 3):
+            self.console.print(Text("  ⎿  Nothing changed", style="dim"))
+            return
+        report = self.agent.rewind(turn["index"], code=how in (0, 2), conversation=how in (0, 1))
+        for f in report.restored:
+            self.console.print(Text(f"  ⎿  Restored {f}", style="green"))
+        for f in report.removed:
+            self.console.print(Text(f"  ⎿  Removed {f} (XENIO had created it)", style="green"))
+        for f in report.kept_yours:
+            self.console.print(Text(f"  ⎿  Kept {f}: it changed after XENIO left it, so it is yours now", style="yellow"))
+        if how in (0, 2) and not (report.restored or report.removed or report.kept_yours):
+            self.console.print(Text("  ⎿  No files to restore (changes made by commands are not tracked)", style="dim"))
+        if report.conversation:
+            self.prefill = turn["prompt"]
+            self.console.print(Text(f"  ⎿  Conversation back to before that message ({report.messages_now} messages); it is in the input to edit", style="dim"))
 
     async def _ask_trust(self) -> None:
         from app.code import settings as settings_mod
@@ -429,12 +506,21 @@ class Tui:
             except ModelError as exc:
                 say(f"  ⎿  Not switched: {exc}", "#fca5a5")
         elif name == "/mode":
+            from app.code.permissions import MODE_INFO
+
             try:
                 if arg:
-                    a.set_mode(arg)
+                    a.set_mode({"manual": "default", "accept": "accept_edits", "accept-edits": "accept_edits"}.get(arg.lower(), arg.lower()))
                 else:
-                    self.cycle_mode()
-                say(f"  ⎿  Mode: {a.permissions.mode}", "green")
+                    async with self.io.keys() as keys:
+                        picked = await self.choose(lambda sel: render.mode_picker(a.permissions.mode, sel), len(MODES), keys.get,
+                                                   cancel=None, settle=0.0)
+                    if picked is None:
+                        say(f"  ⎿  Kept {MODE_INFO[a.permissions.mode][0]}", "dim")
+                        return ""
+                    a.set_mode(MODES[picked])
+                label, what = MODE_INFO[a.permissions.mode]
+                say(f"  ⎿  Mode: {label} · {what}", "green")
             except ValueError as exc:
                 say(f"  ⎿  {exc}", "#fca5a5")
         elif name == "/clear":
@@ -503,6 +589,15 @@ class Tui:
                 say("  ⎿  No skills. Add .xenio/skills/<name>/SKILL.md (front matter: name, description)", "dim")
             for sk in a.skills.values():
                 say(f"  {sk.name:18s} {sk.description[:80]}  ({sk.source})")
+        elif name == "/rewind":
+            await self.rewind()
+        elif name == "/bashes":
+            jobs = a.ctx.background
+            if not jobs:
+                say("  ⎿  No background commands", "dim")
+            for jid, job in jobs.items():
+                code = job["proc"].poll()
+                say(f"  {jid:5s} {'running' if code is None else f'exit {code}':10s} {job['command'][:80]}")
         elif name == "/init":
             await self.turn(INIT_PROMPT)
         elif name[1:] in self.custom:
@@ -557,6 +652,22 @@ class _RealKeys:
         return await self.queue.get()
 
 
+IMAGE_KINDS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+
+def clipboard_image() -> bytes:
+    """The clipboard's picture as PNG bytes (macOS), or b"" when it holds none."""
+    import re
+    import subprocess
+
+    try:
+        done = subprocess.run(["/usr/bin/osascript", "-e", "the clipboard as «class PNGf»"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return b""
+    m = re.search(r"«data PNGf([0-9A-Fa-f]+)»", done.stdout or "")
+    return bytes.fromhex(m.group(1)) if m and done.returncode == 0 else b""
+
+
 class TerminalIO:
     def __init__(self, history: Path, console: Console):
         from prompt_toolkit import PromptSession
@@ -594,6 +705,12 @@ class TerminalIO:
 
         kb = KeyBindings()
 
+        @kb.add("c-v")
+        def _(event):  # a screenshot in the clipboard: attached as [Image #n], as in Claude Code
+            tag = tui.paste_image()
+            if tag:
+                event.current_buffer.insert_text(tag + " ")
+
         @kb.add("s-tab")
         def _(event):
             tui.cycle_mode()
@@ -602,6 +719,12 @@ class TerminalIO:
         @kb.add("escape", "enter")
         def _(event):
             event.current_buffer.insert_text("\n")
+
+        @kb.add("escape", "escape")
+        def _(event):  # Esc twice at an empty prompt: rewind, as in Claude Code
+            if not event.current_buffer.text.strip():
+                event.current_buffer.text = "/rewind"
+                event.current_buffer.validate_and_handle()
 
         @kb.add("enter", filter=~has_completions)
         def _(event):
@@ -620,7 +743,8 @@ class TerminalIO:
                         f'<style fg="{render.ACCENT}">{right}</style>')
 
         self.console.rule(style="#555555")
-        return await self.session.prompt_async(
+        default, tui.prefill = tui.prefill, ""
+        return await self.session.prompt_async(default=default, message=
             HTML(f'<style fg="{render.ACCENT}">&gt; </style>'), completer=Complete(), complete_while_typing=True, key_bindings=kb,
             bottom_toolbar=toolbar, multiline=False, placeholder=HTML('<style fg="#666666">Try "fix the failing test" or "explain @file"</style>'),
             style=Style.from_dict({"bottom-toolbar": "noreverse bg:default", "bottom-toolbar.text": "noreverse"}))

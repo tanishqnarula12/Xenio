@@ -103,3 +103,20 @@ def test_the_session_gets_your_model_from_the_first_turn(tmp_path):
     client._conn, client._session_id, client.preferred_model = Conn(), "s1", "custom:nabh:glm-5-2"
     asyncio.run(client._apply_model())
     assert sent == [("session/set_model", {"sessionId": "s1", "modelId": "custom:nabh:glm-5-2"})]
+
+
+def test_the_nabh_key_for_hermes_is_kept_current_in_the_keychain():
+    from app.hermes.models import sync_nabh_key
+
+    class KC:
+        store = {}
+
+        def get(self, a):
+            return self.store.get(a, "")
+
+        def put(self, a, v):
+            self.store[a] = v
+    kc = KC()
+    assert sync_nabh_key("testsecretvalue-1", kc) is True and kc.store["nabh"] == "testsecretvalue-1"
+    assert sync_nabh_key("testsecretvalue-1", kc) is False  # unchanged: not written again
+    assert sync_nabh_key("", kc) is False

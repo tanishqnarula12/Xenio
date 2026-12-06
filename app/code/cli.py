@@ -52,7 +52,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("-p", "--print", dest="prompt", help="work on this request without the interactive UI, print the answer")
     p.add_argument("--output-format", choices=("text", "json", "stream-json"), default="text")
     p.add_argument("--model")
-    p.add_argument("--mode", choices=("default", "accept_edits", "plan"), default="default")
+    p.add_argument("--mode", choices=("default", "accept_edits", "plan", "auto"), default="default")
     p.add_argument("--allow", action="append", default=[], metavar="RULE")
     p.add_argument("--deny", action="append", default=[], metavar="RULE")
     p.add_argument("--cwd", default=".")
@@ -91,6 +91,8 @@ async def headless(args, store, out=sys.stdout) -> int:
             out.flush()
         elif args.output_format == "text":
             if update["kind"] == "text":
+                if events[-2:-1] and events[-2]["kind"] != "text" and any(e["kind"] == "text" for e in events[:-1]):
+                    out.write("\n\n")  # a new message after tools: its own paragraph, never glued to the last one
                 out.write(update["text"])
                 out.flush()
             elif update["kind"] == "tool_end" and not update.get("ok"):

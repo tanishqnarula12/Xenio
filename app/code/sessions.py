@@ -30,6 +30,19 @@ class Session:
     usage: dict = field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0})
 
 
+def _masked(value):
+    """A session on disk never keeps a secret: a token you pasted, or one in a command (git push https://user:TOKEN@...)."""
+    from app.safety.policy import redact_secrets
+
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, list):
+        return [_masked(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _masked(v) for k, v in value.items()}
+    return value
+
+
 class SessionStore:
     def __init__(self, folder: Path):
         self.folder = Path(folder)
@@ -47,10 +60,10 @@ class SessionStore:
         s.updated = time.time()
         if not s.title:
             first = next((m.get("content") for m in s.messages if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
-            s.title = " ".join(str(first).split())[:80]
+            s.title = " ".join(str(first).split("\n\n[")[0].split("\n\n<file")[0].split())[:80]  # what you typed, not what was attached
         fd, tmp = tempfile.mkstemp(dir=str(self.folder), suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(asdict(s), f, ensure_ascii=False)
+            json.dump(_masked(asdict(s)), f, ensure_ascii=False)
         os.replace(tmp, self._path(s.id))
 
     def load(self, sid: str) -> Session:

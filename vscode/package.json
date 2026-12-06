@@ -1,0 +1,171 @@
+{
+  "name": "xenio-code",
+  "displayName": "XENIO Code",
+  "description": "XENIO's coding agent in your editor: chat, real diffs you accept or reject, your selection, the Problems panel and language-server tools.",
+  "version": "0.1.0",
+  "publisher": "xenio",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages",
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "xenio",
+          "title": "XENIO Code",
+          "icon": "media/x.svg"
+        }
+      ]
+    },
+    "views": {
+      "xenio": [
+        {
+          "type": "webview",
+          "id": "xenio.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "xenio.focus",
+        "title": "XENIO: Open the chat"
+      },
+      {
+        "command": "xenio.newSession",
+        "title": "XENIO: New session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "xenio.resume",
+        "title": "XENIO: Resume a session",
+        "icon": "$(history)"
+      },
+      {
+        "command": "xenio.askSelection",
+        "title": "XENIO: Ask about the selection"
+      },
+      {
+        "command": "xenio.pickMode",
+        "title": "XENIO: Choose the mode"
+      },
+      {
+        "command": "xenio.pickModel",
+        "title": "XENIO: Choose the model"
+      },
+      {
+        "command": "xenio.rewind",
+        "title": "XENIO: Rewind to before a message"
+      },
+      {
+        "command": "xenio.stop",
+        "title": "XENIO: Stop"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "xenio.newSession",
+          "when": "view == xenio.chat",
+          "group": "navigation"
+        },
+        {
+          "command": "xenio.resume",
+          "when": "view == xenio.chat",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "xenio.askSelection",
+          "when": "editorHasSelection",
+          "group": "xenio"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "xenio.focus",
+        "key": "cmd+escape",
+        "mac": "cmd+escape",
+        "win": "ctrl+escape",
+        "linux": "ctrl+escape"
+      },
+      {
+        "command": "xenio.askSelection",
+        "key": "cmd+shift+escape",
+        "mac": "cmd+shift+escape",
+        "when": "editorHasSelection"
+      },
+      {
+        "command": "xenio.stop",
+        "key": "escape",
+        "when": "focusedView == xenio.chat && xenio.working"
+      }
+    ],
+    "configuration": {
+      "title": "XENIO Code",
+      "properties": {
+        "xenio.command": {
+          "type": "string",
+          "default": "",
+          "description": "The xenio launcher (XENIO's bin/xenio). Empty: `xenio` on your PATH, then ~/.local/bin/xenio."
+        },
+        "xenio.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model for new sessions, e.g. nabh:deepseek-v4-pro. Empty: your settings or XENIO's default."
+        },
+        "xenio.mode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "accept_edits",
+            "plan",
+            "auto"
+          ],
+          "enumDescriptions": [
+            "Manual: asks before edits and most commands",
+            "Accept edits",
+            "Plan: read-only until you approve the plan",
+            "Auto: runs what it judges lower-risk, blocks the rest"
+          ],
+          "default": "default",
+          "description": "Mode for new sessions."
+        },
+        "xenio.includeSelection": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send the open file and your selection with each message."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=out/extension.js --sourcemap && esbuild src/webview/markdown.ts --bundle --format=iife --minify --outfile=media/markdown.js",
+    "check": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "package": "npm run check && npm run build && vsce package --no-dependencies -o xenio-code.vsix"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^22.0.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.25.0",
+    "markdown-it": "^14.3.3",
+    "typescript": "^5.6.0",
+    "vitest": "^3.2.0"
+  }
+}

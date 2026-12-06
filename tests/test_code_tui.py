@@ -79,7 +79,7 @@ def test_the_welcome_box_greets_you_with_the_model_folder_tips_and_recent_sessio
     tui, console = make(tmp_path, root, [])
     asyncio.run(tui.run())
     out = screen(console)
-    assert "XENIO Code v0.1" in out and "Welcome back" in out and "▐█▓◆▓█▌" in out and "nabh:main" in out
+    assert "XENIO Code v0.1" in out and "Welcome back" in out and "███      ███" in out and "██████" in out and "nabh:main" in out
     assert "Run /init to create a XENIO.md" in out and "fix the login page" in out and "/resume for more" in out
 
 
@@ -178,7 +178,7 @@ def test_slash_commands_shortcuts_and_ctrl_c_twice(tmp_path):
                                          KeyboardInterrupt(), "/permissions", KeyboardInterrupt(), KeyboardInterrupt(), "never read"])
     assert asyncio.run(tui.run()) == 0
     out = screen(console)
-    assert "Shortcuts" in out and "shift+tab" in out and "/compact" in out and "Mode: plan" in out and "from the cache" in out
+    assert "Shortcuts" in out and "shift+tab" in out and "/compact" in out and "Mode: Plan · Explores" in out and "from the cache" in out
     assert "No XENIO.md" in out and "No to-do list yet" in out and "New session" in out and "No such command: /nope" in out
     assert out.count("Press Ctrl+C again to exit") == 2 and tui.agent.permissions.mode == "plan"
 
@@ -189,6 +189,7 @@ def test_shift_tab_cycles_the_modes_and_the_footer_says_so(tmp_path):
     assert tui.footer() == ("? for shortcuts", "")
     assert tui.cycle_mode() == "accept_edits" and "accept edits on" in tui.footer()[1]
     assert tui.cycle_mode() == "plan" and "plan mode on" in tui.footer()[1]
+    assert tui.cycle_mode() == "auto" and "auto mode on" in tui.footer()[1]
     assert tui.cycle_mode() == "default" and "nabh:main · default · 0 new tokens (0 cached)" in tui.status()
 
 
@@ -221,3 +222,12 @@ def test_render_helpers():
     assert render.summarize("Bash", {}, "exit code 0 (0.2s)\n3 passed\n", True) == "3 passed  [exit code 0 (0.2s)]"
     assert render.summarize("Glob", {}, "a.py\nb.py", True) == "Found 2 files"
     assert render.ago(1000, now=1000 + 125) == "2m ago"
+
+
+def test_the_mode_picker_like_claudes(tmp_path):
+    root = project(tmp_path)
+    tui, console = make(tmp_path, root, ["/mode", "/mode manual", "/mode"], keys=["down", "down", "down", "c-m", "escape"])
+    asyncio.run(tui.run())
+    out = screen(console)
+    assert "Mode: Auto · Runs what it judges lower-risk, blocks the rest, rarely asks" in out
+    assert "Mode: Manual · Asks before edits and most commands" in out and "Kept Manual" in out

@@ -25,7 +25,12 @@ _MATCH_LINE = re.compile(r"^.+?:\d+:")  # a Grep content line: path:line:text
 _MENTION = re.compile(r"(?<!\S)@([\w./\-]+[\w/])")
 MENTION_CHARS = 40_000
 VERSION = "0.1"
-LOGO = ["   ▄▄▄   ", " ▐█▓◆▓█▌ ", "  ▀█▄█▀  "]  # XENIO's orb
+# XENIO's X, in full blocks only: half blocks (▀▄) do not line up from row to row in every terminal font (seen on the
+# user's Mac: the X came out broken)
+# Seven rows, each stroke 3 wide stepping 1: the strokes overlap from row to row, so the X reads as two diagonals even in
+# a terminal with space between lines (a 5-row X came out as an H on the user's Mac)
+LOGO = ["███      ███", " ███    ███ ", "  ███  ███  ", "   ██████   ", "  ███  ███  ", " ███    ███ ", "███      ███"]
+LOGO_COLOURS = ("#c4b5fd", "#b4a2fc", "#a78bfa", "#9a9ffa", "#8bb4fb", "#7dd3fc", "#38bdf8")  # violet into xenon blue
 VERBS = ("Thinking", "Reading the code", "Working", "Weaving", "Tinkering", "Pondering", "Composing", "Untangling", "Brewing",
          "Calibrating", "Charting", "Distilling", "Forging", "Sketching")
 NAMES = {"Edit": "Update", "MultiEdit": "Update", "Grep": "Search", "Glob": "Find", "TodoWrite": "Update Todos"}
@@ -57,8 +62,8 @@ def ago(t: float, now: float | None = None) -> str:
 def welcome(name: str, model: str, mode: str, cwd: str, has_notes: bool, recent: list[dict], now: float | None = None) -> Panel:
     left = Text(justify="center")
     left.append(f"\nWelcome back {name}!\n\n", style="bold")
-    for line in LOGO:
-        left.append(line + "\n", style=ACCENT)
+    for line, colour in zip(LOGO, LOGO_COLOURS):
+        left.append(line + "\n", style=f"bold {colour}")
     left.append(f"\n{model}\n", style="dim")
     left.append(_short_path(cwd) + "\n", style="dim")
     right = Text()
@@ -67,7 +72,7 @@ def welcome(name: str, model: str, mode: str, cwd: str, has_notes: bool, recent:
         right.append("Run /init to create a XENIO.md with instructions for XENIO\n")
     right.append("Ask XENIO to read, edit, run commands and git\n")
     right.append("Be as specific as you would with another engineer\n")
-    right.append("@file attaches a file · Shift+Tab: ask / accept edits / plan\n", style="dim")
+    right.append("@file attaches a file · Shift+Tab: Manual / Accept edits / Plan / Auto\n", style="dim")
     right.append("\nRecent activity\n", style=f"bold {ACCENT}")
     if recent:
         for s in recent[:3]:
@@ -90,7 +95,22 @@ def _short_path(p: str) -> str:
 
 
 def mode_label(mode: str) -> str:
-    return {"default": "asks before edits", "accept_edits": "⏵⏵ accept edits on", "plan": "⏸ plan mode on"}.get(mode, mode)
+    return {"default": "Manual · asks before edits", "accept_edits": "⏵⏵ accept edits on", "plan": "⏸ plan mode on",
+            "auto": "⏵⏵ auto mode on"}.get(mode, mode)
+
+
+def mode_picker(current: str, selected: int) -> Panel:
+    from app.code.permissions import MODE_INFO, MODES
+
+    t = Text()
+    for i, m in enumerate(MODES):
+        name, what = MODE_INFO[m]
+        on = i == selected
+        t.append(("❯ " if on else "  ") + f"{name:13s}", style=f"bold {ACCENT}" if on else "bold")
+        t.append(f" {what}", style="" if on else "dim")
+        t.append("  ✓\n" if m == current else "\n", style=ACCENT2)
+    t.append("↑/↓ to move · enter to choose · esc to keep · shift+tab cycles at the prompt", style="dim")
+    return Panel(t, title=Text(" Mode ", style="bold"), title_align="left", border_style=ACCENT, padding=(0, 1))
 
 
 def shortcuts() -> Panel:
@@ -118,6 +138,12 @@ def tool_title(tool: str, args: dict) -> str:
         what = f"pattern: \"{a.get('pattern', '')}\"" + (f", path: {a['path']}" if a.get("path") else "") + (f", glob: {a['glob']}" if a.get("glob") else "")
     elif tool == "Glob":
         what = f"{a.get('pattern', '')}" + (f" in {a['path']}" if a.get("path") else "")
+    elif tool == "WebSearch":
+        what = f"\"{a.get('query', '')}\""
+    elif tool == "WebFetch":
+        what = str(a.get("url", ""))
+    elif tool in ("BashOutput", "KillShell"):
+        what = str(a.get("id", ""))
     else:
         what = ""
     what = what if len(what) <= 90 else what[:87] + "…"
@@ -164,6 +190,17 @@ def summarize(tool: str, args: dict, output: str, ok: bool) -> str:
         return (shown + more + f"  [{head}]") if shown else head
     if tool == "TodoWrite":
         return out[:120]
+    if tool == "WebSearch":
+        n = len(re.findall(r"^\d+\. ", out, re.M))
+        return f"Found {n} result{'s' if n != 1 else ''}" if n else "No results"
+    if tool == "WebFetch":
+        m = re.search(r"<web_page>\n(.*)\n</web_page>", out, re.S)
+        return f"Read {len(m.group(1)) if m else 0:,} characters" + (" (more parts)" if "ask for part" in out else "")
+    if tool == "Bash" and out.startswith("started in the background"):
+        return out.split(".")[0]
+    if tool == "BashOutput":
+        lines = out.splitlines()
+        return " · ".join(lines[:2])[:160]
     return out.splitlines()[0][:160] if out else "done"
 
 
@@ -324,5 +361,5 @@ def files_for_completion(root: Path, limit: int = 5000) -> list[str]:
     return out
 
 
-__all__ = ["welcome", "tool_title", "summarize", "change_preview", "numbered_diff", "question", "picker", "working", "shortcuts",
+__all__ = ["mode_picker", "welcome", "tool_title", "summarize", "change_preview", "numbered_diff", "question", "picker", "working", "shortcuts",
            "todo_text", "mentions", "files_for_completion", "mode_label", "first_name", "ago", "ACCENT"]

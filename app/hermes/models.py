@@ -152,6 +152,21 @@ class ModelChoice:
         return ""
 
 
+def sync_nabh_key(key: str, keychain=None) -> bool:
+    """Hermes' ``nabh`` provider reads its key from the Keychain (``key_cmd``, so the gateway has it too): kept equal to the
+    key in XENIO's settings. Returns True when it had to be written."""
+    if not key:
+        return False
+    if keychain is None:
+        from app.foundry.mcp import Keychain
+
+        keychain = Keychain()
+    if keychain.get("nabh") == key:
+        return False
+    keychain.put("nabh", key)
+    return True
+
+
 def _plain_reason(line: str) -> str:
     if "unavailable for free" in line:
         return "OpenRouter says it is no longer free"
@@ -170,4 +185,4 @@ def _fetch_json(url: str) -> dict:
         return json.loads(resp.read())
 
 
-__all__ = ["ModelChoice", "MEASURED", "provider_model"]
+__all__ = ["ModelChoice", "MEASURED", "provider_model", "sync_nabh_key"]

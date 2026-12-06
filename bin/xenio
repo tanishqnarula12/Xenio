@@ -1,10 +1,22 @@
 #!/bin/sh
 # XENIO from the terminal. `xenio code ...` is XENIO Code; anything else goes to XENIO itself (python -m app.main).
-HERE="$(cd "$(dirname "$0")/.." && pwd)"
+# Works through a link (e.g. ~/.local/bin/xenio): the link is followed to this file, so XENIO's own folder is found.
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *) SELF="$(dirname "$SELF")/$LINK" ;;
+  esac
+done
+HERE="$(cd "$(dirname "$SELF")/.." && pwd)"
 PY="$HERE/.venv/bin/python"
+if [ ! -x "$PY" ]; then
+  echo "xenio: XENIO's Python is not at $PY (run XENIO's setup first)" >&2
+  exit 1
+fi
 if [ "$1" = "code" ]; then
   shift
-  cd_target="$PWD"
-  exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.code --cwd "$cd_target" "$@"
+  exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.code --cwd "$PWD" "$@"
 fi
 exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.main "$@"

@@ -7,6 +7,8 @@ Modes (as in Claude Code):
   * ``default``      reading is free; every edit and every command that changes something asks you;
   * ``accept_edits`` edits inside the project go ahead; commands still ask;
   * ``plan``         read-only: nothing is edited or run until you approve the plan (and change the mode).
+  * ``auto``         edits go ahead; commands by XENIO's own risk rating: lower-risk runs, "needs confirmation" asks,
+                     high risk is blocked.
 There is no "bypass everything" mode, on purpose.
 
 Rules, from settings or the command line, like Claude Code's: ``Bash(npm test:*)``, ``Edit(src/**)``, ``Read(docs/**)``.
@@ -26,8 +28,14 @@ from pathlib import Path
 
 from app.safety import policy
 
-MODES = ("default", "accept_edits", "plan")
-KINDS = ("read", "edit", "exec", "mcp")  # what a tool does
+MODES = ("default", "accept_edits", "plan", "auto")  # Shift+Tab: Manual -> Accept edits -> Plan -> Auto
+MODE_INFO = {
+    "default": ("Manual", "Asks before edits and most commands"),
+    "accept_edits": ("Accept edits", "Edits project files without asking; commands still ask"),
+    "plan": ("Plan", "Explores and presents a plan before editing"),
+    "auto": ("Auto", "Runs what it judges lower-risk, blocks the rest, rarely asks"),
+}
+KINDS = ("read", "edit", "exec", "mcp", "web")  # what a tool does
 _RULE = re.compile(r"^(\w+)(?:\((.*)\))?$")
 
 
@@ -105,6 +113,10 @@ class Permissions:
                 return Verdict("deny", f"{target} is a secrets file: XENIO never reads or writes those")
         if kind == "read":
             return Verdict("allow")
+        if kind == "web":  # reading the public web: a search is free; a page asks once per site, except in Auto
+            if tool == "WebSearch" or self.rules.allows(tool, target) or (tool, target) in self.always or self.mode == "auto":
+                return Verdict("allow")
+            return Verdict("ask", summary=f"read pages from {target.removeprefix('domain:')}")
         if kind == "mcp":  # another program's tool: asked about unless a rule allows it; never in plan mode
             if self.mode == "plan":
                 return Verdict("deny", "plan mode is read-only: MCP tools may change things, so they wait for the plan's approval")
@@ -113,10 +125,19 @@ class Permissions:
             return Verdict("ask", summary=tool)
         if self.mode == "plan":
             return Verdict("deny", "plan mode is read-only: nothing is changed or run until you approve the plan")
+        if self.mode == "auto" and kind == "exec" and target and not self.rules.allows(tool, target):
+            # Auto: XENIO's own risk rating decides. Lower-risk (reads, safe writes such as git commit or mkdir) runs; what
+            # needs confirmation (push, install, delete) still asks; high risk (sudo, curl | sh) is blocked outright.
+            decision = policy.classify_command(target, self.paths, self.root)
+            if decision.blocked or decision.level >= policy.RiskLevel.HIGH_RISK:
+                return Verdict("deny", (decision.reason or "auto mode blocks high-risk commands") + ": switch to Manual (Shift+Tab) to approve it yourself")
+            if decision.level <= policy.RiskLevel.SAFE_WRITE:
+                return Verdict("allow", "auto mode: lower-risk")
+            return Verdict("ask", summary=decision.summary or f"run: {target}")
         if self.rules.allows(tool, target) or (tool, target) in self.always:
             return Verdict("allow", "allowed by a rule")
         if kind == "edit":
-            if self.mode == "accept_edits":
+            if self.mode in ("accept_edits", "auto"):
                 return Verdict("allow")
             return Verdict("ask", summary=f"{tool} {target}")
         decision = policy.classify_command(target, self.paths, self.root)

@@ -225,3 +225,72 @@ and xenon accents):
   UserPromptSubmit hook added its rule, the PostToolUse hook logged the Read, and the answer was correct. Without
   `--trust`, the hooks were ignored with a warning on stderr.
 - **Tests:** tests/test_code_extend.py (9). tests/test_code_tui.py was rewritten for the redesign (13).
+
+**Modes (2026-12-05, the user's ask).** XENIO's logo is an X in full blocks (violet into xenon blue). A sky with particles was tried and removed at the user's word.
+- **Modes as in Claude's picker:** Manual, Accept edits, Plan and **Auto**. Auto lets edits go ahead and judges commands
+  by XENIO's own risk rating:
+  - lower-risk runs (tests, git status, git commit, mkdir);
+  - "needs confirmation" still asks (git push, installs, rm);
+  - high risk is blocked (sudo, curl | sh) with "switch to Manual to approve it".
+
+  Secrets stay out in every mode. Shift+Tab cycles all four, `/mode` opens the picker with descriptions, and a project
+  that defaults to Auto needs your trust.
+- **Not done:** Claude's "Effort" slider. A reasoning-effort setting has to be checked per model on Nabh and OpenRouter
+  first, because unsupported parameters make some providers refuse the request.
+
+**Milestone 5 (safety net and reach), built 2026-12-05.**
+- **Checkpoints** (`checkpoints.py`): each of your messages is a checkpoint. Every file XENIO Code changes through its own
+  tools is stored by content (SHA-256) before and after, in XENIO's data folder; git is not used.
+- **`/rewind`** (or Esc twice at an empty prompt, or `session/rewind` for editors) goes back to before a message and
+  restores the code, the conversation or both.
+  - A file is restored only if it is still exactly as XENIO left it. One you changed since is kept and named, and a file
+    XENIO created is removed.
+  - After rewinding the conversation, your old message comes back in the input to edit.
+  - Changes made by Bash commands are not tracked, and the rewind says so.
+- **Background commands:** `Bash(run_in_background=true)` runs in the sandbox (localhost only), reading output with
+  `BashOutput` and stopping with `KillShell`. There are at most 8, they end with the session, `/bashes` lists them, and
+  Python runs unbuffered so a server's lines appear at once.
+- **Web:** `WebSearch` and `WebFetch` through XENIO's guarded web tools (no private-network addresses, no secrets in
+  addresses, robots.txt respected, pages marked as data). A search is free; a page asks once per site (rule
+  `WebFetch(domain:github.com)`), except in Auto, and reading is allowed in plan mode.
+- **Measured live** with nabh:deepseek-v4-pro:
+  - "the latest Python per python.org": WebSearch then WebFetch, in 14 s → "Python 3.15.2, from
+    https://www.python.org/downloads/".
+  - A background `python3 -m http.server`: start, BashOutput ("Serving HTTP on :: port 8765"), KillShell, and nothing was
+    left running. In headless mode a server needs an allow rule, because XENIO's policy rates it "needs confirmation".
+- **Tests:** tests/test_code_reach.py (10), including a real sandboxed background command.
+
+**Milestone 6 (VS Code extension), built 2026-12-06.** `vscode/` (TypeScript), installed in VS Code and Antigravity
+from `vscode/xenio-code.vsix`. The user's brief: "the code extension of Claude is the absolute inspiration".
+- **Panel** (`media/panel.js`, `.css`, VS Code's theme colours with XENIO's violet):
+  - your message in a box, then a timeline: a dot per step (green done, red failed, violet working);
+  - tool rows like "**Write** rpc.ts", with the file as a link, a one-line summary ("99 lines", "+1 −1", "Read 2 lines")
+    and a preview (a new file's start, the diff, a command's output);
+  - "Thought for Ns", helpers with their steps, to-dos, and Markdown answers.
+- **Questions:** cards whose buttons work only after 350 ms. For a change, the **real VS Code diff** opens (the file next to
+  the proposed text, computed by the same exact-edit rules: `src/proposal.ts`) with Accept, Accept all edits this
+  session, or Reject.
+- **Composer:** + (attach), / (commands), a context ring, the model chip, and the mode chip with a menu like Claude's
+  (Manual, Accept edits, Plan, Auto). Send turns into Stop, and Esc stops.
+- **Editor powers** (engine capabilities `applyEdit` and `editorTools`):
+  - accepted changes are applied by VS Code as one edit and saved, so **Cmd+Z undoes them** (helpers' edits too);
+  - XENIO gets `Diagnostics` (the Problems panel), `Definition` and `References` from the language servers;
+  - your open file and selection go with each message ("⧉ 12 lines selected in app.py").
+- **Commands and keys:** Cmd+Esc opens the chat, Cmd+Shift+Esc asks about the selection. There are commands for a new
+  session, resume, mode, model (checked with a real tool call), rewind and stop, plus a status bar item
+  ("✨ XENIO · Manual").
+- **The harness for average models:** the system prompt now asks for:
+  - understanding first and following the project's conventions;
+  - copying exact text for edits and re-reading after a failure;
+  - verifying with tests, Diagnostics and lint;
+  - to-dos for 3+ steps, batched reads, Task for wide searches, Skills when they fit;
+  - one line on what it's about to do, and a final summary of what changed and how it was checked.
+
+  Each tool event carries `display` and `preview`, and steps without words emit `thought`.
+- **Launcher fix:** `bin/xenio` now follows links, so `~/.local/bin/xenio` works. Before, it looked for
+  `~/.local/.venv`, and the extension could not have started the engine.
+- **Tests:** vscode/test (8 unit tests, plus a live smoke test against the real engine with `XENIO_SMOKE=1`, which
+  passed: handshake, session, 9 models), and tests/test_code_editor.py (4).
+- 2026-12-06, M6 follow-ups:
+  - Slash commands in the editor: `commands/list` (built-ins plus `.xenio/commands`, `~/.xenio/commands` and Claude Code's folders) and `session/command` (returns `{reply}` or `{prompt}`). Typing `/` in the panel opens a filtered menu (arrows, Enter, Tab fills a command that takes an argument, Esc).
+  - Images: the panel takes paste (Cmd+V), drag-drop or + → "An image", shown as thumbnail chips. The terminal takes Ctrl+V (a clipboard screenshot becomes `[Image #n]`) and `@file.png`. The vision model (Nabh qwen2-5-vl-72b) reads each image; its description goes into the message as data. Measured: 21–44 s per screenshot.

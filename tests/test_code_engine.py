@@ -238,6 +238,12 @@ def test_permissions_by_mode_and_rule_with_xenios_safety_underneath(tmp_path):
     assert ruled.decide("Edit", "edit", "src/app.py").outcome == "allow" and ruled.decide("Edit", "edit", "src/secret.py").outcome == "deny"
     with pytest.raises(ValueError):
         p.set_mode("bypass")
+    p.set_mode("auto")  # XENIO's risk rating decides: lower-risk runs, "needs confirmation" asks, high risk is blocked
+    assert p.decide("Edit", "edit", "src/app.py").outcome == "allow"
+    assert p.decide("Bash", "exec", "git commit -m wip").outcome == "allow" and p.decide("Bash", "exec", "mkdir dist").outcome == "allow"
+    assert p.decide("Bash", "exec", "git push").outcome == "ask" and p.decide("Bash", "exec", "npm install lodash").outcome == "ask"
+    assert p.decide("Bash", "exec", "sudo ls").outcome == "deny" and "switch to Manual" in p.decide("Bash", "exec", "sudo ls").reason
+    assert p.decide("Read", "read", ".env").outcome == "deny"  # secrets stay out, in every mode
 
 
 # ---- the loop -------------------------------------------------------------------------------------------------------------

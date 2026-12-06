@@ -135,7 +135,7 @@ def load(root: Path, home: Path | None = None, trust_all: bool = False) -> Setti
             asked["mcp"].update(mcp)
             asked["allow"] += allow
             asked["mode"] = mode or asked["mode"]
-    wanted = bool(asked["hooks"] or asked["mcp"] or asked["allow"] or asked["mode"] in ("accept_edits",))
+    wanted = bool(asked["hooks"] or asked["mcp"] or asked["allow"] or asked["mode"] in ("accept_edits", "auto"))
     if asked["mode"] == "plan":  # a safer default needs no trust
         s.mode = "plan"
     if wanted:
@@ -167,8 +167,8 @@ def describe_untrusted(asked: dict) -> list[str]:
         lines.append(f"start MCP server {name}: {cfg.get('url') or ' '.join([str(cfg.get('command'))] + [str(a) for a in cfg.get('args') or []])}")
     for rule in asked.get("allow", []):
         lines.append(f"allow without asking: {rule}")
-    if asked.get("mode") == "accept_edits":
-        lines.append("start with edits accepted without asking")
+    if asked.get("mode") in ("accept_edits", "auto"):
+        lines.append(f"start in {asked['mode'].replace('_', ' ')} mode (fewer questions)")
     return lines
 
 

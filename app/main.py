@@ -98,6 +98,12 @@ def build_orchestrator(settings: Settings, gate: PermissionGate) -> Orchestrator
         from app.integrations import nabh
 
         nabh.configure(settings.hermes.nabh.env())
+        try:  # Hermes' nabh provider (picker, fallbacks) reads the key from the Keychain: kept current, never in a file
+            from app.hermes.models import sync_nabh_key
+
+            sync_nabh_key(settings.hermes.nabh.api_key.reveal())
+        except Exception:  # noqa: BLE001 - the chat still works on its main model
+            log.warning("The Nabh key could not be put in the Keychain for Hermes")
     from app.teacher.tutor import Tutor
 
     orchestrator = Orchestrator(hermes, gate, paths, sources_file=settings.data_dir / "sources.jsonl",
