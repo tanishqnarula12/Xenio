@@ -106,6 +106,7 @@ main() {
   if [ -e "$BIN_DIR/xenio" ] && [ ! -L "$BIN_DIR/xenio" ]; then
     fail "$BIN_DIR/xenio exists and is not a link: move it away, then run this again"
   fi
+  chmod +x "$ROOT/bin/xenio" 2>/dev/null || true  # a checkout made where file modes are ignored loses the bit
   ln -sfn "$ROOT/bin/xenio" "$BIN_DIR/xenio"
   say "$BIN_DIR/xenio → $ROOT/bin/xenio"
   VERSION="$("$BIN_DIR/xenio" code --version 2>/dev/null)" || fail "xenio code did not start: run $BIN_DIR/xenio code --version to see why"
