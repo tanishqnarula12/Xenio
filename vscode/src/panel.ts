@@ -149,6 +149,28 @@ export class ChatPanel implements vscode.WebviewViewProvider {
     }
   }
 
+  /** /team [plan|review|explain|test] <job>: XENIO's War Room does it in its own copy; one diff comes back. */
+  async team(arg: string): Promise<void> {
+    const e = this.engine();
+    if (!e) return;
+    const first = arg.split(/\s+/)[0];
+    const mode = ["plan", "review", "explain", "test"].includes(first) ? first : "";
+    const job = mode ? arg.slice(first.length).trim() : arg;
+    if (!job) return void this.post({ type: "system", text: "/team <the job> · /team plan|review|explain|test <the job>" });
+    this.post({ type: "user", text: `/team ${arg}`, context: "" });
+    this.onStatus();
+    void vscode.commands.executeCommand("setContext", "xenio.working", true);
+    try {
+      const done = await e.team(job, mode);
+      this.post({ type: "done", stopReason: done?.status === "cancelled" ? "cancelled" : "end_turn" });
+    } catch (err: any) {
+      this.post({ type: "error", text: String(err?.message ?? err) });
+    } finally {
+      void vscode.commands.executeCommand("setContext", "xenio.working", false);
+      this.onStatus();
+    }
+  }
+
   async send(text: string, images: { name: string; mime: string; data: string }[] = []): Promise<void> {
     const e = this.engine();
     if (!e || (!text.trim() && !images.length)) return;
@@ -158,6 +180,7 @@ export class ChatPanel implements vscode.WebviewViewProvider {
       const map: Record<string, string> = { "/model": "xenio.pickModel", "/mode": "xenio.pickMode", "/clear": "xenio.newSession",
                                            "/resume": "xenio.resume", "/rewind": "xenio.rewind" };
       if (map[cmd]) return void vscode.commands.executeCommand(map[cmd]);
+      if (cmd === "/team") return this.team(text.trim().slice(5).trim());
       try {
         const r = await e.command(text.trim());
         if (r.reply !== undefined) return void this.post({ type: "system", text: r.reply, title: cmd, markdown: true });

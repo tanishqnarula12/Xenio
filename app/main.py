@@ -426,6 +426,10 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
             orchestrator.hermes.extra_env = engineering.endpoint_env()
         await engineering.serve()
     server.start()
+    if engineering is not None:  # XENIO Code's team mode: its door to the War Room (app/code/team.py)
+        from app.code import team as code_team
+
+        code_team.write_bridge(settings.data_dir, server.url, server.team_token)
     if not args.ui_no_orb and ctl.ui_settings()["orb_overlay"]:
         import threading
 
@@ -478,6 +482,10 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
         if ctl.overlay is not None:
             ctl.overlay.stop()
         server.stop()
+        if engineering is not None:
+            from app.code import team as code_team
+
+            code_team.remove_bridge(settings.data_dir)
         if foundry is not None:
             await foundry.close()
         if engineering is not None:

@@ -169,3 +169,15 @@ def test_cleanup_removes_only_this_runs_worktrees_and_branches(project, tmp_path
     branches = sh(project, "branch", "--format=%(refname:short)").split()
     assert "users-own-branch" in branches and not any(b.startswith("xenio/") for b in branches)
     assert sh(project, "worktree", "list").count("\n") == 1
+
+
+def test_an_agents_test_run_leftovers_are_not_part_of_its_change(project, tmp_path):
+    ws = R.Workspace.create(R.inspect(project), "run-0009", tmp_path / "runs")
+    wt = ws.task_worktree("api")
+    (wt / "src" / "api.py").write_text("def ping():\n    return 'PONG!'\n")
+    for junk in ("__pycache__/calc.cpython-314.pyc", "src/__pycache__/api.cpython-314-pytest-9.1.1.pyc", ".pytest_cache/v/x", ".DS_Store"):
+        (wt / junk).parent.mkdir(parents=True, exist_ok=True)
+        (wt / junk).write_text("junk")
+    assert ws.commit_task("api", "api change")
+    ws.merge_task("api")
+    assert ws.changed_files(ws.integration_branch) == [("M", "src/api.py")]

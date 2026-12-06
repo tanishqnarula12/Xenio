@@ -294,3 +294,8 @@ from `vscode/xenio-code.vsix`. The user's brief: "the code extension of Claude i
 - 2026-12-06, M6 follow-ups:
   - Slash commands in the editor: `commands/list` (built-ins plus `.xenio/commands`, `~/.xenio/commands` and Claude Code's folders) and `session/command` (returns `{reply}` or `{prompt}`). Typing `/` in the panel opens a filtered menu (arrows, Enter, Tab fills a command that takes an argument, Esc).
   - Images: the panel takes paste (Cmd+V), drag-drop or + → "An image", shown as thumbnail chips. The terminal takes Ctrl+V (a clipboard screenshot becomes `[Image #n]`) and `@file.png`. The vision model (Nabh qwen2-5-vl-72b) reads each image; its description goes into the message as data. Measured: 21–44 s per screenshot.
+- 2026-12-06, **M7 team mode built**:
+  - `/team [plan|review|explain|test] <job>` in the terminal and in VS Code, and `session/team` in the protocol (app/code/team.py). The War Room plans and works in its own copy and streams its progress. A team plan waits for your yes. One diff comes back, and your files change only if you say yes AND confirm in XENIO (orb / Approvals). A note goes into the conversation. Esc cancels the run.
+  - The door: XENIO writes `<data>/code/team/token.json` (0600; removed on stop). The token opens only the run routes (`TEAM_ROUTES` in app/ui/server.py): start, follow, diff, report, approve, cancel, apply. Not push or pull requests (403).
+  - Measured live against a real scratch XENIO: subtract() + test in 50 s (planned 2 s, agent 16 s, tests passed, reviews), applied after the Approvals confirmation. An unconfirmed apply times out at 120 s with "Not applied".
+  - Fixed: War Room commits no longer pick up `__pycache__`/`.pyc`/`.pytest_cache`/`.DS_Store`.

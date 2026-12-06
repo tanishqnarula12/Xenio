@@ -39,7 +39,7 @@ COMMANDS = {
     "/memory": "the notes XENIO read (XENIO.md…)", "/permissions": "mode, rules, what you allowed", "/agents": "the helpers",
     "/hooks": "your hooks", "/mcp": "MCP servers and their tools", "/skills": "skills XENIO can load",
     "/rewind": "go back to before a message: code, conversation or both (or Esc twice)", "/bashes": "background commands",
-    "/init": "write XENIO.md for this project", "/exit": "leave",
+    "/init": "write XENIO.md for this project", "/team": "hand a job to XENIO's War Room; get one diff back", "/exit": "leave",
 }
 INIT_PROMPT = ("Explore this repository and write XENIO.md at its root, for a coding agent working here later: how to install, "
                "run, test and lint it (the exact commands you can find), the layout of the code, and conventions you can see. "
@@ -219,15 +219,17 @@ class Tui:
         if text.strip():
             self.console.print(Markdown(text))
 
-    async def turn(self, text: str) -> str:
-        pictures = self.attached_images(text)
-        message = await self.with_mentions(text)
+    async def turn(self, text: str, job=None) -> str:
+        """One turn: your message to the agent, or ``job`` (a coroutine, e.g. /team's War Room run) with the same
+        working line, Esc to stop and questions."""
+        pictures = [] if job is not None else self.attached_images(text)
+        message = text if job is not None else await self.with_mentions(text)
         self._buf, self._started, self._tokens = "", time.monotonic(), 0
         self._verb = random.choice(render.VERBS)
         reason = "cancelled"
         async with self.io.keys() as keys:
             self._start_live()
-            task = asyncio.ensure_future(self.agent.run(message, pictures) if pictures else self.agent.run(message))
+            task = asyncio.ensure_future(job if job is not None else self.agent.run(message, pictures) if pictures else self.agent.run(message))
             self._turn_task = task
             watcher = asyncio.ensure_future(self._watch(keys, task))
             try:
@@ -281,6 +283,22 @@ class Tui:
             p(Text(f"  ⎿  {ev['agent']} {how.lower()} · {ev.get('steps', 0)} steps · {ev.get('seconds', 0)}s", style="dim" if ev.get("ok") else "yellow"))
         elif kind == "plan":
             pass  # shown in its question box
+        elif kind == "team_start":
+            p(Text("⏺ ", style=render.ACCENT) + Text("War Room", style="bold") + Text(f"({ev.get('request', '')[:90]})"))
+        elif kind == "team_event":
+            p(Text(f"  ⎿  {ev.get('text', '')}", style="dim"))
+        elif kind == "team_end":
+            ok = ev.get("status") == "done"
+            p(Text(f"  ⎿  {ev.get('outcome') or ev.get('status')}", style="green" if ok else "yellow"))
+            if ev.get("answer"):
+                p(Markdown(ev["answer"]))
+            if ev.get("diff"):
+                lines = ev["diff"].splitlines()
+                p(render.diff_text(lines, 80))
+                if len(lines) > 80 or ev.get("more"):
+                    p(Text(f"  … the whole diff is in Mission Control (run {ev.get('run')})", style="dim"))
+        elif kind == "team_applied":
+            p(Text(f"  ⎿  Applied {len(ev.get('files') or [])} file(s) to your working tree (not committed)", style="green"))
         elif kind == "image_reading":
             p(Text("⏺ ", style=render.ACCENT2) + Text(f"Look({ev.get('name')})", style="bold"))
         elif kind == "image_read":
@@ -369,6 +387,14 @@ class Tui:
             prompt = f"Do you want to {'make this edit to' if exists else 'create'} {Path(rel).name}?"
             options = ["Yes", "Yes, allow all edits during this session (shift+tab)", "No, and tell XENIO what to do differently (esc)"]
             self._shown_diff.add(ev.get("id") or "")
+        elif tool == "Team":
+            title, body = "The War Room's plan", Markdown(summary)
+            prompt = "Should the War Room's team go ahead?"
+            options = ["Yes, go ahead", "No, cancel the run"]
+        elif tool == "TeamApply":
+            title, body = "The War Room finished", Text(summary, style="bold")
+            prompt = "Apply its changes to your files? (XENIO asks you to confirm too, on the orb)"
+            options = ["Yes, apply them", "No, leave them in the War Room"]
         elif tool == "ExitPlanMode":
             title, body = "Ready to code?", Markdown(summary)
             prompt = "Here is XENIO's plan. Would you like to proceed?"
@@ -392,6 +418,8 @@ class Tui:
         self.console.print(render.question(title, body, prompt, options, picked or 0, chosen=picked))
         if tool == "ExitPlanMode":
             answer = {0: ALWAYS, 1: YES}.get(picked, NO)
+        elif tool in ("Team", "TeamApply"):  # two choices: yes or no
+            answer = YES if picked == 0 else NO
         elif picked == 0:
             answer = YES
         elif picked == 1:
@@ -600,6 +628,14 @@ class Tui:
                 say(f"  {jid:5s} {'running' if code is None else f'exit {code}':10s} {job['command'][:80]}")
         elif name == "/init":
             await self.turn(INIT_PROMPT)
+        elif name == "/team":
+            from app.code import team as team_mod
+
+            mode, _, job = arg.partition(" ") if arg.split(" ")[0] in ("plan", "review", "explain", "test") else ("", "", arg)
+            if not job.strip():
+                say("  ⎿  /team <the job>  ·  /team plan|review|explain|test <the job>: XENIO's War Room does it in its own copy", "dim")
+            else:
+                await self.turn(job, job=team_mod.run_job(a, job, mode))
         elif name[1:] in self.custom:
             from app.code import extensions
 

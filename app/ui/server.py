@@ -55,6 +55,13 @@ class _HTTPServer(ThreadingHTTPServer):
         log.exception("UI connection failed")
 
 
+# What XENIO Code's team token may do: start, follow, read and approve/cancel/apply War Room runs. apply still waits for
+# your answer through the PermissionGate (the orb, Approvals). Not push, not pull requests, nothing else in XENIO.
+TEAM_ROUTES = (("GET", re.compile(r"/api/v1/engineering/runs")), ("POST", re.compile(r"/api/v1/engineering/runs")),
+               ("GET", re.compile(r"/api/v1/engineering/runs/[\w-]{4,40}(/diff|/report)?")),
+               ("POST", re.compile(r"/api/v1/engineering/runs/[\w-]{4,40}/(approve|cancel|apply)")))
+
+
 class UiServer:
     def __init__(self, controller: UiController, host: str = "127.0.0.1", port: int = 8765, token: str | None = None,
                  dist: Path | None = None, extra_origins: tuple[str, ...] = ()):
@@ -62,6 +69,7 @@ class UiServer:
             raise ValueError("the XENIO UI only listens on this computer (127.0.0.1)")
         self.controller = controller
         self.token = token or secrets.token_urlsafe(32)
+        self.team_token = secrets.token_urlsafe(32)  # XENIO Code's door to the War Room: TEAM_ROUTES only (app/code/team.py)
         self.dist = dist or ui_dist()
         self.extra_origins = tuple(extra_origins)
         self.stopping = threading.Event()
@@ -136,6 +144,14 @@ def _handler_for(server: UiServer):
             given = auth[7:] if auth.startswith("Bearer ") else ""
             return bool(given) and hmac.compare_digest(given.encode(), server.token.encode())
 
+        def _team_ok(self, method: str, path: str) -> bool | None:
+            """None: not the team token. True/False: the team token, on a route it may (not) use."""
+            auth = self.headers.get("Authorization") or ""
+            given = auth[7:] if auth.startswith("Bearer ") else ""
+            if not given or not hmac.compare_digest(given.encode(), server.team_token.encode()):
+                return None
+            return any(m == method and rx.fullmatch(path) for m, rx in TEAM_ROUTES)
+
         def _body(self, limit: int = MAX_JSON) -> bytes:
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -200,7 +216,11 @@ def _handler_for(server: UiServer):
             if method != "GET" and not self._origin_ok():
                 self._error(403, "requests that change something must come from XENIO's own page")
                 return
-            if not self._token_ok():
+            team = self._team_ok(method, path)
+            if team is False:
+                self._error(403, "XENIO Code's token only reaches the War Room's runs (start, follow, approve, cancel, apply)")
+                return
+            if team is None and not self._token_ok():
                 self._error(401, "missing or wrong XENIO UI token: open the address XENIO printed when it started")
                 return
             try:

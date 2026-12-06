@@ -44,7 +44,7 @@
     if (!p || !p.text) return;
     const pre = el("pre", `preview preview--${p.kind}`);
     if (p.kind === "diff") {
-      for (const line of p.text.split("\n")) pre.appendChild(el("div", line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx", line));
+      for (const line of p.text.split("\n")) pre.appendChild(el("div", /^(\+\+\+|---|diff |index |@@)/.test(line) ? "ctx" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx", line));
     } else pre.textContent = p.text;
     if (p.more) pre.appendChild(el("div", "more", `… ${p.more} more line${p.more === 1 ? "" : "s"}`));
     box.appendChild(pre);
@@ -117,6 +117,31 @@
       const ul = el("ul", "todos");
       for (const t of u.todos) ul.appendChild(el("li", `todo todo--${t.status}`, (t.status === "completed" ? "☒ " : t.status === "in_progress" ? "◐ " : "☐ ") + t.content));
       s.body.appendChild(ul);
+    } else if (u.kind === "team_start") {
+      const s = step("tool");
+      s.row.classList.add("running");
+      const head = el("div", "head");
+      head.appendChild(el("strong", "", "War Room "));
+      head.appendChild(el("span", "", u.request));
+      s.body.appendChild(head);
+      s.sub = el("div", "subs");
+      s.body.appendChild(s.sub);
+      state.cards.team = s;
+    } else if (u.kind === "team_event") {
+      const s = state.cards.team;
+      if (s) s.sub.appendChild(el("div", "sub", "↳ " + u.text)); else { const n = step("note"); n.body.appendChild(el("div", "muted", u.text)); }
+    } else if (u.kind === "team_end") {
+      const s = state.cards.team || step("tool");
+      s.row.classList.remove("running");
+      s.row.classList.add(u.status === "done" ? "ok" : "fail");
+      s.body.appendChild(el("div", "sum", u.outcome || u.status));
+      if (u.answer) { const a = el("div"); a.innerHTML = md(u.answer); s.body.appendChild(a); }
+      if (u.diff) preview(s.body, { kind: "diff", text: u.diff.split("\n").slice(0, 120).join("\n"), more: Math.max(0, u.diff.split("\n").length - 120) });
+      state.cards.team = null;
+    } else if (u.kind === "team_applied") {
+      const s = step("tool");
+      s.row.classList.add("ok");
+      s.body.appendChild(el("div", "head", `Applied ${(u.files || []).length} file(s) from the War Room (not committed)`));
     } else if (u.kind === "image_reading") {
       const s = step("tool");
       s.row.classList.add("running");
@@ -189,16 +214,22 @@
     const edit = ["Edit", "MultiEdit", "Write"].includes(m.tool);
     const head = el("div", "head");
     if (m.tool === "ExitPlanMode") head.appendChild(el("strong", "", "Ready to code?"));
+    else if (m.tool === "Team") head.appendChild(el("strong", "", "The War Room's plan"));
+    else if (m.tool === "TeamApply") head.appendChild(el("strong", "", "Apply the War Room's changes?"));
     else if (edit) {
       head.appendChild(el("strong", "", (m.tool === "Write" ? "Create " : "Edit ")));
       head.appendChild(el("a", "file", basename(m.target)));
       if (m.counts) { head.appendChild(el("span", "plus", ` +${m.counts.added}`)); head.appendChild(el("span", "minus", ` −${m.counts.removed}`)); }
     } else head.appendChild(el("strong", "", m.tool === "Bash" ? "Run a command" : m.tool === "WebFetch" ? "Read a web page" : m.tool));
     card.appendChild(head);
-    if (m.tool === "ExitPlanMode") { const plan = el("div", "plan"); plan.innerHTML = md(m.summary); card.appendChild(plan); }
+    if (m.tool === "Team") { const plan = el("div", "plan"); plan.innerHTML = md(m.summary); card.appendChild(plan); }
+    else if (m.tool === "TeamApply") card.appendChild(el("div", "muted", `${m.summary} · XENIO asks you to confirm on the orb too`));
+    else if (m.tool === "ExitPlanMode") { const plan = el("div", "plan"); plan.innerHTML = md(m.summary); card.appendChild(plan); }
     else if (!edit) card.appendChild(el("pre", "preview preview--output", m.target.replace(/^domain:/, "")));
     else card.appendChild(el("div", "muted", m.error ? `This change cannot apply: ${m.error}` : "The diff is open in the editor."));
-    const opts = m.tool === "ExitPlanMode" ? [["allow_always", "Yes, auto-accept edits"], ["allow_once", "Yes, approve edits manually"], ["deny", "Keep planning"]]
+    const opts = m.tool === "Team" ? [["allow_once", "Go ahead"], ["deny", "Cancel the run"]]
+      : m.tool === "TeamApply" ? [["allow_once", "Apply to my files"], ["deny", "Leave it in the War Room"]]
+      : m.tool === "ExitPlanMode" ? [["allow_always", "Yes, auto-accept edits"], ["allow_once", "Yes, approve edits manually"], ["deny", "Keep planning"]]
       : edit ? [["allow_once", "Accept"], ["accept_all", "Accept all edits this session"], ["deny", "Reject"]]
       : [["allow_once", "Yes"], ["allow_always", m.tool === "WebFetch" ? "Yes, for this site" : "Yes, always this session"], ["deny", "No"]];
     const row = el("div", "buttons");

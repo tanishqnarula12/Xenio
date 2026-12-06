@@ -197,6 +197,12 @@ def private_copy(source: Path, dest: Path) -> Path:
     return dest
 
 
+# What an agent's own test run or tool leaves behind, never part of its change (a repo without a .gitignore got
+# __pycache__/*.pyc in a War Room diff, 2026-12-06).
+BUILD_JUNK = tuple(f":(exclude,glob){g}" for g in ("**/__pycache__/**", "**/*.py[co]", "**/.pytest_cache/**", "**/.mypy_cache/**",
+                                                     "**/.ruff_cache/**", "**/.DS_Store"))
+
+
 @dataclass
 class Workspace:
     """Where one engineering run works: the source repository, its snapshot base, and the run's worktrees."""
@@ -259,7 +265,7 @@ class Workspace:
     def commit_task(self, task_id: str, message: str) -> str:
         """Commit whatever the task changed in its worktree (yours, with XENIO as co-author; or XENIO engineering's when git does not know you). '' when nothing changed."""
         path = Path(self.task_dirs[task_id])
-        git(path, "add", "-A")
+        git(path, "add", "-A", "--", ".", *BUILD_JUNK)
         if git(path, "diff", "--cached", "--quiet", check=False).returncode == 0:
             return ""
         git(path, "commit", "-q", "-m", identity.message(message))

@@ -38,6 +38,7 @@ SCHEMAS: dict[str, dict[str, tuple[tuple, bool]]] = {
     "session/rewind": {"sessionId": (_STR, True), "index": (_INT, True), "code": (_BOOL, False), "conversation": (_BOOL, False)},
     "commands/list": {"cwd": (_STR, False)},
     "session/command": {"sessionId": (_STR, True), "text": (_STR, True)},
+    "session/team": {"sessionId": (_STR, True), "request": (_STR, True), "mode": (_STR, False)},
     "models/list": {},
     "$/cancel": {"id": ((int, str), True)},
 }

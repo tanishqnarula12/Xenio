@@ -7,6 +7,7 @@ Methods (params checked by app/code/protocol.py before anything runs):
   session/list      {cwd?}                         -> recent sessions
   session/prompt    {sessionId, text, images?}     -> {stopReason, usage}; meanwhile session/update notifications stream
                                                      (images: [{name, mime, data: base64}], read by the vision model)
+  session/team      {sessionId, request, mode?}    -> {status}: the job runs in XENIO's War Room (app/code/team.py)
   session/cancel    {sessionId}                    -> stops the running turn (also as a notification)
   session/set_model {sessionId, model}             -> switched only after the model passed a real tool-call probe
   session/set_mode  {sessionId, mode}              -> default | accept_edits | plan | auto
@@ -218,6 +219,14 @@ class Engine:
                 raise P.RpcError(P.INVALID_PARAMS, f"not switched: {exc}") from None
             agent.fallbacks = [m for m in self.fallbacks if m != params["model"]]
             return {"model": params["model"], "probeSeconds": seconds}
+        if method == "session/team":  # Milestone 7: the job goes to XENIO's War Room; progress streams as session/update
+            from app.code import team as team_mod
+
+            mode = params.get("mode") or ""
+            if mode not in team_mod.MODES:
+                raise P.RpcError(P.INVALID_PARAMS, "mode must be change, plan, explain, review or test")
+            status = await team_mod.run_job(agent, params["request"], mode, data_dir=self.store.folder.parents[1])
+            return {"status": status}
         if method == "session/command":
             return await self._command(agent, params["text"])
         if method == "session/checkpoints":
@@ -245,7 +254,7 @@ BUILT_IN_COMMANDS = {
     "/model": "choose the model (checked with a real tool call first)", "/mode": "Manual · Accept edits · Plan · Auto",
     "/clear": "start a new session", "/resume": "carry on an earlier session", "/rewind": "go back to before a message",
     "/compact": "summarise the conversation to free context", "/cost": "tokens used this session", "/init": "write XENIO.md for this project",
-    "/agents": "the helpers XENIO can hand tasks to", "/skills": "skills XENIO can load", "/mcp": "MCP servers and their tools",
+    "/agents": "the helpers XENIO can hand tasks to", "/team": "hand a job to XENIO's War Room; get one diff back", "/skills": "skills XENIO can load", "/mcp": "MCP servers and their tools",
     "/hooks": "your hooks", "/memory": "the notes XENIO read (XENIO.md…)", "/todos": "the to-do list", "/permissions": "mode, rules, what you allowed",
 }
 

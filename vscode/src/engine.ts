@@ -118,6 +118,20 @@ export class Engine {
     }
   }
 
+  /** Milestone 7: the job goes to XENIO's War Room; its progress arrives as session/update events. */
+  async team(request: string, mode = ""): Promise<any> {
+    if (!this.sessionId) await this.newSession(vscode.workspace.getConfiguration("xenio").get("mode") || undefined,
+                                              vscode.workspace.getConfiguration("xenio").get("model") || undefined);
+    this.working = true;
+    try {
+      const params: any = { sessionId: this.sessionId, request };
+      if (mode) params.mode = mode;
+      return await this.rpc!.request("session/team", params);
+    } finally {
+      this.working = false;
+    }
+  }
+
   async stop(): Promise<void> {
     if (this.sessionId && this.rpc) await this.rpc.request("session/cancel", { sessionId: this.sessionId }, 10000).catch(() => undefined);
   }
