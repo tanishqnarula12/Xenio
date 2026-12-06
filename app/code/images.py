@@ -67,7 +67,7 @@ def shrink(image: Attached, max_edge: int = MAX_EDGE) -> Attached:
         return Attached(image.name, "image/png", out.read_bytes())
 
 
-def describe(image: Attached, provider=None) -> tuple[str, float]:
+def describe(image: Attached, provider=None, prompt: str = PROMPT) -> tuple[str, float]:
     """The vision model's reading of the image, and how long it took."""
     from app.vision.capture import CapturedImage
 
@@ -81,7 +81,7 @@ def describe(image: Attached, provider=None) -> tuple[str, float]:
         provider = create_provider(settings.hermes.vision.env())
     started = time.monotonic()
     answer = provider.analyze(CapturedImage(data=image.data, width=0, height=0, source="attachment", source_size=(0, 0), mime=image.mime),
-                              PROMPT, timeout=90.0)
+                              prompt, timeout=90.0)
     return str(getattr(answer, "text", answer)).strip(), round(time.monotonic() - started, 1)
 
 

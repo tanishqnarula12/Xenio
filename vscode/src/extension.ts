@@ -2,6 +2,7 @@
  * XENIO Code for VS Code. One engine per workspace (`xenio code --stdio`), the chat panel in the sidebar, real diffs for
  * every change, the status bar, and commands: Cmd+Esc opens the chat, Cmd+Shift+Esc asks about your selection.
  */
+import * as fs from "fs";
 import * as vscode from "vscode";
 import { Engine, findLauncher } from "./engine";
 import { PROPOSED_SCHEME, ProposedContent } from "./editor";
@@ -39,7 +40,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       return null;
     }
     engine = new Engine(root, launcher, {
-      update: (update) => panel.post({ type: "update", update }),
+      update: (update) => panel.post({ type: "update", update: withPicture(update) }),
       permission: (ask) => panel.permission(ask),
       stopped: (why) => { panel.post({ type: "system", text: why }); showStatus(); },
     }, log);
@@ -127,4 +128,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
 export function deactivate(): void {
   engine?.dispose();
   engine = null;
+}
+
+/** A Screenshot's PNG, read here and sent to the panel as data (the panel loads nothing from disk or the network). Only
+ *  XENIO Code's own previews folder, and at most 6 MB. */
+function withPicture(update: any): any {
+  if (update?.kind !== "image_preview" || typeof update.path !== "string" || !update.path.includes("/xenio-code-previews/")) return update;
+  try {
+    const data = fs.readFileSync(update.path);
+    return data.length <= 6 * 1024 * 1024 ? { ...update, data: data.toString("base64") } : update;
+  } catch {
+    return update;
+  }
 }

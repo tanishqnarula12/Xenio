@@ -203,37 +203,44 @@
 .pending-approvals { display: grid; gap: var(--s-3); margin-bottom: var(--s-4); }
 
 .composer { display: grid; gap: var(--s-2); margin-top: var(--s-4); width: 100%; max-width: 760px; margin-inline: auto; }
-.composer__row { position: relative; isolation: isolate; display: flex; align-items: flex-end; gap: var(--s-2); background: var(--surface-2); border-radius: 14px; padding: 6px 6px 6px var(--s-3); transition: box-shadow .35s var(--ease-out); }
+/* the message box (2026-12-06 redesign): the words on top, its tools in a row inside it, as in Claude's apps */
+.composer__row { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 4px; background: var(--surface-2);
+  border: 1px solid var(--hairline); border-radius: 18px; padding: 10px 8px 8px 14px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04), 0 10px 30px -18px rgba(0,0,0,.7);
+  transition: border-color .25s var(--ease-out), box-shadow .25s var(--ease-out); }
+.composer__row:focus-within { border-color: color-mix(in oklab, var(--xenon) 45%, var(--hairline));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05), 0 0 0 3px color-mix(in oklab, var(--xenon) 12%, transparent), 0 10px 30px -18px rgba(0,0,0,.7); }
+.composer__tools { display: flex; align-items: center; gap: 2px; margin-left: -6px; min-width: 0; }
+.composer__grow { flex: 1; }
+.composer__tool { width: 32px; height: 32px; border-radius: 9px; color: var(--ink-3); }
+.composer__tool:hover:not(:disabled) { color: var(--ink); background: var(--surface-3); }
 /* a slow, living light inside the bar: it brightens while you type and while XENIO works */
-.composer__aurora { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; opacity: .5; transition: opacity .4s var(--ease-out); }
+.composer__aurora { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .4s var(--ease-out); }
 .composer__aurora::before { content: ""; position: absolute; inset: -60% -25%;
   background: radial-gradient(38% 60% at 18% 55%, rgba(169,200,255,.20), transparent 70%), radial-gradient(34% 55% at 78% 45%, rgba(127,178,245,.15), transparent 70%), radial-gradient(28% 50% at 50% 70%, rgba(190,160,255,.10), transparent 70%); }
 /* the glow under the bar */
 .composer__row::after { content: ""; position: absolute; left: 12%; right: 12%; bottom: -12px; height: 22px; z-index: -2; border-radius: 50%; background: radial-gradient(50% 100% at 50% 0, rgba(169,200,255,.32), transparent 75%); filter: blur(10px); opacity: 0; transition: opacity .45s var(--ease-out); pointer-events: none; }
-.composer__row:focus-within::after, .composer[data-busy] .composer__row::after { opacity: .9; }
-.composer[data-typing] .composer__aurora, .composer[data-busy] .composer__aurora { opacity: .95; }
-.composer__spark { flex: none; align-self: center; color: var(--xenon); opacity: .7; transition: opacity .3s, transform .4s var(--ease-out); }
-.composer[data-typing] .composer__spark { opacity: 1; transform: rotate(12deg) scale(1.08); }
-.send-btn[data-ready]:not(:disabled) { box-shadow: 0 0 0 3px rgba(169,200,255,.16), 0 0 18px -2px rgba(169,200,255,.55); }
+.composer[data-busy] .composer__row::after { opacity: .6; }
+.composer[data-busy] .composer__aurora { opacity: .6; }
+.send-btn:not([data-ready]) { background: var(--surface-3); color: var(--ink-3); }
 /* what XENIO is doing right now, with the label crossing over when it changes */
 .working { position: relative; display: grid; margin: 0 0 var(--s-2); min-height: 1.4em; font-size: var(--t-meta); color: var(--ink-2); }
 .working__label { grid-area: 1 / 1; display: inline-flex; align-items: baseline; gap: 2px; }
 .working__dots { display: inline-flex; gap: 3px; margin-left: 4px; }
 .working__dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .3; display: inline-block; }
 .working__label--out { opacity: 0; }
-.composer__row:focus-within { outline: 2px solid var(--xenon); outline-offset: 0; }
 .composer textarea {
-  flex: 1; min-width: 0; resize: none; border: 0; background: transparent; padding: 7px 0; min-height: 34px; max-height: 160px;
-  field-sizing: content; line-height: 1.4;
+  width: 100%; min-width: 0; resize: none; border: 0; background: transparent; padding: 2px 6px 6px 0; min-height: 26px; max-height: 200px;
+  field-sizing: content; line-height: 1.45; font-size: 0.9375rem; color: var(--ink);
 }
 .composer textarea:focus-visible { outline: none; }
 .send-btn {
-  width: 34px; height: 34px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; flex: none;
+  width: 32px; height: 32px; border-radius: 50%; margin-left: 4px; border: 0; display: grid; place-items: center; cursor: pointer; flex: none;
   background: var(--xenon); color: var(--ink-inverse); transition: transform var(--d-fast) var(--ease-out), opacity var(--d-fast);
 }
 .send-btn:active:not(:disabled) { transform: scale(0.92); }
 .send-btn:disabled { opacity: 0.35; cursor: not-allowed; }
-.composer__foot { display: flex; align-items: center; gap: 6px; }
+.composer__foot { display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 0.75rem; color: var(--ink-3); }
 .composer__hint { color: var(--attention); }
 .voice-error { background: var(--attention-wash); color: var(--ink); border-radius: var(--r-control); padding: var(--s-2) var(--s-3); font-size: var(--t-meta); }
 
@@ -1780,8 +1787,9 @@ details[open].lesson-check summary::before { transform: rotate(90deg); }
 .mt-brief .mt-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
 /* the model picker under the chat box */
-.composer__footrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.composer__footrow .composer__foot { flex: 1; min-width: 0; }
-.model-pick { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-faint, #aaa); }
-.model-pick select { font: inherit; font-size: 12px; max-width: 260px; background: transparent; color: inherit; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 2px 6px; }
-.model-pick select:hover, .model-pick select:focus-visible { color: var(--ink, #eee); border-color: var(--xenon); }
+/* the model, a quiet chip in the message box's tools */
+.model-pick { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding-left: 6px; border-radius: 9px; font-size: 12px; color: var(--ink-3); }
+.model-pick:hover { color: var(--ink); background: var(--surface-3); }
+.model-pick select { font: inherit; font-size: 12px; min-width: 0; max-width: 220px; height: 28px; text-overflow: ellipsis; background: transparent; color: inherit; border: 0; border-radius: 9px; padding: 0 4px; cursor: pointer; }
+.qc .model-pick select { max-width: 150px; }
+.model-pick select:focus-visible { outline: 2px solid var(--xenon); outline-offset: 1px; }

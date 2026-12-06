@@ -126,6 +126,10 @@ export class ChatPanel implements vscode.WebviewViewProvider {
       case "link":
         if (/^https?:\/\//.test(String(m.href))) await vscode.env.openExternal(vscode.Uri.parse(m.href));
         return;
+      case "openImage":  // a Screenshot, full size in VS Code's image viewer
+        if (typeof m.path === "string" && m.path.includes("/xenio-code-previews/") && m.path.endsWith(".png"))
+          await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(m.path), { preview: true });
+        return;
       case "open":
         if (m.path) await vscode.window.showTextDocument(vscode.Uri.file(path.isAbsolute(m.path) ? m.path : path.join(this.root, m.path)), { preview: true });
         return;

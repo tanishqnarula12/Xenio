@@ -364,3 +364,19 @@ def files_for_completion(root: Path, limit: int = 5000) -> list[str]:
 
 __all__ = ["mode_picker", "welcome", "tool_title", "summarize", "change_preview", "numbered_diff", "question", "picker", "working", "shortcuts",
            "todo_text", "mentions", "files_for_completion", "mode_label", "first_name", "ago", "ACCENT"]
+
+
+def inline_image(path: str, width_cells: int = 60) -> str:
+    """The picture itself, for terminals that draw images (iTerm2, WezTerm: the iTerm2 protocol). Empty elsewhere."""
+    import base64
+    import os
+
+    if os.environ.get("TERM_PROGRAM") not in ("iTerm.app", "WezTerm") or not path:
+        return ""
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        return ""
+    if len(data) > 6 * 1024 * 1024:
+        return ""
+    return f"\033]1337;File=inline=1;width={width_cells};preserveAspectRatio=1:{base64.b64encode(data).decode()}\a\n"

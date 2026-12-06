@@ -140,6 +140,8 @@ class Permissions:
         if kind == "web":  # reading the public web: a search is free; a page asks once per site, except in Auto
             if tool == "WebSearch" or self.rules.allows(tool, target) or (tool, target) in self.always or self.mode == "auto":
                 return Verdict("allow")
+            if tool == "Screenshot":
+                return Verdict("ask", summary="open your pages in a headless browser and look at them (screenshots)")
             return Verdict("ask", summary=f"read pages from {target.removeprefix('domain:')}")
         if kind == "mcp":  # another program's tool: asked about unless a rule allows it; never in plan mode
             if self.mode == "plan":

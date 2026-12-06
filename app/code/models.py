@@ -35,6 +35,7 @@ class Reply:
     tool_calls: list[dict] = field(default_factory=list)   # [{"id", "name", "arguments" (str)}]
     finish: str = ""
     usage: dict = field(default_factory=dict)
+    reasoning_chars: int = 0  # how much the model thought before answering (its reasoning stream), in characters
     seconds: float = 0.0
 
 
@@ -72,7 +73,7 @@ class OpenAICompatible:
         self._open = opener or _open
 
     def stream(self, messages: list[dict], tools: list[dict], on_text=None, cancelled: threading.Event | None = None,
-               max_tokens: int = 8000, temperature: float = 0.2) -> Reply:
+               max_tokens: int = 8000, temperature: float = 0.2, on_reasoning=None) -> Reply:
         if not self._key:
             raise ModelError(f"no API key for {self.provider}" + (": set OPENROUTER_API_KEY or add it to the Keychain as 'openrouter'"
                                                                  if self.provider == "openrouter" else ""), "auth")
@@ -108,6 +109,11 @@ class OpenAICompatible:
                         out.usage = chunk["usage"]
                     for choice in chunk.get("choices") or []:
                         delta = choice.get("delta") or {}
+                        thought = delta.get("reasoning") or delta.get("reasoning_content")
+                        if thought and isinstance(thought, str):
+                            out.reasoning_chars += len(thought)
+                            if on_reasoning is not None:
+                                on_reasoning(thought)  # how much it thinks (counted, shown as tokens); the words are not kept
                         piece = delta.get("content")
                         if piece:
                             out.content += piece

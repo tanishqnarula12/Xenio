@@ -5,7 +5,20 @@
   const log = document.getElementById("log");
   const composer = document.getElementById("composer");
   const state = { working: false, mode: "default", model: "", modes: [], context: 0, window: 100000, started: 0, current: null, cards: {},
-                  commands: null, images: [], slash: null };
+                  commands: null, images: [], slash: null, out: 0, live: 0, base: null, completion: 0 };
+  // ---- the working line: "✻ Thinking… (12s · ↓ 1.2k tokens)", as in Claude Code ------------------------------------------
+  const busy = document.createElement("div"); busy.id = "busy"; busy.hidden = true;
+  composer.parentNode.insertBefore(busy, composer);
+  const SPIN = "✻✼✽✾✿❀✿✾✽✼";
+  const fmt = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n));
+  function drawBusy() {
+    busy.hidden = !state.working;
+    if (!state.working) return;
+    const secs = Math.floor((Date.now() - state.started) / 1000);
+    const tokens = state.out + Math.floor(state.live / 4);
+    busy.textContent = `${SPIN[Math.floor(Date.now() / 125) % 10]} ${state.live && !state.current ? "Thinking" : "Working"}… (${secs}s${tokens ? ` · ↓ ${fmt(tokens)} tokens` : ""} · esc to stop)`;
+  }
+  setInterval(drawBusy, 125);
   const VERB = { Edit: "Update", MultiEdit: "Update", Grep: "Search", Glob: "Find", TodoWrite: "Update Todos", BashOutput: "Output", KillShell: "Stop" };
 
   // ---- small helpers ---------------------------------------------------------------------------------------------------
@@ -51,6 +64,8 @@
   }
 
   function onUpdate(u) {
+    if (u.kind === "thinking") { state.live += u.chars || 0; return; }
+    if (u.kind === "text") state.live += (u.text || "").length;
     if (u.kind === "text") {
       const s = textStep();
       s.buf += u.text;
@@ -61,7 +76,7 @@
     state.current = null;
     if (u.kind === "thought") {
       const s = step("thought");
-      s.body.appendChild(el("span", "muted", `Thought for ${Math.max(1, Math.round(u.seconds || 0))}s`));
+      s.body.appendChild(el("span", "muted", `Thought for ${Math.max(1, Math.round(u.seconds || 0))}s` + (u.tokens ? ` · ${fmt(u.tokens)} tokens` : "")));
     } else if (u.kind === "tool_start") {
       if (u.agent) {
         const parent = state.cards["task:" + u.agent];
@@ -150,10 +165,28 @@
       head.appendChild(el("span", "", u.name));
       s.body.appendChild(head);
       state.cards["image:" + u.name] = s;
+    } else if (u.kind === "image_preview") {  // a Screenshot XENIO took of a page it built
+      const s = step("tool");
+      s.row.classList.add("ok");
+      const head = el("div", "head");
+      head.appendChild(el("b", "", "Screenshot "));
+      head.appendChild(el("span", "muted", `${u.target || ""} · ${u.width}×${u.height}`));
+      s.body.appendChild(head);
+      if (u.data) {
+        const img = el("img", "shot");
+        img.src = "data:image/png;base64," + u.data;
+        img.alt = `Screenshot of ${u.target || "the page"}`;
+        img.title = "Click to open it full size";
+        img.onclick = () => vscode.postMessage({ type: "openImage", path: u.path });
+        s.body.appendChild(img);
+      } else s.body.appendChild(el("div", "muted", u.path || ""));
     } else if (u.kind === "image_read") {
       const s = state.cards["image:" + u.name];
       if (s) { s.row.classList.remove("running"); s.row.classList.add("ok"); s.body.appendChild(el("div", "sum", `Read the image · ${Math.round(u.seconds || 0)}s`)); }
     } else if (u.kind === "usage") {
+      const done = (u.usage && u.usage.completion_tokens) || 0;
+      if (state.base === null) state.base = state.completion;  // what was written before this turn
+      state.completion = done; state.out = Math.max(0, done - state.base); state.live = 0;
       state.context = u.context || state.context;
       state.window = u.window || state.window;
       drawComposer();
@@ -296,7 +329,8 @@
     const slash = el("button", "icon", "/"); slash.title = "Commands";
     slash.onclick = (e) => { e.stopPropagation(); input.value = "/"; input.focus(); slashUpdate(); };
     const used = Math.min(1, (state.context || 0) / (state.window || 100000));
-    const ring = el("span", "ring"); ring.title = `~${Math.round(used * 100)}% of the context used`;
+    const ring = el("button", "ring"); ring.title = `~${Math.round(used * 100)}% of the context used · click to summarise (/compact)`;
+    ring.onclick = () => vscode.postMessage({ type: "send", text: "/compact", images: [] });
     ring.style.setProperty("--p", `${Math.round(used * 360)}deg`);
     const model = el("button", "chip", (state.model || "model").replace(/^(nabh|openrouter):/, "")); model.title = "Choose the model";
     model.onclick = () => vscode.postMessage({ type: "command", command: "xenio.pickModel" });
@@ -342,7 +376,8 @@
   });
   function send() {
     const text = input.value.trim();
-    if ((!text && !state.images.length) || state.working) return;
+    const anytime = /^\/(compact|cost|context)\b/.test(text);  // these work while XENIO works (/compact: before its next step)
+    if ((!text && !state.images.length) || (state.working && !anytime)) return;
     const images = state.images.map(({ name, mime, data }) => ({ name, mime, data }));
     input.value = "";
     input.style.height = "auto";
@@ -443,7 +478,11 @@
       log.scrollTop = log.scrollHeight;
     } else if (m.type === "permission") permission(m);
     else if (m.type === "permissionDone") permissionDone(m);
-    else if (m.type === "status") { Object.assign(state, { working: m.working, mode: m.mode || state.mode, model: m.model, modes: m.modes || state.modes }); drawComposer(); }
+    else if (m.type === "status") {
+      if (m.working && !state.working) Object.assign(state, { started: Date.now(), out: 0, live: 0, base: null });
+      Object.assign(state, { working: m.working, mode: m.mode || state.mode, model: m.model, modes: m.modes || state.modes });
+      drawBusy(); drawComposer();
+    }
     else if (m.type === "done") { state.current = null; if (m.stopReason === "cancelled") { const s = step("error"); s.body.appendChild(el("div", "muted", "Interrupted · tell XENIO what to do instead")); } }
     else if (m.type === "error") { const s = step("error"); s.body.appendChild(el("div", "muted", m.text)); }
     else if (m.type === "system") {

@@ -1,5 +1,5 @@
 import { ModelPicker } from "./ModelPicker";
-import { ArrowUp, Check, Copy, FileText, Mic, MicOff, Paperclip, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, Check, Copy, FileText, Mic, MicOff, Paperclip, Square, Volume2, VolumeX, X } from "lucide-react";
 import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Message, ToolActivity, UploadedFile } from "../api/types";
@@ -301,37 +301,39 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
       {hint && <p className="meta composer__hint" id="composer-hint">{hint}</p>}
       <div className="composer__row" data-nudge={nudge ? "" : undefined}>
         <span className="composer__aurora" aria-hidden="true" />
-        <Sparkles className="composer__spark" size={16} aria-hidden="true" />
         <label htmlFor="composer-input" className="sr-only">Message XENIO</label>
         <textarea id="composer-input" ref={input} rows={1} value={text} placeholder="Ask or tell XENIO…"
           onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste} maxLength={4000}
           aria-describedby={hint ? "composer-hint" : undefined} />
-        <input ref={picker} type="file" multiple hidden aria-label="Add files" onChange={onPick} />
-        <button type="button" className="icon-btn" onClick={() => picker.current?.click()} aria-label="Add files" title="Add files: PDFs, documents, photos, code"><Paperclip size={18} aria-hidden="true" /></button>
-        {speaking ? (
-          <button type="button" className="icon-btn" onClick={() => app.stopSpeaking()} aria-label="Stop speaking" title="Stop speaking">
-            <VolumeX size={18} aria-hidden="true" />
-          </button>
-        ) : (
-          <button type="button" className={`icon-btn ${listening ? "icon-btn--active" : ""}`}
-            onClick={() => void app.toggleListening()} aria-pressed={listening}
-            disabled={!sttReady || transcribing || (!connected && !listening)}
-            aria-label={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO" : "Voice input is not set up"}
-            title={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO" : "Voice input is not set up in XENIO"}>
-            {listening ? <MicOff size={18} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
-          </button>
-        )}
-        {busy ? (
-          <button type="button" className="icon-btn icon-btn--stop" onClick={() => void app.cancel()} aria-label="Stop XENIO" title="Stop XENIO">
-            <Square size={16} aria-hidden="true" />
-          </button>
-        ) : (
-          <button type="submit" className="send-btn" data-ready={text.trim() || files.length ? "" : undefined} disabled={(!text.trim() && !files.length) || uploading.length > 0 || sending || !connected || paused} aria-label="Send">
-            <ArrowUp size={18} aria-hidden="true" />
-          </button>
-        )}
+        <div className="composer__tools">
+          <input ref={picker} type="file" multiple hidden aria-label="Add files" onChange={onPick} />
+          <button type="button" className="icon-btn composer__tool" onClick={() => picker.current?.click()} aria-label="Add files" title="Add files: PDFs, documents, photos, code"><Paperclip size={17} aria-hidden="true" /></button>
+          <ModelPicker />
+          <span className="composer__grow" />
+          {speaking ? (
+            <button type="button" className="icon-btn composer__tool" onClick={() => app.stopSpeaking()} aria-label="Stop speaking" title="Stop speaking">
+              <VolumeX size={17} aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className={`icon-btn composer__tool ${listening ? "icon-btn--active" : ""}`}
+              onClick={() => void app.toggleListening()} aria-pressed={listening}
+              disabled={!sttReady || transcribing || (!connected && !listening)}
+              aria-label={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO" : "Voice input is not set up"}
+              title={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO" : "Voice input is not set up in XENIO"}>
+              {listening ? <MicOff size={17} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+            </button>
+          )}
+          {busy ? (
+            <button type="button" className="icon-btn icon-btn--stop" onClick={() => void app.cancel()} aria-label="Stop XENIO" title="Stop XENIO">
+              <Square size={14} aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="submit" className="send-btn" data-ready={text.trim() || files.length ? "" : undefined} disabled={(!text.trim() && !files.length) || uploading.length > 0 || sending || !connected || paused} aria-label="Send">
+              <ArrowUp size={17} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
-      <div className="composer__footrow"><ModelPicker />
       <p className="meta composer__foot">
         {listening ? "Listening… stop talking to send, or press the microphone again."
           : transcribing ? "Turning your words into text…"
@@ -339,7 +341,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
           : idleHint ? idleHint
           : wakePhrase ? <>Say <strong>“{wakePhrase}”</strong> or press the microphone to talk{speakReplies ? " \u00b7 replies are spoken" : ""}</>
           : speakReplies ? <><Volume2 size={13} aria-hidden="true" /> Replies are spoken aloud</> : "Enter to send, Shift+Enter for a new line"}
-      </p></div>
+      </p>
     </form>
     </>
   );

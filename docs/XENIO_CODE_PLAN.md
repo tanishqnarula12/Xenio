@@ -321,3 +321,18 @@ from `vscode/xenio-code.vsix`. The user's brief: "the code extension of Claude i
   - A big skill's file list puts its guides and text files first and counts its assets by folder. A file over 20k characters says where to read on.
   - Live run: a GSAP task loaded `xenio-frontend` on its own, then read `gsap/gsap-scrolltrigger` and `emil/animate` from it, and wrote matchMedia and reduced-motion code.
   - The `xenio-frontend` skill (a separate repo, `../xenio-frontend-skills`) bundles Taste Skill, Emil Kowalski's skills and GSAP's skills (all MIT, with credits) behind one router `SKILL.md`. `sources.json` and `scripts/sync.py` add more packs later.
+- 2026-12-06, **harness fixes from a real session** (a landing page with the design skill: 105 steps in one turn, no page written, 2.5M prompt tokens):
+  - **Compaction never ran.** It only cut at the user's messages, and a long turn has one; `/compact` said "nothing to summarise".
+    - Now, as in Claude Code: above 70% of the budget, old tool results are cleared to their first 400 characters (the latest 6 stay whole).
+    - If that is not enough, the model summarises the work so far, with XENIO's own record of files, commands and notes underneath. Inside a long turn, the summary goes into the request and the last 3 steps stay whole.
+    - `/compact` during a turn runs before the next step. The panel accepts `/compact`, `/cost` and `/context` while working, and its context ring compacts on click.
+  - **Token burn.** One Read sends at most 24k characters (a guide had sent 74k); cleared results keep later calls small.
+  - **Hallucinated causes.**
+    - A push failed in the sandbox (network off) and the model blamed the user's internet. Failed commands now carry a plain note: network off by default (use network=true), and no logins inside the sandbox, so give the user the command.
+    - The prompt now says: facts only from tools; have a first version written early; skills' references only as needed.
+  - **Thinking tokens shown.** The model's `reasoning` stream is counted live: "↓ N tokens" in the terminal and a working line in the panel. "Thought for 4s · 312 tokens"; `/cost` shows thinking tokens. The terminal counter now shows this turn's output, not the session's prompt total.
+  - **UI.** In the quick chat, the model picker squeezed the hint into a one-word column and pushed the chat box up. The message box was redesigned: text on top, tools (attach, model, mic, send) inside it, the hint on a quiet line below.
+  - **Cut-off replies.** A reply that hits the output limit (8,000 tokens, thinking included) lost its Write call, and the turn ended on "I'll replace the placeholder…". Cut-offs are now caught, and the model writes in parts. The limit is now 12k, then 24k after a cut-off.
+  - **Screenshot tool.** It renders a project page or a localhost server in a headless Chromium inside the sandbox and saves a PNG. The vision model describes it (prompted for clipped text, overlap, contrast and overflow), and the image shows in the panel (click for full size; the terminal draws it inline in iTerm2/WezTerm).
+    - Live: XENIO took desktop, tablet and mobile shots on its own.
+    - The first vision prompt missed a clipped "FRESH" badge; the sharper prompt caught it in both tests.

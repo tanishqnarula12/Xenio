@@ -71,6 +71,7 @@ class Tui:
         self._started = 0.0
         self._verb = "Thinking"
         self._tokens = 0
+        self._live_chars = self._out_tokens = self._turn_base = 0
         self._last_ctrl_c = 0.0
         self.prefill = ""  # put back in the input after /rewind, to edit and send again
         self.pasted: dict[str, object] = {}  # "[Image #1]" -> images.Attached, from Ctrl+V
@@ -225,6 +226,8 @@ class Tui:
         pictures = [] if job is not None else self.attached_images(text)
         message = text if job is not None else await self.with_mentions(text)
         self._buf, self._started, self._tokens = "", time.monotonic(), 0
+        self._live_chars, self._out_tokens = 0, 0
+        self._turn_base = int((getattr(self.agent, "session", None) and self.agent.session.usage or {}).get("completion_tokens", 0))
         self._verb = random.choice(render.VERBS)
         reason = "cancelled"
         async with self.io.keys() as keys:
@@ -265,10 +268,36 @@ class Tui:
         kind = ev.get("kind")
         if kind == "text":
             self._buf += ev["text"]
+            self._live_chars += len(ev["text"])
+            self._tokens = self._out_tokens + self._live_chars // 4
             return
-        if kind == "usage":
+        if kind == "thinking":  # its reasoning, counted live (the ↓ tokens of the working line, as in Claude Code)
+            self._live_chars += int(ev.get("chars") or 0)
+            self._tokens = self._out_tokens + self._live_chars // 4
+            return
+        if kind == "usage":  # the real count at the end of each step: what it wrote this turn, thinking included
             u = ev.get("usage") or {}
-            self._tokens = int(u.get("completion_tokens", 0)) + int(u.get("prompt_tokens", 0))
+            self._out_tokens = max(0, int(u.get("completion_tokens", 0)) - self._turn_base)
+            self._live_chars = 0
+            self._tokens = self._out_tokens
+            return
+        if kind == "image_preview":  # a Screenshot: the file, and the picture itself where the terminal can draw one
+            self._commit()
+            self.console.print(Text(f"  ⎿  Screenshot of {ev.get('target', '')} · {ev.get('width')}×{ev.get('height')}: ", style="dim")
+                               + Text(str(ev.get("path", "")), style=f"link file://{ev.get('path', '')}"))
+            inline = render.inline_image(str(ev.get("path", "")))
+            if inline:
+                was_live = self._live is not None
+                self._stop_live()  # the spinner redraws over raw output: pause it while the picture is written
+                self.console.file.write(inline)
+                self.console.file.flush()
+                if was_live:
+                    self._start_live()
+            return
+        if kind == "thought":
+            self._commit()
+            n = int(ev.get("tokens") or 0)
+            self.console.print(Text(f"∴ Thought for {max(1, round(ev.get('seconds') or 0))}s" + (f" · {n:,} tokens" if n else ""), style="dim italic"))
             return
         self._commit()
         p = self.console.print
@@ -326,7 +355,8 @@ class Tui:
             p(Text("⏺ ", style="#86efac") + Text("Update Todos", style="bold"))
             p(render.todo_text(ev["todos"]))
         elif kind == "compacted":
-            p(Text(f"  ⎿  Conversation summarised: ~{ev['before_tokens']:,} → ~{ev['after_tokens']:,} tokens", style="dim"))
+            how = "Old tool results cleared" if ev.get("how") == "cleared" else "Conversation summarised"
+            p(Text(f"  ⎿  {how}: ~{ev['before_tokens']:,} → ~{ev['after_tokens']:,} tokens", style="dim"))
         elif kind == "model_switched":
             p(Text(f"  ⎿  The model was refused ({ev.get('why', '')[:80]}); switched to {ev['model']}", style="yellow"))
         elif kind == "error":
@@ -555,7 +585,7 @@ class Tui:
             self.agent = self._make(self.store.new(self.cwd, a.session.model, a.permissions.mode))
             say(f"  ⎿  New session {self.agent.session.id}", "dim")
         elif name == "/compact":
-            say("  ⎿  Summarised" if a.compact() else "  ⎿  Nothing to summarise yet", "dim")
+            say("  ⎿  Summarised" if await a.acompact() else "  ⎿  Nothing to summarise yet", "dim")
         elif name == "/cost":
             u = a.session.usage
             cached = u.get("cached_tokens", 0)

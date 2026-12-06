@@ -267,11 +267,15 @@ async def _command_impl(agent: Agent, text: str) -> dict:
     name, _, arg = text.strip().partition(" ")
     a = agent
     if name == "/compact":
-        return {"reply": "Summarised the conversation." if a.compact() else "Nothing to summarise yet."}
+        busy = a._turn_running
+        done = await a.acompact()
+        return {"reply": ("XENIO will summarise before its next step." if busy else "Summarised the conversation.") if done
+                else "Nothing to summarise yet."}
     if name == "/cost":
         u = a.session.usage
         return {"reply": f"{u.get('prompt_tokens', 0):,} tokens in ({u.get('cached_tokens', 0):,} from the cache), "
-                         f"{u.get('completion_tokens', 0):,} out this session · ~{a.estimate_tokens():,} in the conversation now"}
+                         f"{u.get('completion_tokens', 0):,} out this session ({u.get('reasoning_tokens', 0):,} of them thinking) · "
+                         f"~{a.estimate_tokens():,} in the conversation now"}
     if name == "/init":
         return {"prompt": INIT_PROMPT}
     if name == "/agents":
