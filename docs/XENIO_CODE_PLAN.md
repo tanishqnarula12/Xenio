@@ -299,3 +299,17 @@ from `vscode/xenio-code.vsix`. The user's brief: "the code extension of Claude i
   - The door: XENIO writes `<data>/code/team/token.json` (0600; removed on stop). The token opens only the run routes (`TEAM_ROUTES` in app/ui/server.py): start, follow, diff, report, approve, cancel, apply. Not push or pull requests (403).
   - Measured live against a real scratch XENIO: subtract() + test in 50 s (planned 2 s, agent 16 s, tests passed, reviews), applied after the Approvals confirmation. An unconfirmed apply times out at 120 s with "Not applied".
   - Fixed: War Room commits no longer pick up `__pycache__`/`.pyc`/`.pytest_cache`/`.DS_Store`.
+- 2026-12-06, **M8 started**:
+  - Evals: `python -m app.code.evals run|compare` (app/code/evals.py), 8 tasks in evals/code/tasks, each with a hidden check and a reference solution; a test proves each check is fair.
+  - Baseline on nabh:deepseek-v4-pro: **8/8 passed**, median 16 s, 170k tokens, 6 failed tool calls (rename-function 3). At 100% the set can't show improvement, so harder tasks are needed next (long files, flaky tests, ambiguous asks, multi-step refactors).
+  - Release: extension 0.2.0 has XENIO's logo as the store icon, a store README, a CHANGELOG and the LICENSE; `xenio code --version`.
+  - Publishing needs the user's own Marketplace publisher and Open VSX namespace.
+- 2026-12-06, M8 continued:
+  - 8 hard tasks added (16 in all). The first hard run was 6/8, so the set now separates good from bad.
+  - The evals found 3 real problems, all fixed with tests:
+    - (1) Commands ran with HOME = the project, so macOS' python3 wrote `Library/Caches/com.apple.python/*.pyc` into the project. HOME is now a private per-project temp folder.
+    - (2) **Security:** an allow rule matched a whole chained command by prefix, so `Bash(npm test:*)` allowed `npm test && curl … | sh`. Now every part of a chain must be allowed, and substitutions never match a rule.
+    - (3) Auto mode judged a chain as a whole. It now judges it part by part, so `rm report.py && mkdir report` runs when you allowed that deletion.
+  - One task's spec was unclear (spaces around a duration) and was fixed; the failure was the task's fault, not the model's.
+  - `install.sh`: one-line install of the `xenio` command and the extension (VS Code, Cursor, Antigravity, Windsurf), with --upgrade, --no-editor and --uninstall. Tested in a throwaway HOME.
+  - vscode/PUBLISHING.md: the store steps that need the user's own accounts.

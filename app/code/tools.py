@@ -164,6 +164,25 @@ async def read(args: dict, ctx: ToolContext) -> str:
     return body + more
 
 
+def braces(pattern: str, limit: int = 64) -> list[str]:
+    """`**/*.{py,ts}` -> [`**/*.py`, `**/*.ts`] (nested braces too), as shells and Claude Code's Glob do. fnmatch has no braces:
+    the pattern matched nothing (seen in a real session, 2026-12-06)."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", pattern)
+    if not m:
+        return [pattern]
+    out: list[str] = []
+    for part in m.group(1).split(","):
+        out.extend(braces(pattern[:m.start()] + part + pattern[m.end():], limit))
+        if len(out) >= limit:
+            break
+    return list(dict.fromkeys(out))[:limit]
+
+
+def _glob_match(rel: str, name: str, pattern: str) -> bool:
+    return any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(name, p) or ("**/" in p and fnmatch.fnmatch(rel, p.replace("**/", "")))
+               for p in braces(pattern))
+
+
 async def glob(args: dict, ctx: ToolContext) -> str:
     base = ctx.inside(str(args.get("path") or "."))
     pattern = str(args["pattern"])
@@ -173,7 +192,7 @@ async def glob(args: dict, ctx: ToolContext) -> str:
         for name in filenames:
             full = Path(dirpath) / name
             rel = str(full.relative_to(base))
-            if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(name, pattern) or ("**/" in pattern and fnmatch.fnmatch(rel, pattern.replace("**/", ""))):
+            if _glob_match(rel, name, pattern):
                 found.append(full)
         if len(found) > 5000:
             break
@@ -200,7 +219,7 @@ async def grep(args: dict, ctx: ToolContext) -> str:
         if isinstance(dirnames, list):
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for name in filenames:
-            if only and not fnmatch.fnmatch(name, only):
+            if only and not any(fnmatch.fnmatch(name, p) for p in braces(only)):
                 continue
             full = Path(dirpath) / name
             try:
@@ -309,6 +328,15 @@ async def write(args: dict, ctx: ToolContext) -> str:
 # ---- run -------------------------------------------------------------------------------------------------------------
 
 
+def _command_env(root: Path) -> dict:
+    """The environment of a command XENIO Code runs. HOME is a private folder per project in the temp directory, never the
+    project itself: tools write caches under HOME (macOS' own python3 put Library/Caches/com.apple.python/*.pyc into the
+    project, seen in the evals 2026-12-06), and your real home stays unreadable to commands (the sandbox)."""
+    home = Path(tempfile.gettempdir()) / "xenio-code-home" / hashlib.sha1(str(root).encode()).hexdigest()[:12]
+    home.mkdir(parents=True, exist_ok=True)
+    return {"HOME": str(home), "TMPDIR": tempfile.gettempdir(), "PYTHONUNBUFFERED": "1"}
+
+
 _COMMIT = re.compile(r"(\bgit(?:\s+-[cC]\s+\S+)*\s+commit)(?=\s|$|;|&|\|)")
 
 
@@ -342,7 +370,7 @@ async def bash(args: dict, ctx: ToolContext) -> str:
     def go():
         return runner(["/bin/bash", "-c", command], ctx.root, [ctx.root, Path(tempfile.gettempdir())],
                       network=bool(args.get("network")), timeout=timeout, readable=sandbox.tool_roots("node", "npm", "python3", "uv", "git"),
-                      env={"HOME": str(ctx.root), "TMPDIR": tempfile.gettempdir(), "PYTHONUNBUFFERED": "1"}, on_start=on_start)
+                      env=_command_env(ctx.root), on_start=on_start)
     try:
         result = await asyncio.to_thread(go)
     except asyncio.CancelledError:
@@ -378,7 +406,7 @@ def _background(command: str, ctx: ToolContext) -> str:
     spawn = ctx.spawner or sandbox.spawn
     try:
         proc = spawn(["/bin/bash", "-c", command], ctx.root, [ctx.root, Path(tempfile.gettempdir())],
-                     readable=sandbox.tool_roots("node", "npm", "python3", "uv", "git"), env={"HOME": str(ctx.root), "TMPDIR": tempfile.gettempdir(), "PYTHONUNBUFFERED": "1"},
+                     readable=sandbox.tool_roots("node", "npm", "python3", "uv", "git"), env=_command_env(ctx.root),
                      log=log)
     except sandbox.SandboxUnavailable as exc:
         raise ToolError(str(exc)) from None

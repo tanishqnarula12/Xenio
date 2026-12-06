@@ -1,0 +1,1 @@
+{"prompt": "Running `python3 -m unittest` fails with KeyError: 'qty'. Find the cause and fix it so the tests pass, without changing the tests or the data file.", "category": "fix from an error", "timeout": 300}

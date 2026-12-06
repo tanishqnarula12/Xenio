@@ -1,0 +1,1 @@
+{"prompt": "Add a --lines flag to wc.py: with it, print only the number of lines of the file instead of the words. Keep the default behaviour as it is, and add a test for the new flag.", "category": "add a feature", "timeout": 300}

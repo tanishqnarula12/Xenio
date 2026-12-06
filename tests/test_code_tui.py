@@ -79,7 +79,7 @@ def test_the_welcome_box_greets_you_with_the_model_folder_tips_and_recent_sessio
     tui, console = make(tmp_path, root, [])
     asyncio.run(tui.run())
     out = screen(console)
-    assert "XENIO Code v0.1" in out and "Welcome back" in out and "███      ███" in out and "██████" in out and "nabh:main" in out
+    assert f"XENIO Code v{render.VERSION}" in out and "Welcome back" in out and "███      ███" in out and "██████" in out and "nabh:main" in out
     assert "Run /init to create a XENIO.md" in out and "fix the login page" in out and "/resume for more" in out
 
 

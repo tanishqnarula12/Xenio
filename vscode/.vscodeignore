@@ -4,3 +4,4 @@ node_modules/**
 tsconfig.json
 *.vsix
 out/**/*.map
+.gitignore

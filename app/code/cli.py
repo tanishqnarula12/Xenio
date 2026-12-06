@@ -49,6 +49,9 @@ def _quiet_logging(folder: Path) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="xenio code", description="XENIO Code: a coding agent in your terminal and editor.")
+    from app.code import __version__
+
+    p.add_argument("--version", action="version", version=f"XENIO Code {__version__}")
     p.add_argument("-p", "--print", dest="prompt", help="work on this request without the interactive UI, print the answer")
     p.add_argument("--output-format", choices=("text", "json", "stream-json"), default="text")
     p.add_argument("--model")

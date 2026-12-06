@@ -1,0 +1,1 @@
+{"prompt": "Implement parse_duration in duration.py exactly as its docstring says, with tests for the cases it lists.", "category": "implement edge cases from a spec", "timeout": 400, "level": "hard"}

@@ -1,0 +1,1 @@
+{"prompt": "The tests fail: page 2 of the pagination returns the wrong items. Fix the bug in pager.py so all tests pass.", "category": "fix a failing test", "timeout": 300}

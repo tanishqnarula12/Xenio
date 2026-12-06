@@ -56,3 +56,6 @@ native/build/
 /node_modules/
 # Design images saved from Figma runs
 /native/figma-plugin/*.png
+
+# XENIO Code eval runs: local, they hold paths from this Mac (evals/code/baseline-*.md is the committed summary)
+evals/code/results/

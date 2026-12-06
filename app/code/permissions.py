@@ -46,6 +46,17 @@ class Verdict:
     summary: str = ""       # what will happen, for the question to you
 
 
+_CHAIN = re.compile(r"\s*(?:&&|\|\||;|\||&|\n)\s*")
+
+
+def segments(command: str) -> list[str] | None:
+    """The simple commands in a chain (a && b; c | d). None when it has a substitution or a redirection we can't judge
+    part by part. Quoted separators split too: that only makes a rule match less, never more."""
+    if "$(" in command or "`" in command or "<(" in command or ">(" in command:
+        return None
+    return [p.strip() for p in _CHAIN.split(command) if p.strip()]
+
+
 @dataclass
 class Rules:
     allow: list[str] = field(default_factory=list)
@@ -65,10 +76,23 @@ class Rules:
         return fnmatch.fnmatch(target, pattern)
 
     def denies(self, tool: str, target: str) -> bool:
-        return any(self._matches(r, tool, target) for r in self.deny)
+        parts = [target] + (segments(target) or []) if tool == "Bash" else [target]
+        return any(self._matches(r, tool, part) for r in self.deny for part in parts)
 
     def allows(self, tool: str, target: str) -> bool:
-        return any(self._matches(r, tool, target) for r in self.allow)
+        """For Bash, every part of a chained command must be allowed on its own: `Bash(npm test:*)` allows `npm test -k x`,
+        never `npm test && curl … | sh`. A command with a substitution ($(…), `…`) matches only a rule for all of Bash."""
+        if tool != "Bash":
+            return any(self._matches(r, tool, target) for r in self.allow)
+        if any(self._whole_tool(r, tool) for r in self.allow):
+            return True
+        parts = segments(target)
+        return bool(parts) and all(any(self._matches(r, tool, part) for r in self.allow) for part in parts)
+
+    @staticmethod
+    def _whole_tool(rule: str, tool: str) -> bool:
+        m = _RULE.match(rule.strip())
+        return bool(m) and m.group(1).lower() == tool.lower() and (m.group(2) is None or m.group(2) in ("", "*"))
 
 
 class Permissions:
@@ -125,6 +149,8 @@ class Permissions:
             return Verdict("ask", summary=tool)
         if self.mode == "plan":
             return Verdict("deny", "plan mode is read-only: nothing is changed or run until you approve the plan")
+        if self.mode == "auto" and kind == "exec" and target and not self.rules.allows(tool, target) and self._auto_parts_ok(tool, target):
+            return Verdict("allow", "auto mode: each part allowed by your rules or lower-risk")
         if self.mode == "auto" and kind == "exec" and target and not self.rules.allows(tool, target):
             # Auto: XENIO's own risk rating decides. Lower-risk (reads, safe writes such as git commit or mkdir) runs; what
             # needs confirmation (push, install, delete) still asks; high risk (sudo, curl | sh) is blocked outright.
@@ -146,6 +172,22 @@ class Permissions:
         if decision.level == policy.RiskLevel.READ:
             return Verdict("allow")
         return Verdict("ask", summary=decision.summary or f"run: {target}")
+
+    def _auto_parts_ok(self, tool: str, target: str) -> bool:
+        """Auto mode, a chained command: fine when each part is allowed by a rule of yours or is lower-risk on its own
+        (`rm report.py && mkdir report` with `Bash(rm report.py)` allowed). Anything blocked anywhere: no."""
+        parts = segments(target) if tool == "Bash" else None
+        if not parts or len(parts) < 2 and not self.rules.allow:
+            return False
+        if policy.classify_command(target, self.paths, self.root).blocked:
+            return False
+        for part in parts:
+            if self.rules.allows(tool, part):
+                continue
+            d = policy.classify_command(part, self.paths, self.root)
+            if d.blocked or d.level > policy.RiskLevel.SAFE_WRITE:
+                return False
+        return True
 
     def remember(self, tool: str, target: str) -> None:
         """You said "yes, always" for this exact thing (this session only)."""

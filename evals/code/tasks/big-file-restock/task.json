@@ -1,0 +1,1 @@
+{"prompt": "Items whose stock is exactly at their reorder level are not flagged for restocking, but they should be. Fix it.", "category": "find a bug in a large file", "timeout": 400, "level": "hard"}

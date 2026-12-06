@@ -1,0 +1,1 @@
+{"prompt": "find_user in users.py is open to SQL injection. Fix it properly (parameters, not escaping by hand) and add a test that proves an injection attempt finds nobody.", "category": "fix a security bug", "timeout": 400, "level": "hard"}

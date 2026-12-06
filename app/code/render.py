@@ -19,12 +19,13 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from app.code import __version__ as VERSION
+
 ACCENT = "#a78bfa"       # XENIO violet
 ACCENT2 = "#7dd3fc"      # xenon blue
 _MATCH_LINE = re.compile(r"^.+?:\d+:")  # a Grep content line: path:line:text
 _MENTION = re.compile(r"(?<!\S)@([\w./\-]+[\w/])")
 MENTION_CHARS = 40_000
-VERSION = "0.1"
 # XENIO's X, in full blocks only: half blocks (▀▄) do not line up from row to row in every terminal font (seen on the
 # user's Mac: the X came out broken)
 # Seven rows, each stroke 3 wide stepping 1: the strokes overlap from row to row, so the X reads as two diagonals even in

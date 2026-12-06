@@ -1,0 +1,1 @@
+{"prompt": "Implement current_streak in habits.py: the number of consecutive days, ending today or yesterday, on which the habit was done. Read its docstring. Add tests.", "category": "implement from a spec", "timeout": 300}

@@ -1,0 +1,1 @@
+{"prompt": "slugify in slug.js gives bad slugs for titles with several spaces or punctuation (run `node test.js`). Fix it: lowercase, words joined by single hyphens, no leading or trailing hyphens, only a-z, 0-9 and hyphens.", "category": "fix a bug (JavaScript)", "timeout": 300}

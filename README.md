@@ -108,6 +108,28 @@ Built-in roles (planner, engineers, tester, reviewers, documentation) plus speci
 
 **Beyond code:** research and reports (Word, Excel, PowerPoint, checked when made), work on websites in your own Safari where you are already signed in, designs in Figma through XENIO's plugin, and any service you connect over MCP. Passwords go into a vault agents can use but never read. More in [WAR_ROOM.md](docs/WAR_ROOM.md).
 
+## XENIO Code
+
+Your coding agent, in the terminal and in your editor. XENIO's own coding loop, in the spirit of Claude Code. It reads your code, edits it as exact diffs, runs your tests in a sandbox, and tells you what changed and what it checked. Both pictures are real sessions (the model was deepseek-v4-pro on Nabh):
+
+<p align="center">
+  <img src="docs/media/xenio-code-terminal.png" alt="XENIO Code in the terminal: it finds the pagination bug, shows the diff, runs the tests and sums up" width="62%">
+  &nbsp;
+  <img src="docs/media/xenio-code-vscode.png" alt="XENIO Code in VS Code: each step in a timeline, edits accepted as diffs, the tests as IN/OUT, then a summary" width="30%">
+</p>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh    # or ./install.sh in a clone
+```
+
+You get `xenio code` in any project folder, and the extension in VS Code, Cursor, Antigravity or Windsurf (the X in the sidebar). It uses the model keys in XENIO's `.env`.
+
+- **Modes** (Shift+Tab): Manual, Accept edits, Plan and Auto. Diffs to accept or reject, and `/rewind` to go back.
+- **Context:** `@files`, your selection, and pasted screenshots, which XENIO's vision model reads.
+- **Tools:** helpers (sub-agents), skills, hooks, MCP servers and your own `/commands`.
+- **`/team <job>`:** hands a bigger job to XENIO's War Room. One diff comes back, applied only if you confirm.
+- **Measured** on 16 fixed tasks with hidden checks ([evals/code](evals/code/README.md)): **15/16** on the default model, median 20 s per task.
+
 ## Everything else XENIO does
 
 |  |  |
@@ -226,6 +248,7 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 |---|---|
 | Voice, chat through Hermes, fast path, desktop control | Used daily on macOS |
 | War Room: full-stack apps (backend, database, page, tests) | **Verified in real runs** with real models, then checked by hand. Not every run ends verified: when the checks still fail after three rounds, XENIO says so plainly instead of calling it done. |
+| XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
 | Tests of agent-written code in the macOS sandbox | Verified, including escape attempts (home folder, SSH keys, network, secrets) |
 | Token limits, GitHub push and pull requests | Verified |
 | MCP connectors | Verified against a real MCP server over stdio and HTTP; tokens in the Keychain |
@@ -248,6 +271,8 @@ cp .env.example .env                       # then add your speech and model keys
 ```
 
 Step by step, with permissions and optional extras: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**. Every setting: [docs/SETUP.md](docs/SETUP.md).
+
+**XENIO Code** (the coding agent, [below](#xenio-code)) installs on its own: `curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh`
 
 On a Mac, once built, click XENIO's Dock icon to start it or show its window. Closing the window leaves XENIO running; **Quit** (Cmd+Q) stops all of it.
 

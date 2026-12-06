@@ -2,10 +2,31 @@
   "name": "xenio-code",
   "displayName": "XENIO Code",
   "description": "XENIO's coding agent in your editor: chat, real diffs you accept or reject, your selection, the Problems panel and language-server tools.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "xenio",
   "license": "MIT",
-  "private": true,
+  "icon": "media/icon.png",
+  "galleryBanner": {
+    "color": "#0b0b10",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tanishqnarula12/Xenio.git",
+    "directory": "vscode"
+  },
+  "homepage": "https://github.com/tanishqnarula12/Xenio/tree/main/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/tanishqnarula12/Xenio/issues"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "coding agent",
+    "assistant",
+    "diff",
+    "xenio"
+  ],
   "engines": {
     "vscode": "^1.90.0"
   },

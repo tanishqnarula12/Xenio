@@ -1,0 +1,1 @@
+{"prompt": "test_tags.py fails only sometimes. Find why and make tags.py deterministic: unique tags, sorted alphabetically. Do not change the test.", "category": "fix a flaky test", "timeout": 400, "level": "hard"}

@@ -2,7 +2,7 @@
 # Style rules are not enforced yet: turning them on is a roadmap item (docs/ROADMAP.md).
 target-version = "py311"
 line-length = 160
-extend-exclude = ["ui", "native", "node_modules", "user_required_steps"]
+extend-exclude = ["ui", "native", "node_modules", "user_required_steps", "evals/code/tasks"]  # eval tasks: deliberate starting code
 
 [lint]
 select = ["E9", "F63", "F7", "F82", "F401", "F811", "F841"]

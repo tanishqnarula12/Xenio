@@ -1,0 +1,1 @@
+{"prompt": "Make a one-page website for a bakery called Fresh Bakes in index.html (CSS in style.css): a header with the name, a menu section listing at least three items with prices, and a contact form with a name field, an email field and a submit button. It must be valid HTML and work without a server.", "category": "build a small site", "timeout": 400}

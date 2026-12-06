@@ -1,0 +1,1 @@
+{"prompt": "We upgraded lib/geo.py to version 2 and now trip.py reports distances 1000 times too large. Read the library to see what changed and update trip.py (not the library).", "category": "adapt to an API change", "timeout": 400, "level": "hard"}

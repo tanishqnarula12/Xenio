@@ -1,0 +1,1 @@
+{"prompt": "test_report.py fails: the monthly report shows the wrong total. Find the real cause and fix it (do not change the tests).", "category": "debug a misleading failure", "timeout": 400, "level": "hard"}

@@ -1,0 +1,1 @@
+{"prompt": "fetch_all in fetcher.py returns the wrong thing and Python warns that a coroutine was never awaited. Fix it so it returns the results, fetched concurrently, in the order of the ids.", "category": "fix async code", "timeout": 400, "level": "hard"}
