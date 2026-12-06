@@ -182,6 +182,7 @@
 .msg { max-width: 100%; }
 .msg--user { align-self: flex-end; max-width: 85%; background: var(--surface-3); border-radius: 14px 14px 4px 14px; padding: var(--s-2) var(--s-3); }
 .msg--user .meta { display: block; margin-top: 2px; }
+.msg--user .msg__text { white-space: pre-wrap; overflow-wrap: anywhere; } /* your line breaks, lists and headings as you typed them */
 .msg--assistant { align-self: stretch; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; }
 .msg__mark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--ink); margin-top: -2px; }
 .msg__mark--live { color: var(--xenon); box-shadow: 0 0 0 0 rgba(169,200,255,0); }
@@ -737,7 +738,11 @@ details[open].lesson-check summary::before { transform: rotate(90deg); }
 .compare-wrap { overflow-x: auto; }
 .compare { border-collapse: collapse; width: 100%; font-size: var(--t-meta); }
 .compare th, .compare td { text-align: left; padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--hairline); vertical-align: top; }
-.compare thead th { color: var(--xenon-strong); }
+.compare thead th { color: var(--xenon-strong); white-space: nowrap; }  /* "Priority", never "Pri / orit / y" */
+/* Whole words in a table: a long one widens its column and the table scrolls sideways, never split letter by letter */
+.compare th, .compare td { overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.compare td, .compare tbody th { min-width: 6ch; }
+.compare tbody th { font-weight: 600; }
 .graph { width: 100%; height: auto; touch-action: none; }
 .graph__grid { stroke: var(--hairline); }
 .graph__axis { stroke: var(--ink-3); }
@@ -999,9 +1004,12 @@ details[open].lesson-check summary::before { transform: rotate(90deg); }
 .learn-new__more .learn-new__row { margin-bottom: var(--s-3); }
 
 /* A well-formatted answer: what a model writes is shown as it was meant */
-.rich__heading { font-weight: 650; letter-spacing: -0.01em; margin-top: var(--s-3); }
-.rich h3.rich__heading { font-size: 1.0625rem; }
-.rich h4.rich__heading { font-size: 0.9375rem; color: var(--ink); }
+.rich__heading { font-weight: 650; letter-spacing: -0.015em; line-height: 1.25; margin-top: var(--s-4, 24px); color: var(--ink); text-wrap: balance; }
+.rich h2.rich__heading { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }   /* # the main heading */
+.rich h3.rich__heading { font-size: 1.25rem; }                                              /* ## a section */
+.rich h4.rich__heading { font-size: 1.0625rem; margin-top: var(--s-3); }                    /* ### a sub-section */
+.rich h5.rich__heading { font-size: 0.9375rem; margin-top: var(--s-3); color: var(--ink-2); }
+.rich h2.rich__heading + .rich__rule, .rich h3.rich__heading + .rich__rule { margin-top: 0; }
 .rich > .rich__heading:first-child { margin-top: 0; }
 .rich__rule { border: 0; height: 1px; background: var(--hairline); margin: var(--s-2) 0; width: 100%; }
 .rich__quote { border-left: 3px solid var(--xenon); padding: 2px 0 2px var(--s-3); color: var(--ink-2); }

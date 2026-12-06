@@ -1862,6 +1862,48 @@ def pdf_page_image(path: str, index: int, longest: float = 2000.0) -> dict:
     return {"jpeg": base64.b64encode(encode_image(image, quality=0.85)).decode()}
 
 
+def pdf_page_ocr(path: str, index: int, longest: float = 2600.0) -> dict:
+    """One page of a scan, read here by macOS's own text recognition (Vision): no network, no model that can be
+    withdrawn (2026-12-06: Nabh dropped its OCR model and every scanned PDF a user uploaded read as empty)."""
+    from app.desktop import ocr
+
+    L = lib()
+    doc = _pdf_document(path)
+    page = L.send(doc, "pageAtIndex:", _P, ctypes.c_ulong(index), argtypes=(ctypes.c_ulong,))
+    if not page:
+        raise MacError("that page does not exist")
+    picture = L.send(page, "thumbnailOfSize:forBox:", _P, CGSize(longest, longest), ctypes.c_long(0), argtypes=(CGSize, ctypes.c_long))
+    if not picture:
+        raise MacError("that page could not be drawn")
+    image = L.send(picture, "CGImageForProposedRect:context:hints:", _P, None, None, None, argtypes=(_P, _P, _P))
+    if not image:
+        raise MacError("that page could not be drawn")
+    try:
+        return {"text": ocr.in_reading_order(ocr.recognize(image, L))}
+    except ocr.OcrError as exc:
+        raise MacError(str(exc)) from None
+
+
+def image_ocr(path: str) -> dict:
+    """A photo or a screenshot file, read by macOS's own text recognition."""
+    from app.desktop import ocr
+
+    L = lib()
+    ns_path = L.send(L.cls("NSString"), "stringWithUTF8String:", _P, path.encode(), argtypes=(ctypes.c_char_p,))
+    picture = L.send(L.send(L.cls("NSImage"), "alloc"), "initWithContentsOfFile:", _P, ns_path, argtypes=(_P,))
+    if not picture:
+        raise MacError("that image could not be opened")
+    try:
+        image = L.send(picture, "CGImageForProposedRect:context:hints:", _P, None, None, None, argtypes=(_P, _P, _P))
+        if not image:
+            raise MacError("that image could not be read")
+        return {"text": ocr.in_reading_order(ocr.recognize(image, L))}
+    except ocr.OcrError as exc:
+        raise MacError(str(exc)) from None
+    finally:
+        L.send(picture, "release", None)
+
+
 def _handle(ax: AX, cmd: str, a: dict):
     if cmd == "ping":
         return {"trusted": bool(ax.L.ax.AXIsProcessTrusted()), "pid": os.getpid()}
@@ -1910,6 +1952,10 @@ def _handle(ax: AX, cmd: str, a: dict):
         return pdf_text(str(a["path"]))
     if cmd == "pdf_page_image":
         return pdf_page_image(str(a["path"]), int(a["page"]))
+    if cmd == "pdf_page_ocr":
+        return pdf_page_ocr(str(a["path"]), int(a["page"]))
+    if cmd == "image_ocr":
+        return image_ocr(str(a["path"]))
     if cmd == "form_scan":
         return ax.form_scan(int(a["id"]), int(a.get("max_nodes") or 8000), float(a.get("budget") or 3.0))
     if cmd == "browser_tabs":

@@ -37,6 +37,35 @@ describe("the Chat page", () => {
     expect(screen.getByText(/Replies stay on screen here/)).toBeInTheDocument();
   });
 
+  it("sends a long pasted prompt whole, and shows it with its own line breaks", async () => {
+    // 2026-12-06: a 5,000+ character prompt was cut at 4,000 mid-sentence and shown as one paragraph
+    const api = new FakeApi();
+    const prompt = "# ROLE: EXAM ANALYST\n\n1. Syllabus\n2. PYQs\n\n" + "Map every question to its unit. ".repeat(200) + "THE END";
+    api.snap = snapshot({ conversation: [said(1, "user", prompt)] });
+    await renderApp(api, "chat");
+    const shown = await screen.findByText((_, el) => el?.classList.contains("msg__text") === true && el.textContent === prompt);
+    expect(shown.textContent).toContain("\n1. Syllabus\n");
+    const box = document.getElementById("composer-input") as HTMLTextAreaElement;
+    expect(box.hasAttribute("maxlength")).toBe(false);
+    await userEvent.click(box);
+    await userEvent.paste(prompt);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(api.chat).toHaveBeenCalled());
+    expect(api.chat.mock.calls[0]![0]).toBe(prompt);  // all of it, ending with "THE END"
+  });
+
+  it("says when a message is too long instead of cutting it", async () => {
+    const api = new FakeApi();
+    await renderApp(api, "chat");
+    await screen.findByText("What can I do for you?");
+    await userEvent.click(document.getElementById("composer-input") as HTMLTextAreaElement);
+    await userEvent.paste("x".repeat(32_001));
+    expect(await screen.findByText(/32,001 characters; XENIO takes up to 32,000/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    expect(api.chat).not.toHaveBeenCalled();
+  });
+
   it("says what XENIO is doing only while it is doing it", async () => {
     const api = new FakeApi();
     await renderApp(api, "chat");

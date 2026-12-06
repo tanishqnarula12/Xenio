@@ -24,6 +24,7 @@ MAX_BYTES = 80 * 1024 * 1024
 MAX_FILES_IN_A_MESSAGE = 5
 MAX_TEXT_PER_FILE = 24_000
 KEEP_DAYS = 14
+READ_VERSION = 2  # 2: scans and photos read by macOS on the device first (2026-12-06)
 VISION_MODEL = "qwen2-5-vl-72b"
 _DESCRIBE = "Describe this image exactly for someone who cannot see it: what it shows, every label and number in it, and what it seems to mean. Do not guess beyond what is visible."
 _SAFE = re.compile(r"[^\w .()\-]+", re.UNICODE)
@@ -98,12 +99,14 @@ class Uploads:
         home = self.folder / info["id"]
         cached = home / "read.json"
         try:
-            return json.loads(cached.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            kept = json.loads(cached.read_text(encoding="utf-8"))
+            if kept.get("v") == READ_VERSION:  # a reading from before scans were read on the Mac is done again
+                return {k: v for k, v in kept.items() if k != "v"}
+        except (OSError, ValueError, AttributeError):
             pass
         out = self._read(info)
         try:
-            cached.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+            cached.write_text(json.dumps({**out, "v": READ_VERSION}, ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
         return out
@@ -129,13 +132,18 @@ class Uploads:
         parts = [(f"[page {number}]\n{text}" if number else text) for number, text in read["pages"] if str(text).strip()]
         text = redact_secrets("\n\n".join(parts), ())
         note = ""
+        if read.get("ocr"):
+            note = f"{read['ocr']} scanned page(s) read by OCR."
         if read["unread"]:
-            note = f"{read['unread']} page(s) have no readable text."
+            note = (note + " " if note else "") + f"{read['unread']} page(s) have no readable text" + (f" ({read['why']})" if read.get("why") else "") + "."
         if len(text) > MAX_TEXT_PER_FILE:
             note = (note + " " if note else "") + "Only the start is shown here: it is long. To study from all of it, use xenio_teach add_material with its path."
         return {"text": text[:MAX_TEXT_PER_FILE], "pages": len(read["pages"]), "note": note}
 
     def _read_image(self, path: Path, info: dict, client) -> dict:
+        local = materials.local_image_text(path)  # macOS reads its words first, on this Mac
+        if len(local.strip()) >= 60:
+            return {"text": redact_secrets(local, ())[:MAX_TEXT_PER_FILE], "pages": 1, "note": "Read from the picture by OCR (on this Mac)."}
         if client is None:
             return {"text": "", "pages": 1, "note": "No Nabh key is set, so this image was not read. vision_analyze with its path can look at it."}
         try:

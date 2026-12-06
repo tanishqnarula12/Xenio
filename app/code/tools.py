@@ -485,12 +485,13 @@ async def preview(args: dict, ctx: ToolContext) -> str:
 # Handing your token to the sandbox would let any command the model writes send it anywhere, so instead XENIO runs these
 # few commands itself, on your Mac, with fixed arguments, after you say yes. The project's git config is checked first:
 # a model-written .git/config could otherwise run a program of its choice (core.sshCommand, credential helpers, hooks).
+# Plain values git never runs are fine, including VS Code's own branch.<name>.vscode-merge-base (2026-12-06: it blocked a push).
 
 _REPO_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 _GITHUB_URL = re.compile(r"^(?:https://github\.com/|git@github\.com:)([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?$")
 _SAFE_GIT_KEY = re.compile(r"^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)"
-                           r"|remote\.origin\.(?:url|fetch)|branch\.[A-Za-z0-9._/-]+\.(?:remote|merge)|user\.(?:name|email)"
+                           r"|remote\.origin\.(?:url|fetch)|branch\.[A-Za-z0-9._/-]+\.(?:remote|merge|vscode-merge-base|description|rebase)|user\.(?:name|email)"
                            r"|init\.defaultbranch|extensions\.objectformat)$", re.I)
 _TOKEN = re.compile(r"\b(?:gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")
 _SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]

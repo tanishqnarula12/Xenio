@@ -30,7 +30,7 @@ from app.ui.controller import UiController, UiError, ui_dist
 
 log = logging.getLogger("xenio.ui")
 
-MAX_JSON = 64_000
+MAX_JSON = 256_000  # a 32,000-character message, escaped
 UPLOAD_LIMIT = 80 * 1024 * 1024
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
        "media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "

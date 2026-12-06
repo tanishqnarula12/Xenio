@@ -34,7 +34,7 @@ from app.ui.events import EventHub
 
 log = logging.getLogger("xenio.ui")
 
-MAX_MESSAGE = 4000
+MAX_MESSAGE = 32_000  # a long pasted prompt (2026-12-06: one was cut at 4,000 characters, mid-sentence)
 MAX_AUDIO_BYTES = 12_000_000
 HEALTH_SECONDS = 60.0
 SETTINGS_DEFAULTS = {"motion": "system", "speak_replies": True, "orb_detail": "auto", "notifications": True,

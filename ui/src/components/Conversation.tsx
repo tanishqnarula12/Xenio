@@ -22,11 +22,13 @@ function ActionLine({ line }: { line: string }) {
   return <li><Status tone={tone}>{word}</Status> <span className="action-text">{m[2]}</span></li>;
 }
 
+const MAX_MESSAGE = 32_000; // app/ui/controller.py MAX_MESSAGE
+
 function MessageView({ message, arrived = false }: { message: Message; arrived?: boolean }) {
   if (message.role === "user") {
     return (
       <div className="msg msg--user">
-        <p>{message.text}</p>
+        <p className="msg__text">{message.text}</p>
         {!!message.files?.length && <ul className="msg__files" aria-label="Files added">{message.files.map((f) => <li key={f.id} className="file-chip"><FileText size={13} aria-hidden="true" /><span>{f.name}</span></li>)}</ul>}
         {message.via === "voice" && <span className="meta">Said aloud</span>}
       </div>
@@ -243,7 +245,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!text.trim() && !files.length && !sending && !uploading.length) { setNudge(true); window.clearTimeout(nudgeTimer.current); nudgeTimer.current = window.setTimeout(() => setNudge(false), 320); return; } // an empty send gets a small shake, not silence
-    if ((!text.trim() && !files.length) || sending || uploading.length) return;
+    if ((!text.trim() && !files.length) || sending || uploading.length || tooLong) return;
     setSending(true);
     const ok = await app.send(text, "text", quiet, files.map((f) => f.id));
     setSending(false);
@@ -281,7 +283,9 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
     }
   };
 
-  const hint = !connected ? "XENIO is not connected; your message cannot be sent yet."
+  const tooLong = text.length > MAX_MESSAGE;  // said, never cut: a paste past a hidden limit lost its end without a word
+  const hint = tooLong ? `This message is ${text.length.toLocaleString()} characters; XENIO takes up to ${MAX_MESSAGE.toLocaleString()}. Shorten it, or add the rest as a file.`
+    : !connected ? "XENIO is not connected; your message cannot be sent yet."
     : paused ? "XENIO is paused. Resume it to send."
     : busy ? "XENIO is working: what you send now guides it as it goes." : null;
 
@@ -303,7 +307,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
         <span className="composer__aurora" aria-hidden="true" />
         <label htmlFor="composer-input" className="sr-only">Message XENIO</label>
         <textarea id="composer-input" ref={input} rows={1} value={text} placeholder="Ask or tell XENIO…"
-          onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste} maxLength={4000}
+          onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste}
           aria-describedby={hint ? "composer-hint" : undefined} />
         <div className="composer__tools">
           <input ref={picker} type="file" multiple hidden aria-label="Add files" onChange={onPick} />
@@ -328,7 +332,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
               <Square size={14} aria-hidden="true" />
             </button>
           ) : (
-            <button type="submit" className="send-btn" data-ready={text.trim() || files.length ? "" : undefined} disabled={(!text.trim() && !files.length) || uploading.length > 0 || sending || !connected || paused} aria-label="Send">
+            <button type="submit" className="send-btn" data-ready={text.trim() || files.length ? "" : undefined} disabled={(!text.trim() && !files.length) || tooLong || uploading.length > 0 || sending || !connected || paused} aria-label="Send">
               <ArrowUp size={17} aria-hidden="true" />
             </button>
           )}

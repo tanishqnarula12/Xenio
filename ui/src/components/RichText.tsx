@@ -96,7 +96,7 @@ export function RichText({ text, className }: { text: string; className?: string
     }
     const heading = HEADING.exec(line);
     if (heading) {
-      const Tag = heading[1]!.length <= 2 ? "h3" : "h4";
+      const Tag = (["h2", "h3", "h4", "h5", "h5", "h5"] as const)[heading[1]!.length - 1]!;  // # main heading, ## section, ### sub-section
       blocks.push(<Tag key={`b${blocks.length}`} className="rich__heading">{inline(heading[2]!, `h${blocks.length}`)}</Tag>);
       i += 1;
       continue;

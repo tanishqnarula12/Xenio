@@ -60,8 +60,11 @@ def read_pages(path: Path, nabh: Nabh | None = None, pdf_reader=None, runner=sub
     if suffix == ".pdf":
         return _read_pdf(path, nabh, pdf_reader)
     if suffix in _IMAGE_SUFFIXES:
+        words = local_image_text(path)  # macOS first, on this Mac
+        if len(words.strip()) >= 20:
+            return {"kind": "image", "pages": [(0, words)], "unread": 0, "ocr": 1}
         if nabh is None:
-            raise MaterialError("reading a photo or scan needs Nabh's OCR model: no Nabh key is set")
+            raise MaterialError("no words could be read from that picture")
         mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
         data, mime = _jpeg_for(path, mime, runner)
         try:
@@ -82,6 +85,18 @@ def read_pages(path: Path, nabh: Nabh | None = None, pdf_reader=None, runner=sub
             text = _notebook_text(text)
         return {"kind": "text", "pages": [(0, text)], "unread": 0, "ocr": 0}
     raise MaterialError(f"XENIO cannot read {suffix} files yet: PDF, Word, RTF, text, code and photos work")
+
+
+def local_image_text(path: Path, reader=None) -> str:
+    """A photo's or screenshot's words, read by macOS's own text recognition; "" when it cannot (then a model tries)."""
+    try:
+        if reader is None:
+            from app.desktop import macos
+
+            return str(macos.helper().call("image_ocr", timeout=60, path=str(path)).get("text") or "")
+        return str(reader("image_ocr", path=str(path)).get("text") or "")
+    except Exception:  # noqa: BLE001 - the model reads it instead
+        return ""
 
 
 def _jpeg_for(path: Path, mime: str, runner) -> tuple[bytes, str]:
@@ -121,17 +136,29 @@ def _read_pdf(path: Path, nabh: Nabh | None, pdf_reader) -> dict:
     if not pages:
         raise MaterialError("that PDF could not be read, or it is locked with a password")
     empty = [n for n, t in pages if len(t.strip()) < 20]
-    read, ocr = dict(pages), 0
-    if empty and nabh is not None:
-        for number in empty[:MAX_OCR_PAGES]:
+    read, ocr, why = dict(pages), 0, []
+    # A scan: its pages are pictures. macOS reads them first, on this Mac (0.1-0.2 s a page, no network); Nabh's vision
+    # model reads what is still empty. Each failure is kept and said: a hidden one made every scan "no readable text".
+    for number in empty[:MAX_OCR_PAGES]:
+        try:
+            text = str(pdf_reader("pdf_page_ocr", path=str(path), page=number - 1).get("text") or "")
+            if len(text.strip()) >= 20:
+                read[number] = text
+                ocr += 1
+        except Exception as exc:  # noqa: BLE001
+            why.append(f"macOS text recognition: {exc}")
+    still = [n for n in empty[:MAX_OCR_PAGES] if len(read[n].strip()) < 20]
+    if still and nabh is not None:
+        for number in still:
             try:
                 image = pdf_reader("pdf_page_image", path=str(path), page=number - 1)
                 read[number] = nabh.read_image(base64.b64decode(image["jpeg"]), "image/jpeg")
                 ocr += 1
-            except Exception:  # noqa: BLE001 - counted below: this page stays unread and that is said
-                continue
+            except Exception as exc:  # noqa: BLE001
+                why.append(f"Nabh: {exc}")
     unread = sum(1 for t in read.values() if len(t.strip()) < 20)
-    return {"kind": "pdf", "pages": sorted(read.items()), "unread": unread, "ocr": ocr}
+    return {"kind": "pdf", "pages": sorted(read.items()), "unread": unread, "ocr": ocr,
+            "why": "; ".join(dict.fromkeys(why))[:400] if unread else ""}
 
 
 def _blob(vector: list[float]) -> bytes:

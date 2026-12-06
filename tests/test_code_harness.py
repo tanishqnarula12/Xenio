@@ -291,7 +291,8 @@ def test_github_creates_a_private_repo_and_pushes_with_the_users_login_after_ask
     assert added[-3:] == ["add", "origin", "https://github.com/someone/xyz-college.git"] and "core.hooksPath=/dev/null" in added
     assert "Created the private repository" in results(a)[0]["content"]
 
-    host.config = "core.bare=false\nremote.origin.url=https://github.com/someone/site.git\nbranch.main.remote=origin\n"
+    host.config = ("core.bare=false\nremote.origin.url=https://github.com/someone/site.git\nbranch.main.remote=origin\n"
+                   "branch.main.vscode-merge-base=origin/main\n")  # VS Code writes this one itself
     out = run(BY_NAME["GitHub"].run({"action": "push"}, a.ctx))
     push = host.calls[-1]
     assert push[-3:] == ["-u", "origin", "refs/heads/main:refs/heads/main"] and "credential.helper=" in push

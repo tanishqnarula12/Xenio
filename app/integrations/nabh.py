@@ -7,7 +7,8 @@ Measured on this account (2026-11-03), short requests:
     checking it                               glm-5-2 again          a fresh reading: found both errors planted in a lesson, in 11 s; the 4 others tried failed
     a quick one for small jobs                mistral-nemo-12b       1.2 s
     embeddings                                qwen3-embedding-4b     English and Hindi of one idea 0.85, another idea 0.46
-    reading scans and photos                  paddleocr-vl           2.4 s, exact (qwen2-5-vl-72b: 20 s)
+    reading scans and photos                  qwen2-5-vl-72b         the backup: macOS reads them first, on the device
+                                                                     (paddleocr-vl was withdrawn by Nabh, 2026-12-06)
     pictures                                  stable-diffusion-xl    19 s for 1024x1024
 
 Every failure is a ``NabhError`` with a kind the caller can act on and words fit to show. The key is never logged, and
@@ -32,7 +33,7 @@ TEACHER_MODEL = "glm-5-2"
 REVIEW_MODEL = "glm-5-2"
 FAST_MODEL = "mistral-nemo-12b"
 EMBEDDING_MODEL = "qwen3-embedding-4b"
-OCR_MODEL = "paddleocr-vl"
+OCR_MODEL = "qwen2-5-vl-72b"  # paddleocr-vl: "Unknown model" since 2026-12-06
 IMAGE_MODEL = "stable-diffusion-xl"
 _USER_AGENT = "XENIO personal assistant"
 _KEYLIKE = re.compile(r"\bnbh_[A-Za-z0-9]{6,}|(?i:bearer\s+)[A-Za-z0-9._~+/=-]{8,}")

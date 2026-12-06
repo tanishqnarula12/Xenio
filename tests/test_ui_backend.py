@@ -173,7 +173,9 @@ def test_errors_are_messages_never_stack_traces(stack):
     status, body, _ = call(s, "POST", "/api/v1/chat", b"{not json", headers={"Content-Type": "application/json"})
     assert status == 400 and "JSON" in body["error"]
     assert call(s, "GET", "/api/v2/snapshot")[0] == 404
-    assert call(s, "POST", "/api/v1/chat", {"text": "x" * 70000})[0] == 413
+    assert call(s, "POST", "/api/v1/chat", {"text": "x" * 300_000})[0] == 413  # past MAX_JSON: refused before it is parsed
+    status, body, _ = call(s, "POST", "/api/v1/chat", {"text": "x" * 40_000})
+    assert status == 422 and "32000 characters" in body["error"]  # past MAX_MESSAGE: said, never cut
 
 
 # ---- chat and the orb's states -------------------------------------------------------------------------------------

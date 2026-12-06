@@ -598,6 +598,37 @@ class TestMaterial:
         made = t.add_material(str(tmp_path / "b.pdf"), pdf_reader=reader)
         assert made["ocr_pages"] == 1 and made["unread_pages"] == 0 and t.search_material("scan")["passages"][0]["page"] == 2
 
+    def test_a_scanned_pdf_is_read_on_the_mac_first_and_a_failure_is_said_never_hidden(self, tmp_path):
+        """2026-12-06: Nabh dropped its OCR model; the error was swallowed and four exam papers read as "no readable text"."""
+        from app.teacher import materials
+
+        (tmp_path / "paper.pdf").write_bytes(b"%PDF")
+        asked = []
+
+        def mac(cmd, **args):
+            asked.append(cmd)
+            if cmd == "pdf_text":
+                return {"pages": ["", ""]}  # a scan: pictures only
+            if cmd == "pdf_page_ocr":
+                return {"text": f"B.Tech. VI Sem. Examination, page {args['page'] + 1}: Information Security System"}
+            raise AssertionError(cmd)
+        read = materials.read_pages(tmp_path / "paper.pdf", None, pdf_reader=mac)  # no Nabh needed at all
+        assert read["ocr"] == 2 and read["unread"] == 0 and "page 2" in read["pages"][1][1]
+        assert "pdf_page_image" not in asked
+
+        class Gone(FakeNabh):
+            def read_image(self, *a, **k):
+                raise RuntimeError("Unknown model: paddleocr-vl")
+
+        def broken(cmd, **args):
+            if cmd == "pdf_text":
+                return {"pages": [""]}
+            if cmd == "pdf_page_ocr":
+                raise RuntimeError("the Vision framework has no text recognizer here")
+            return {"jpeg": "AAAA"}
+        read = materials.read_pages(tmp_path / "paper.pdf", Gone(), pdf_reader=broken)
+        assert read["unread"] == 1 and "Vision framework" in read["why"] and "Unknown model" in read["why"]
+
     def test_a_scan_with_no_way_to_read_it_says_so(self, tmp_path):
         t = Teacher(LearningStore(tmp_path / "l.db"), nabh_factory=lambda: None)
         t.start("X")
