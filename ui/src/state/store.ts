@@ -30,6 +30,8 @@ export interface AppState {
   meeting: { id: string; lines: Record<string, import("../api/types").MeetingLine>; gaps: number; unavailable: string;
     items: Record<string, import("../api/types").MeetingItem>; intelError: string };
   streaming: { turn: string; text: string } | null;
+  /** the one answer that has just come in live: only it is written out word by word, never a chat opened from history */
+  arrived: string | null;
   tools: ToolActivity[];
   approvals: Approval[];
   voice: LocalVoice;
@@ -42,7 +44,7 @@ export interface AppState {
 }
 
 export const initialState: AppState = {
-  stream: "connecting", snapshot: null, assistant: null, conversation: [], images: {}, meeting: { id: "", lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" }, meetingTouched: "", modelChanged: "", streaming: null, tools: [], approvals: [],
+  stream: "connecting", snapshot: null, assistant: null, conversation: [], images: {}, meeting: { id: "", lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" }, meetingTouched: "", modelChanged: "", streaming: null, arrived: null, tools: [], approvals: [],
   voice: IDLE_VOICE, voiceError: null, notices: [], settings: null,
   revision: { runs: 0, tasks: 0, approvals: 0, activity: 0, schedules: 0, health: 0, agents: 0, memory: 0, profile: 0, learning: 0, skills: 0, chats: 0, foundry: 0 },
   loadError: null,
@@ -147,14 +149,14 @@ export class Store {
         const conversation = s.conversation.some((x) => x.id === m.id) ? s.conversation : [...s.conversation, m];
         // a turn may have changed tasks, reminders or memory through tools that run inside Hermes, where no event is
         // published: the views that show them re-read XENIO's records (only those on screen fetch)
-        this.set({ ...at, conversation, streaming: null, ...this.bump("activity", "tasks", "schedules", "memory", "profile", "learning", "chats") });
+        this.set({ ...at, conversation, streaming: null, arrived: m.id, ...this.bump("activity", "tasks", "schedules", "memory", "profile", "learning", "chats") });
         return;
       }
       case "chat.reset":
-        this.set({ ...at, conversation: [], streaming: null, tools: [], ...this.bump("chats") });
+        this.set({ ...at, conversation: [], streaming: null, arrived: null, tools: [], ...this.bump("chats") });
         return;
       case "chat.opened":
-        this.set({ ...at, conversation: (d.conversation as Message[]) ?? [], streaming: null, tools: [], ...this.bump("chats") });
+        this.set({ ...at, conversation: (d.conversation as Message[]) ?? [], streaming: null, arrived: null, tools: [], ...this.bump("chats") });
         return;
       case "chats.changed":
         this.set({ ...at, ...this.bump("chats") });
@@ -277,7 +279,7 @@ export class Store {
   }
 
   loadSnapshot(snapshot: Snapshot): void {
-    this.set({ snapshot, assistant: snapshot.assistant, conversation: snapshot.conversation, approvals: snapshot.approvals,
+    this.set({ snapshot, assistant: snapshot.assistant, arrived: null, conversation: snapshot.conversation, approvals: snapshot.approvals,
       streaming: snapshot.assistant.turn ? { turn: snapshot.assistant.turn, text: "" } : null, loadError: null,
       ...this.bump("runs", "tasks", "approvals", "activity", "schedules", "health", "agents", "memory", "profile", "learning", "skills", "chats") });
   }

@@ -1,7 +1,7 @@
 // The typed client for XENIO's local API (/api/v1). The page holds no secrets: only the per-start session token XENIO
 // printed (it arrives in the URL fragment, which browsers never send to a server, and lives in this tab only).
 
-import type { CodeRun, ImageJob } from "./types";
+import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
   Agent, Approval, ContextBrief, DesktopStats, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
   RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, WorkspaceProject, XenioEvent,
@@ -60,6 +60,8 @@ export interface XenioApi {
   upload(file: File): Promise<UploadedFile>;
   image(id: string, signal?: AbortSignal): Promise<ImageJob>;
   imageFile(id: string, signal?: AbortSignal): Promise<ArrayBuffer>;
+  webImages(query: string, signal?: AbortSignal): Promise<{ query: string; images: WebImage[] }>;
+  webImageFile(id: string, signal?: AbortSignal): Promise<ArrayBuffer>;
   changeImage(id: string, change: Record<string, unknown>): Promise<ImageJob & { jobs?: ImageJob[]; saved?: string }>;
   learning(signal?: AbortSignal): Promise<LearningOverview>;
   learningTopic(id: number, signal?: AbortSignal): Promise<LearningTopic>;
@@ -95,6 +97,12 @@ export interface XenioApi {
   chats(query: string, signal?: AbortSignal): Promise<{ chats: import("./types").ChatSummary[]; current: string | null }>;
   changeChat(id: string, action: "open" | "delete"): Promise<{ ok: boolean }>;
   deleteAllChats(): Promise<{ ok: boolean; removed: number }>;
+  editMessage(message: string, text: string): Promise<{ turn: string }>;
+  regenerate(message: string): Promise<{ turn: string }>;
+  branch(message: string): Promise<{ ok: boolean; id: string }>;
+  chatAll(id: string): Promise<{ id: string; title: string; messages: Message[] }>;
+  saveShare(title: string, html: string, format?: "pdf" | "html"): Promise<{ saved: string; name: string; format?: string }>;
+  openShare(name: string, reveal: boolean): Promise<{ ok: boolean }>;
   setPaused(paused: boolean): Promise<unknown>;
   dismissError(): Promise<unknown>;
   approvals(signal?: AbortSignal): Promise<{ pending: Approval[]; history: Approval[] }>;
@@ -222,6 +230,8 @@ export class HttpApi implements XenioApi {
   }
   image(id: string, signal?: AbortSignal) { return this.request<ImageJob>("GET", `/images/${id}`, { signal }); }
   imageFile(id: string, signal?: AbortSignal) { return this.request<ArrayBuffer>("GET", `/images/${id}/file`, { signal, binary: true, timeout: 60_000 }); }
+  webImages(query: string, signal?: AbortSignal) { return this.request<{ query: string; images: WebImage[] }>("GET", `/web-images?q=${encodeURIComponent(query)}`, { signal, timeout: 20_000 }); }
+  webImageFile(id: string, signal?: AbortSignal) { return this.request<ArrayBuffer>("GET", `/web-images/${id}`, { signal, binary: true, timeout: 30_000 }); }
   changeImage(id: string, change: Record<string, unknown>) { return this.request<ImageJob & { jobs?: ImageJob[]; saved?: string }>("POST", `/images/${id}`, { body: change, timeout: 30_000 }); }
   learning(signal?: AbortSignal) { return this.request<LearningOverview>("GET", "/learning", { signal }); }
   learningTopic(id: number, signal?: AbortSignal) { return this.request<LearningTopic>("GET", `/learning/topics/${id}`, { signal }); }
@@ -297,6 +307,12 @@ export class HttpApi implements XenioApi {
   chats(query: string, signal?: AbortSignal) { return this.request<{ chats: import("./types").ChatSummary[]; current: string | null }>("GET", `/chats?q=${encodeURIComponent(query)}`, { signal }); }
   changeChat(id: string, action: "open" | "delete") { return this.request<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}`, { body: { action } }); }
   deleteAllChats() { return this.request<{ ok: boolean; removed: number }>("POST", "/chats", { body: { action: "delete_all" } }); }
+  editMessage(message: string, text: string) { return this.request<{ turn: string }>("POST", "/chat/edit", { body: { message, text }, timeout: 30_000 }); }
+  regenerate(message: string) { return this.request<{ turn: string }>("POST", "/chat/regenerate", { body: { message }, timeout: 30_000 }); }
+  branch(message: string) { return this.request<{ ok: boolean; id: string }>("POST", "/chat/branch", { body: { message } }); }
+  chatAll(id: string) { return this.request<{ id: string; title: string; messages: Message[] }>("GET", `/chats/${encodeURIComponent(id)}/messages`, { timeout: 30_000 }); }
+  saveShare(title: string, html: string, format: "pdf" | "html" = "html") { return this.request<{ saved: string; name: string; format?: string }>("POST", "/chats/share", { body: { title, html, format }, timeout: 150_000 }); }
+  openShare(name: string, reveal: boolean) { return this.request<{ ok: boolean }>("POST", "/chats/share/open", { body: { name, reveal } }); }
   setPaused(paused: boolean) { return this.request("POST", "/assistant/pause", { body: { paused } }); }
   dismissError() { return this.request("POST", "/assistant/dismiss", { body: {} }); }
   approvals(signal?: AbortSignal) { return this.request<{ pending: Approval[]; history: Approval[] }>("GET", "/approvals", { signal }); }

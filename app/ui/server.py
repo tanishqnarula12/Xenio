@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import unquote, parse_qs, urlsplit
 
 from app.ui.approvals import ApprovalError
-from app.ui.controller import UiController, UiError, ui_dist
+from app.ui.controller import SHARE_LIMIT, UiController, UiError, ui_dist
 
 log = logging.getLogger("xenio.ui")
 
@@ -278,6 +278,25 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.new_conversation())
             if method == "GET" and route == "/chats":
                 return self._json(200, ctl.chat_list(q("q")[:200]))
+            if method == "POST" and route == "/chat/edit":
+                p = self._payload()
+                return self._json(202, ctl.chat_edit(str(p.get("message") or ""), str(p.get("text") or ""),
+                                                     p.get("files") if isinstance(p.get("files"), list) else None))
+            if method == "POST" and route == "/chat/regenerate":
+                return self._json(202, ctl.chat_regenerate(str(self._payload().get("message") or "")))
+            if method == "POST" and route == "/chat/branch":
+                return self._json(200, ctl.chat_branch(str(self._payload().get("message") or "")))
+            if method == "POST" and route == "/chats/share":
+                try:
+                    data = json.loads(self._body(SHARE_LIMIT) or b"{}")
+                except ValueError:
+                    raise UiError("the request body is not valid JSON", 400) from None
+                return self._json(200, ctl.chat_share_save(data if isinstance(data, dict) else {}))
+            if method == "POST" and route == "/chats/share/open":
+                p = self._payload()
+                return self._json(200, ctl.chat_share_open(str(p.get("name") or ""), p.get("reveal") is True))
+            if method == "GET" and (hit := m(r"/chats/(chat_[0-9a-f]{16})/messages", route)):
+                return self._json(200, ctl.chat_all(hit.group(1)))
             if method == "POST" and route == "/chats":
                 if self._payload().get("action") == "delete_all":
                     return self._json(200, ctl.chat_delete_all())
@@ -415,6 +434,11 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.profile())
             if method == "POST" and route == "/profile":
                 return self._json(200, ctl.profile_change(self._payload()))
+            if method == "GET" and route == "/web-images":
+                return self._json(200, ctl.web_images(q("q")[:200]))
+            if method == "GET" and (hit := m(r"/web-images/(wi_[0-9a-f]{20})", route)):
+                data, kind = ctl.web_image(hit.group(1))
+                return self._send(200, data, kind, {"Cache-Control": "private, max-age=3600"})
             if method == "GET" and route == "/images":
                 return self._json(200, ctl.image_list())
             if method == "POST" and route == "/images":

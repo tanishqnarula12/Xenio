@@ -9,6 +9,30 @@ const KEYWORDS: Record<string, string> = {
   c: "auto break case char const continue default do double else enum extern float for goto if include int long main printf register return scanf short signed sizeof static struct switch typedef union unsigned void volatile while define",
   cpp: "auto bool break case catch char class const continue cout cin endl default delete do double else enum false float for friend if include int long main namespace new nullptr operator private protected public return short signed sizeof static std string struct switch template this throw true try typedef typename using vector virtual void while",
 };
+// Every other language, and pseudocode (2026-12-07: an algorithm in a "text" block was a flat grey wall): the words most
+// languages and textbook pseudocode share, so the shape of the code shows.
+const GENERIC_WORDS = "abstract and as async await begin break case catch class const continue def default do downto each elif else end endfor endif endwhile enum export extends false fi fn for foreach from func function go if impl import in interface is let loop match mod module new nil not null of or package print private procedure protected pub public repeat return self select static step struct super switch then this throw to true try type until use val var void when where while with yield";
+const HASH_COMMENT = new Set(["bash", "sh", "shell", "zsh", "console", "ruby", "rb", "r", "yaml", "yml", "toml", "perl", "powershell", "ps1", "makefile", "dockerfile", "pseudocode", "nim", "elixir", "julia"]);
+const DASH_COMMENT = new Set(["sql", "lua", "haskell", "hs", "ada", "pseudocode"]);
+const PLAIN = new Set(["", "text", "plain", "plaintext", "txt"]);
+const PSEUDO = new Set(["pseudocode", "pseudo", "algorithm", "algo"]);
+const NOT_CODE = new Set(["markdown", "md", "diff", "output", "log", "csv", "tsv"]);
+
+/** A "text" block that is really code: most of its lines are calls, assignments, control flow or comments. */
+export function looksLikeCode(code: string): boolean {
+  const lines = code.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (lines.length < 3) return false;
+  const codey = lines.filter((l) => /^[\w.$[\]-]+\s*\(.*\)\s*:?\s*$|^(?:for|if|else|elif|while|return|function|procedure|repeat|until|end|def|let|var|const)\b|^[\w.$[\]]+\s*(?:=|:=|<-|←|\+=|-=)\s*\S|^(?:\/\/|#|--)\s|[:{]\s*$/i.test(l)).length;
+  return codey >= Math.ceil(lines.length * 0.6);
+}
+
+function commentFor(language: string): RegExp | undefined {
+  const parts = [String.raw`\/\/[^\n]*`, String.raw`\/\*[\s\S]*?\*\/`];
+  if (HASH_COMMENT.has(language)) parts.push(String.raw`(?<![^\s])#[^\n]*`);
+  if (DASH_COMMENT.has(language)) parts.push(String.raw`(?<![^\s])--\s[^\n]*`);
+  return new RegExp(parts.join("|"), "y");
+}
+
 const COMMENT: Record<string, RegExp> = { python: /#[^\n]*/y, javascript: /\/\/[^\n]*|\/\*[\s\S]*?\*\//y, c: /\/\/[^\n]*|\/\*[\s\S]*?\*\//y, cpp: /\/\/[^\n]*|\/\*[\s\S]*?\*\//y };
 export const LANGUAGE_NAMES: Record<string, string> = { python: "Python", javascript: "JavaScript", c: "C", cpp: "C++" };
 const RUN_LINE: Record<string, string> = { python: "python3 main.py", javascript: "node main.js", c: "clang main.c && ./main", cpp: "clang++ main.cpp && ./main" };
@@ -21,8 +45,9 @@ export function runnable(language: string): string | null {
 
 /** Colours for code, as React elements: the code is only ever text. */
 export function highlight(code: string, language: string): ReactNode[] {
-  const words = new Set((KEYWORDS[language] ?? "").split(" "));
-  const comment = COMMENT[language];
+  const generic = !(language in KEYWORDS);
+  const words = new Set((KEYWORDS[language] ?? GENERIC_WORDS).split(" "));
+  const comment = COMMENT[language] ?? (generic ? commentFor(language) : undefined);
   const out: ReactNode[] = [];
   let at = 0, plain = "", key = 0;
   const flush = () => { if (plain) { out.push(plain); plain = ""; } };
@@ -45,7 +70,9 @@ export function highlight(code: string, language: string): ReactNode[] {
       let end = at + 1;
       while (end < code.length && /\w/.test(code[end]!)) end += 1;
       const word = code.slice(at, end);
-      if (words.has(word)) { flush(); out.push(<span key={key++} className="tok-keyword">{word}</span>); } else plain += word;
+      if (words.has(generic ? word.toLowerCase() : word)) { flush(); out.push(<span key={key++} className="tok-keyword">{word}</span>); }
+      else if (/^\s*\(/.test(code.slice(end, end + 3))) { flush(); out.push(<span key={key++} className="tok-fn">{word}</span>); }  // a call: the steps stand out
+      else plain += word;
       at = end;
       continue;
     }
@@ -82,14 +109,16 @@ export function CodeBlock({ code, language }: { code: string; language: string }
   const copy = async () => {
     try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* the page may not be allowed: nothing is claimed */ }
   };
+  const pseudo = PSEUDO.has(language) || (PLAIN.has(language) && looksLikeCode(code));
+  const colours = name ?? (pseudo ? "pseudocode" : PLAIN.has(language) || NOT_CODE.has(language) ? null : language);
   if (open && name) return <CodeRunner language={name} code={code} />;
   return (
-    <figure className="term term--block">
-      <TerminalBar label={name ? LANGUAGE_NAMES[name]! : language || "code"}>
+    <figure className={`term term--block ${language || pseudo ? "" : "term--plain"}`}>
+      <TerminalBar label={name ? LANGUAGE_NAMES[name]! : pseudo ? "Pseudocode" : language || "text"}>
         <button type="button" className="term__btn" onClick={() => void copy()}>{copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />} {copied ? "Copied" : "Copy"}</button>
         {name && <button type="button" className="term__btn term__btn--run" onClick={() => setOpen(true)}><Play size={13} aria-hidden="true" /> Try it</button>}
       </TerminalBar>
-      <pre className="term__code"><code>{name ? highlight(code, name) : code}</code></pre>
+      <pre className="term__code"><code>{colours ? highlight(code, colours) : code}</code></pre>
     </figure>
   );
 }

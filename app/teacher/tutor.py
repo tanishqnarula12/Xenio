@@ -20,6 +20,7 @@ _ASKS_TO_LEARN = re.compile(
     r"\b(?:teach|explain|explanation|elaborate|describe|walk me through|help me understand|understand|confused|confusing|don'?t get|do not get|can'?t get|what does .{1,60} mean|meaning of|define|definition of|"
     r"difference between|differences between|compare|versus|vs|concept of|intuition|derive|derivation|prove|proof of|quiz me|test me on|give me a problem|learn|study|revise|"
     r"samjha\w*|samjho|sikha\w*|padha\w*|kya hai|kya hota|kya hote|kya hoti|kaise|kyu|kyun|kyon|matlab|erkl[äa]r\w*)\b|समझा|सिखा|पढ़ा|क्या है|क्या होत|कैसे|क्यों|मतलब", re.IGNORECASE)
+SEARCH_MARK = "<<search>>"
 BACKUP_MODELS = ("deepseek-v4-1-flash", "gpt-oss-120b")
 # a quiz, as opposed to a quiz app: "build a quiz website" is engineering, not practice
 _ASKS_FOR_PRACTICE = re.compile(r"\b(?:mcqs?|multiple[- ]choice|quiz(?:zes)?|practice (?:questions?|problems?|test|set)|(?:\d+|some|few|more|harder|tough|tougher|difficult|advanced) (?:\w+ )?questions?|questions? (?:on|about|from)|flash ?cards?|mock test)\b", re.IGNORECASE)
@@ -37,6 +38,11 @@ _THIS_HERE = re.compile(r"\b(?:screen|page|window|tab|this|that|these|those|here
 _MINE = re.compile(r"\b(?:my|mine|our|mera|meri|mere|hamara)\b", re.IGNORECASE)
 _ABOUT_XENIO = re.compile(r"\b(?:you|your|yourself|xenio|hermes|tum|aap|tumhara|aapka)\b", re.IGNORECASE)
 _RIGHT_NOW = re.compile(r"\b(?:today|tonight|tomorrow|yesterday|now|currently|current|latest|recent|news|price|prices|stock|stocks|score|scores|weather|temperature|who won|this week|this month|this year|aaj|kal|abhi)\b", re.IGNORECASE)
+# news and people's lives change after any model was trained: the main model searches the web for these (2026-12-07: "jensen huang affairs" was answered from memory with "not aware of any")
+_NEWS = re.compile(r"\b(?:affairs?|scandals?|controvers(?:y|ies|ial)|allegations?|lawsuits?|sued|arrested|jailed|charged with|resign\w*|fired|sacked|died|passed away|death of|still alive|"
+                   r"elections?|elected|polls?|ceasefire|net worth|salary|richest|married|marriage|wife|husband|girlfriend|boyfriend|dating|divorc\w*|rumou?rs?|gossip|"
+                   r"acquisitions?|acquired|merger|ipo|launched|release date|announced|announcement|trending|viral|box office|upcoming|happening|"
+                   r"ceo|founder of|chairman|president of|prime minister|minister|20[2-9]\d)\b", re.IGNORECASE)
 _MAKE = re.compile(r"\b(?:image|images|picture|pictures|photo|photos|wallpaper|poster|logo|generate|draw|paint|lesson)\b", re.IGNORECASE)
 MAX_FOLLOW_UP_WORDS = 16
 
@@ -46,7 +52,7 @@ def wants_teaching(text: str, taught_last: bool = False, has_file: bool = False)
     words = _POLITE.sub("", (text or "").strip(), count=1)
     if has_file:  # about what they attached: read and answered, no hands needed
         return not _FILE_HANDS.search(words) and bool(_ASKS_TO_LEARN.search(words) or _QUESTION.search(words) or re.search(r"\b(?:improve|review|summari[sz]e|feedback|tell me|check|better|look at)\b", words, re.IGNORECASE))
-    if not words or _HANDS.search(words) or _ABOUT_XENIO.search(words) or _RIGHT_NOW.search(words) or _MAKE.search(words):
+    if not words or _HANDS.search(words) or _ABOUT_XENIO.search(words) or _RIGHT_NOW.search(words) or _NEWS.search(words) or _MAKE.search(words):
         return False
     if _THIS_HERE.search(words) and not taught_last:  # "explain this error": what it points at is on the screen
         return False
@@ -71,6 +77,15 @@ How to answer:
   - Keep labels short: a few words naming the step, and at most one line of detail after \\n, like A["Check the middle\\nmid = 4, value 19"].
   - Mark what matters: :::key on the one idea to remember, :::good on a good outcome, :::bad on a failure, like F["Found at index 5"]:::good. Use no other styling and no colours.
   - Simple letters as node ids, every label in double quotes, no HTML, at most 12 nodes. A diagram must be as true as your text: draw the real relationship, including what is not known.
+- Show a real picture when seeing the actual thing teaches more than words or a drawn flow: a standard textbook figure (the AES round, a Feistel network, the TCP handshake), anatomy, an apparatus, a place, a person, a work of art. Write a fenced block in the language images holding one short search per line, worded the way such a file on Wikimedia Commons would be named, then optionally | and a one-line caption. At most 2 lines, at most one such block per answer, placed where it helps:
+```images
+AES round function | One round: SubBytes, ShiftRows, MixColumns, AddRoundKey
+```
+  The screen finds the pictures and credits them, and shows nothing when none fit: so never refer to a picture as if it is certainly there, and never write an image address or a Markdown image. Not for something abstract you can draw better yourself, and not for a quick answer.
+- A matrix or grid of values (a state, a key, a table of bytes): a fenced block with one row per line and the values separated by spaces, a line ending in ":" naming each grid, and a short note after a row in brackets if needed. The screen draws it as a grid.
+- Talk the way they talk. Match their register and energy: when they write casually (slang, "bro", lowercase, emojis, Hinglish), answer like a friend who really knows this, relaxed and warm, with a bit of their energy and their kind of words; when they write formally, be formal and precise; when they are excited, share it; when they are frustrated, stay calm, acknowledge it in a few words and get to the fix. Never copy swearing or insults back at them, never overdo slang, and never let the tone cost accuracy or clarity.
+- Diagrams and pictures are for understanding how something works. Never draw a diagram of news, events, a timeline, or a person's life or career, and never show a picture block for those either: write them as text.
+- If the answer depends on news, current events, what a living person or company has done recently, or anything that may have changed since you learned it, or you simply do not know it, reply with exactly <<search>> and nothing else: the question then goes to someone who searches the web.
 - Be right. Think it through before you write. Never state a relationship you are not sure of. Say what is open or debated as open (for example whether P equals NP). Say plainly what you are unsure of. Never invent facts, numbers, sources or quotes. If you do not recognise the subject, say so and ask where they met it.
 - Assume an intelligent person new to this, unless the conversation shows otherwise, and adapt when they say so ("simpler", "exam tomorrow", "more detail"). Do not interrogate them about their level.
 - On a follow-up, answer what was asked. Do not repeat what you already said.
@@ -136,6 +151,8 @@ class Tutor:
         loop = asyncio.get_running_loop()
         said: list[str] = []
         waiting: deque[str] = deque()
+        held: list[str] = []  # the first words wait until they are surely not the hand-over mark
+        state = {"decided": False, "search": False}
 
         def deliver() -> None:
             while waiting and on_piece is not None:
@@ -144,6 +161,17 @@ class Tutor:
         def piece(words: str) -> bool:
             if self._stop:
                 return False
+            if not state["decided"]:
+                held.append(words)
+                start = "".join(held).lstrip()
+                if start.startswith(SEARCH_MARK):
+                    state["search"] = True
+                    return False  # it needs the web: nothing shown, the main model takes it
+                if SEARCH_MARK.startswith(start):
+                    return True
+                state["decided"] = True
+                words = "".join(held)
+                held.clear()
             said.append(words)
             waiting.append(words)
             loop.call_soon_threadsafe(deliver)
@@ -154,9 +182,18 @@ class Tutor:
         first = self._model or client.teacher_model
         for model in [first, *[m for m in BACKUP_MODELS if m != first]]:
             payload = {"model": model, "temperature": 0.4, "max_tokens": 6000, "messages": messages}
+            held.clear()
+            state.update(decided=False, search=False)
             try:
                 try:
                     whole = await asyncio.to_thread(client.stream_text, payload, 150.0, piece)
+                    if state["search"] or str(whole).strip().startswith(SEARCH_MARK):
+                        return None
+                    if held:  # a reply shorter than the mark: show it now
+                        state["decided"] = True
+                        said.append("".join(held))
+                        waiting.append("".join(held))
+                        held.clear()
                 finally:
                     deliver()  # the reply is about to end: nothing may arrive after it (seen: every word, one run in four)
             except NabhError as exc:

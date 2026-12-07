@@ -7,6 +7,8 @@ import type { XenioEvent } from "../api/types";
 import { Speaker, startRecording, unlockAudio, VoiceError, type Recording } from "../voice/audio";
 import { Store } from "./store";
 
+const SEND_RETRY_MS = 15_000;  // a message sent while XENIO restarts goes once it is back
+
 export class AppController {
   readonly speaker = new Speaker();
   /** how the microphone is recorded (replaceable in tests) */
@@ -89,13 +91,23 @@ export class AppController {
       return false;
     }
     void unlockAudio(); // inside the click: lets the reply be spoken later
-    try {
-      const { turn } = files.length ? await this.api.chat(clean, via, quiet, files) : await this.api.chat(clean, via, quiet);
-      if (via === "voice") this.voiceTurns.add(turn);
-      return true;
-    } catch (error) {
-      this.store.notify({ tone: "danger", title: "Not sent", message: error instanceof Error ? error.message : String(error) });
-      return false;
+    const started = Date.now();
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const { turn } = files.length ? await this.api.chat(clean, via, quiet, files) : await this.api.chat(clean, via, quiet);
+        if (via === "voice") this.voiceTurns.add(turn);
+        return true;
+      } catch (error) {
+        // Unreachable (XENIO restarting) or "still starting": the message surely never began, so it is safe to send it
+        // again. Never after a timeout: that one may be running already, and must not run twice.
+        const status = error instanceof ApiError ? error.status : -1;
+        if ((status === 0 || status === 503) && Date.now() - started < SEND_RETRY_MS) {
+          await new Promise((done) => setTimeout(done, Math.min(2000, 400 * 2 ** attempt)));
+          continue;
+        }
+        this.store.notify({ tone: "danger", title: "Not sent", message: error instanceof Error ? error.message : String(error) });
+        return false;
+      }
     }
   }
 

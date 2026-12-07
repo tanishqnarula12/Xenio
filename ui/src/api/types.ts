@@ -6,6 +6,9 @@ export const ORB_STATES = [
 ] as const;
 export type OrbState = (typeof ORB_STATES)[number];
 
+/** A picture from Wikimedia Commons, found for an answer's ```images block (app/ui/webimages.py). */
+export interface WebImage { id: string; title: string; source: string; license: string; author: string; width: number; height: number; site?: string }
+
 export interface BackgroundWork {
   state: OrbState | null;
   runs: number;

@@ -264,3 +264,31 @@ class TestWhenTheBestTeacherCannotAnswer:
 
         out = asyncio.run(Tutor(nabh_factory=lambda: Drops()).answer("what is recursion?", [], None, lambda p: None))
         assert Drops.asked == 1 and out[0].startswith("Half an") and "dropped" in out[0]
+
+
+class TestNewsGoesToTheWeb:
+    """2026-12-07: "jensen huang affairs" was answered from the teacher's memory ("not aware of any"); the main model searches the web."""
+
+    @pytest.mark.parametrize("words", ["can you tell me about the jensen huangs affairs!?", "what is the latest controversy around elon musk?", "who is the ceo of openai?",
+                                       "what is jensen huang's net worth?", "who won the 2026 election?", "is sam altman married?", "why was he fired from the company?"])
+    def test_news_and_people_stay_with_the_main_model(self, words):
+        assert not wants_teaching(words)
+
+    @pytest.mark.parametrize("words", ["is a virus alive?", "how is energy released in respiration?", "explain the causes of the french revolution", "what is the age of the universe?"])
+    def test_study_questions_still_reach_the_teacher(self, words):
+        assert wants_teaching(words)
+
+    def test_the_teacher_hands_over_what_it_cannot_know_and_shows_nothing(self):
+        got: list[str] = []
+        out = asyncio.run(Tutor(nabh_factory=lambda: FakeClient(text="<<search>>")).answer("who is jensen huang?", [], None, got.append))
+        assert out is None and got == []
+
+    def test_a_short_answer_is_still_shown(self):
+        got: list[str] = []
+        out = asyncio.run(Tutor(nabh_factory=lambda: FakeClient(text="42")).answer("what is 6 times 7?", [], None, got.append))
+        assert out == ("42", False) and "".join(got) == "42"
+
+    def test_it_is_told_when_to_search_and_never_to_chart_news(self):
+        from app.teacher.modes import TEACHING_NOTE
+        assert "<<search>>" in PROMPT and "web_search" in TEACHING_NOTE and "without being asked" in TEACHING_NOTE
+        assert "career" in PROMPT and "career" in TEACHING_NOTE

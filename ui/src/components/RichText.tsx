@@ -1,13 +1,22 @@
-import { Fragment, type ReactNode } from "react";
+import { MatrixBlock, parseMatrices } from "./Matrix";
+import { createContext, Fragment, useContext, type ReactNode } from "react";
 import { CodeBlock } from "../teach/code";
 import { MermaidView } from "../teach/Mermaid";
 import { QuizBlock } from "../teach/Quiz";
+import { WebImages } from "./WebImages";
 
 // Safe rendering of XENIO's answers (and of anything that came from outside: web pages, mail, reports). The text is
 // turned into React elements - never into HTML - so markup in it shows as text and cannot run. Only http(s) links
 // become links, and they open in a new tab without a referrer.
 
 const INLINE = /((?<![\w$])\$(?=[^\s$\d\\]|\d*[A-Za-z\\])[^$\n]*?[^\s$]\$(?![\d\w])|\*\*[^*\n]+\*\*|(?<![\w*])\*(?=[^\s*])[^*\n]*?[^\s*]\*(?![\w*])|`[^`\n]+`|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+
+// Fences with no real language: a picture block can arrive in one of these.
+const PLAIN_FENCES = new Set(["", "text", "plain", "plaintext", "txt", "md", "markdown"]);
+// Labels a model puts on a block of values (2026-12-07: a "grid" block showed as a terminal). Never a programming
+// language: lines of assembly ("mov eax, 1") are rows of short words too.
+const MATRIX_LABELS = new Set(["", "text", "plain", "plaintext", "txt", "matrix", "matrices", "grid", "table", "state", "bytes", "hex",
+  "array", "data", "math", "output", "values", "block", "key", "aes", "des", "board", "layout"]);
 
 export function safeUrl(raw: string): string | null {
   try {
@@ -73,9 +82,19 @@ function isTable(lines: string[], i: number): boolean {
   return lines[i]!.includes("|") && i + 1 < lines.length && lines[i + 1]!.includes("-") && TABLE_RULE.test(lines[i + 1]!);
 }
 
+/** Draw left-to-right flowcharts top-to-bottom instead: the phone version of a shared chat, where a wide flow would shrink to
+ * an unreadable strip (components/Share.tsx). */
+export const VerticalDiagrams = createContext(false);
+
+export function verticalFlows(text: string): string {
+  return text.replace(/(```mermaid[ \t]*\n(?:%%[^\n]*\n|\s*\n)*\s*(?:flowchart|graph))[ \t]+(?:LR|RL)\b/g, "$1 TB")
+    .replace(/(\n[ \t]*direction[ \t]+)(?:LR|RL)\b/g, "$1TB");
+}
+
 export function RichText({ text, className }: { text: string; className?: string }) {
+  const vertical = useContext(VerticalDiagrams);
   const blocks: ReactNode[] = [];
-  const lines = (text ?? "").replace(/\r\n/g, "\n").split("\n");
+  const lines = (vertical ? verticalFlows(text ?? "") : text ?? "").replace(/\r\n/g, "\n").split("\n");
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
@@ -86,7 +105,20 @@ export function RichText({ text, className }: { text: string; className?: string
       while (i < lines.length && !lines[i]!.startsWith("```")) { code.push(lines[i]!); i += 1; }
       const closed = i < lines.length;
       i += 1;
-      const body = code.join("\n");
+      let body = code.join("\n");
+      // a picture block wrapped in a plain fence, its label on the first line (seen 2026-12-07: ```text\nimages\nJensen_Huang.jpg | …)
+      const first = code.findIndex((l) => l.trim());
+      let pictures = language === "images" || language === "image" || language === "pictures";
+      if (!pictures && PLAIN_FENCES.has(language) && first >= 0 && /^(?:images?|pictures?|photos?)\s*:?$/i.test(code[first]!.trim())) {
+        pictures = true;
+        body = code.slice(first + 1).join("\n");
+      }
+      if (pictures) {  // searches, never addresses: see WebImages
+        if (closed) blocks.push(<WebImages key={`b${blocks.length}`} source={body} />);
+        continue;
+      }
+      const matrices = closed && MATRIX_LABELS.has(language) ? parseMatrices(body) : null;
+      if (matrices) { blocks.push(<MatrixBlock key={`b${blocks.length}`} matrices={matrices} />); continue; }
       blocks.push(language === "mermaid"
         ? (closed ? <MermaidView key={`b${blocks.length}`} source={body} alt="A diagram from the answer" showSource /> : <p key={`b${blocks.length}`} className="meta">Drawing the diagram…</p>)
         : language === "quiz"

@@ -1,5 +1,5 @@
 import { ModelPicker } from "./ModelPicker";
-import { ArrowUp, Check, Copy, FileText, Mic, MicOff, Paperclip, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, Check, Copy, FileText, GitBranch, Globe, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
 import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Message, ToolActivity, UploadedFile } from "../api/types";
@@ -9,6 +9,7 @@ import { useApp, useAppState } from "../state/context";
 import { friendlyTool } from "../orb/machine";
 import { ApprovalCard } from "./ApprovalCard";
 import { RichText, safeUrl } from "./RichText";
+import { useReveal } from "./Reveal";
 import { Status } from "./ui";
 import { useOrbState } from "./useOrbState";
 import { XenioMark } from "./XenioMark";
@@ -22,44 +23,162 @@ function ActionLine({ line }: { line: string }) {
   return <li><Status tone={tone}>{word}</Status> <span className="action-text">{m[2]}</span></li>;
 }
 
+// Looking something up is how an answer was found, not something XENIO did for them: the sources say it (2026-12-07).
+const LOOKUP = /^\s*\[done\]\s*(?:web_search|web_extract)\b/i;
+// A list of links the model wrote at the end, when the pages are already listed under the answer.
+const SOURCES_LINE = /\n+[ \t]*(?:[*_#>-]+\s*)?sources?\s*(?:[*_]+)?\s*:[^]*$/i;
+
+export function withoutSourcesLine(text: string): string {
+  const cut = text.replace(SOURCES_LINE, "");
+  return cut.trim() ? cut : text;
+}
+
+function siteOf(url: string | null): string {
+  if (!url) return "";
+  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
+}
+
+/** One quiet line under the answer, like ChatGPT: "Searched the web · 5 sources"; open it for the pages. */
+function Sources({ sources, searched }: { sources: { title: string; url: string }[]; searched: boolean }) {
+  const pages = sources.map((s) => ({ ...s, url: safeUrl(s.url) }));
+  const sites = [...new Set(pages.map((p) => siteOf(p.url)).filter(Boolean))];
+  return (
+    <details className="sources">
+      <summary className="sources__summary">
+        <Globe size={13} aria-hidden="true" />
+        <span>{searched ? "Searched the web · " : ""}{pages.length} {pages.length === 1 ? "source" : "sources"}</span>
+        {sites.length > 0 && <span className="sources__sites">{sites.slice(0, 2).join(", ")}{sites.length > 2 ? ` +${sites.length - 2}` : ""}</span>}
+      </summary>
+      <ol className="sources__list" aria-label="Sources">
+        {pages.map((p, i) => (
+          <li key={i}>
+            {p.url ? <a href={p.url} target="_blank" rel="noopener noreferrer"><span className="sources__site">{siteOf(p.url)}</span><span className="sources__title">{p.title || p.url}</span></a>
+              : <span className="sources__title">{p.title}</span>}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 const MAX_MESSAGE = 32_000; // app/ui/controller.py MAX_MESSAGE
 
-function MessageView({ message, arrived = false }: { message: Message; arrived?: boolean }) {
-  if (message.role === "user") {
-    return (
-      <div className="msg msg--user">
-        <p className="msg__text">{message.text}</p>
-        {!!message.files?.length && <ul className="msg__files" aria-label="Files added">{message.files.map((f) => <li key={f.id} className="file-chip"><FileText size={13} aria-hidden="true" /><span>{f.name}</span></li>)}</ul>}
-        {message.via === "voice" && <span className="meta">Said aloud</span>}
-      </div>
-    );
-  }
+interface MessageControls {
+  /** the newest answer: it can be asked for again */
+  last?: boolean;
+  /** messages come after this one: editing it replaces them */
+  later?: number;
+  /** XENIO is answering: nothing can change under it */
+  busy?: boolean;
+}
+
+/** Your message, changed in place and sent again (2026-12-07: "edit the prompt like in ChatGPT or Claude"). */
+function EditMessage({ message, later, onDone }: { message: Message; later: number; onDone: () => void }) {
+  const { app } = useApp();
+  const [text, setText] = useState(message.text);
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el) { el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 320)}px`; }
+  }, [text]);
+  const send = async () => {
+    const words = text.trim();
+    if (!words || sending) return;
+    if (words === message.text.trim()) { onDone(); return; }
+    setSending(true);
+    setError("");
+    try {
+      await app.api.editMessage(message.id, words);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That could not be sent");
+      setSending(false);
+    }
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape") { e.preventDefault(); onDone(); }
+    else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+  };
   return (
-    <div className={`msg msg--assistant ${message.ok === false && !message.cancelled ? "msg--failed" : ""} ${arrived ? "msg--arrived" : ""}`}>
-      <span className="msg__mark" aria-hidden="true"><XenioMark size={16} /></span>
-      <div className="msg__body">
-      {message.cancelled && <Status tone="neutral">Stopped</Status>}
-      {message.ok === false && !message.cancelled && <Status tone="danger">This request failed</Status>}
-      {message.text ? <RichText text={message.text} /> : !message.cancelled && <p className="meta">No answer came back.</p>}
-      {message.attachments?.map((card) => (card.kind === "lesson" ? <LessonCard key={`l${card.id}`} id={Number(card.id)} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
-      {!!message.actions?.length && <ul className="actions" aria-label="What XENIO did">{message.actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
-      {!!message.sources?.length && (
-        <ul className="sources" aria-label="Sources">
-          {message.sources.slice(0, 3).map((s, i) => {
-            const url = safeUrl(s.url);
-            return <li key={i}>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{s.title || url}</a> : s.title}</li>;
-          })}
-          {message.sources.length > 3 && <li className="meta sources__more">and {message.sources.length - 3} more</li>}
-        </ul>
-      )}
-      {message.text && <CopyAnswer text={message.text} />}
+    <div className="msg-edit">
+      <textarea ref={box} className="msg-edit__box" value={text} maxLength={MAX_MESSAGE} aria-label="Edit your message" onChange={(e) => setText(e.target.value)} onKeyDown={onKey} rows={1} />
+      {later > 0 && <p className="msg-edit__note">Sending replaces the {later === 1 ? "answer" : `${later} messages`} after this.</p>}
+      {error && <p className="msg-edit__error" role="alert">{error}</p>}
+      <div className="msg-edit__actions">
+        <button type="button" className="btn btn--quiet" onClick={onDone} disabled={sending}>Cancel</button>
+        <button type="button" className="btn btn--primary" onClick={() => void send()} disabled={sending || !text.trim()}>{sending ? "Sending…" : "Send"}</button>
       </div>
     </div>
   );
 }
 
-/** Copy an answer as it was written. It says so for a moment once it is copied. */
-function CopyAnswer({ text }: { text: string }) {
+export function MessageView({ message, arrived = false, last = false, later = 0, busy = false }: { message: Message; arrived?: boolean } & MessageControls) {
+  const text = message.role === "assistant" ? (message.sources?.length ? withoutSourcesLine(message.text ?? "") : message.text ?? "") : "";
+  const actions = (message.actions ?? []).filter((a) => !LOOKUP.test(a));
+  const searched = actions.length < (message.actions?.length ?? 0);
+  const shown = useReveal(text, message.turn || message.id, arrived);
+  const writing = shown.length < text.length;
+  const [editing, setEditing] = useState(false);
+  if (message.role === "user") {
+    if (editing) return <div className="msg-mine msg-mine--editing"><EditMessage message={message} later={later} onDone={() => setEditing(false)} /></div>;
+    return (
+      <div className="msg-mine">
+        <div className="msg msg--user">
+          <p className="msg__text">{message.text}</p>
+          {!!message.files?.length && <ul className="msg__files" aria-label="Files added">{message.files.map((f) => <li key={f.id} className="file-chip"><FileText size={13} aria-hidden="true" /><span>{f.name}</span></li>)}</ul>}
+          {message.via === "voice" && <span className="meta">Said aloud</span>}
+        </div>
+        <div className="msg__tools msg__tools--mine">
+          <CopyButton text={message.text} label="Copy your message" />
+          {!busy && !message.files?.length && <button type="button" className="msg__tool" onClick={() => setEditing(true)} aria-label="Edit your message" title="Edit"><Pencil size={14} aria-hidden="true" /><span>Edit</span></button>}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={`msg msg--assistant ${message.ok === false && !message.cancelled ? "msg--failed" : ""} ${arrived ? "msg--arrived" : ""} ${writing ? "msg--writing" : ""}`}>
+      <span className="msg__mark" aria-hidden="true"><XenioMark size={16} /></span>
+      <div className="msg__body">
+      {message.cancelled && <Status tone="neutral">Stopped</Status>}
+      {message.ok === false && !message.cancelled && <Status tone="danger">This request failed</Status>}
+      {message.text ? <RichText text={shown} /> : !message.cancelled && <p className="meta">No answer came back.</p>}
+      {!writing && message.attachments?.map((card) => (card.kind === "lesson" ? <LessonCard key={`l${card.id}`} id={Number(card.id)} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
+      {!writing && !!actions.length && <ul className="actions" aria-label="What XENIO did">{actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
+      {!writing && !!message.sources?.length && <Sources sources={message.sources} searched={searched} />}
+      {!writing && <AnswerTools message={message} last={last} busy={busy} />}
+      </div>
+    </div>
+  );
+}
+
+/** Under an answer: copy it, ask for a new one (the newest), or go on from here in a new chat. */
+function AnswerTools({ message, last, busy }: { message: Message; last: boolean; busy: boolean }) {
+  const { app } = useApp();
+  const [error, setError] = useState("");
+  const kept = Boolean(message.id) && !message.cancelled;
+  const run = (work: () => Promise<unknown>) => { setError(""); work().catch((e: unknown) => setError(e instanceof Error ? e.message : "That did not work")); };
+  return (
+    <>
+      <div className="msg__tools">
+        {message.text && <CopyButton text={message.text} label="Copy the answer" />}
+        {kept && last && !busy && <button type="button" className="msg__tool" onClick={() => run(() => app.api.regenerate(message.id))} aria-label="Get a new answer" title="Get a new answer"><RefreshCw size={14} aria-hidden="true" /><span>Retry</span></button>}
+        {kept && !busy && <button type="button" className="msg__tool" onClick={() => run(() => app.api.branch(message.id))} aria-label="Branch in a new chat" title="Go on from here in a new chat"><GitBranch size={14} aria-hidden="true" /><span>Branch</span></button>}
+      </div>
+      {error && <p className="msg__tool-error" role="alert">{error}</p>}
+    </>
+  );
+}
+
+/** Copy a message as it was written. It says so for a moment once it is copied. */
+function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -74,11 +193,9 @@ function CopyAnswer({ text }: { text: string }) {
     }
   };
   return (
-    <div className="msg__tools">
-      <button type="button" className="msg__tool" onClick={() => void copy()} aria-label={copied ? "Copied" : "Copy the answer"}>
-        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<span>{copied ? "Copied" : "Copy"}</span>
-      </button>
-    </div>
+    <button type="button" className="msg__tool" onClick={() => void copy()} aria-label={copied ? "Copied" : label}>
+      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<span>{copied ? "Copied" : "Copy"}</span>
+    </button>
   );
 }
 
@@ -134,12 +251,21 @@ function NextSteps({ choices, quiet }: { choices: string[]; quiet: boolean }) {
   );
 }
 
+/** The reply as it comes, written out word by word (components/Reveal.tsx). */
+function LiveText({ text, turn }: { text: string; turn: string }) {
+  return <RichText text={useReveal(text, turn, true)} />;
+}
+
 export function Transcript({ limit, quiet = false }: { limit?: number; quiet?: boolean }) {
   const conversation = useAppState((s) => s.conversation);
   const streaming = useAppState((s) => s.streaming);
+  const arrived = useAppState((s) => s.arrived);
   const tools = useAppState((s) => s.tools);
   const box = useRef<HTMLDivElement>(null);
   const shown = limit ? conversation.slice(-limit) : conversation;
+  const turnOn = useAppState((s) => Boolean(s.assistant?.turn));
+  const busy = Boolean(streaming) || turnOn;
+  const lastAnswer = shown.map((m) => m.role).lastIndexOf("assistant");
   const known = useRef<Set<string> | null>(null); // answers already there when this opened do not animate in
   if (known.current === null) known.current = new Set(conversation.map((m) => m.id));
 
@@ -174,15 +300,16 @@ export function Transcript({ limit, quiet = false }: { limit?: number; quiet?: b
   }
   return (
     <div className="transcript" ref={box}>
-      {shown.map((m) => <MessageView key={m.id} message={m} arrived={m.role === "assistant" && !known.current!.has(m.id)} />)}
+      {shown.map((m, i) => <MessageView key={m.id} message={m} arrived={m.role === "assistant" && m.id === arrived && !known.current!.has(m.id)}
+        last={i === lastAnswer} later={shown.length - 1 - i} busy={busy} />)}
       {!streaming && shown.at(-1)?.role === "assistant" && !!shown.at(-1)?.next?.length && <NextSteps choices={shown.at(-1)!.next!} quiet={quiet} />}
       {streaming && (
-        <div className="msg msg--assistant msg--live" aria-live="polite" aria-busy="true">
+        <div className="msg msg--assistant msg--live msg--writing" aria-live="polite" aria-busy="true">
           <span className="msg__mark msg__mark--live" aria-hidden="true"><XenioMark size={16} /></span>
           <div className="msg__body">
             <WorkingLine tools={tools} writing={Boolean(streaming.text)} />
             <LiveTools tools={tools} />
-            {streaming.text ? <RichText text={streaming.text} /> : null}
+            {streaming.text ? <LiveText text={streaming.text} turn={streaming.turn} /> : null}
           </div>
         </div>
       )}

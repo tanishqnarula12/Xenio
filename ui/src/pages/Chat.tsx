@@ -1,5 +1,7 @@
-import { AudioLines, History, MessageSquarePlus, Trash2 } from "lucide-react";
+import { AudioLines, History, MessageSquarePlus, Share, Trash2 } from "lucide-react";
+import { ShareDialog } from "../components/Share";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChatSummary } from "../api/types";
 import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
@@ -94,6 +96,9 @@ export function ChatPage() {
   const answering = useAppState((s) => Boolean(s.streaming)); // the answer shows what XENIO is doing, beside its mark
   const { sentence } = useOrbState();
   const [side, setSide] = useState(() => window.innerWidth > 820);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [sharing, setSharing] = useState(false);
+  useEffect(() => setSlot(document.getElementById("topbar-slot")), []);
   const newConversation = () => void app.api.newConversation().catch((e: Error) =>
     app.store.notify({ tone: "danger", title: "Could not start a new conversation", message: e.message }));
 
@@ -102,11 +107,18 @@ export function ChatPage() {
     {side && <ChatList onPicked={() => { if (window.innerWidth <= 820) setSide(false); }} onNew={() => { newConversation(); if (window.innerWidth <= 820) setSide(false); }} />}
     <div className="chat-page">
       <h1 className="sr-only">Chat</h1>
-      <div className="chat-page__bar">
-        <IconButton label={side ? "Hide your chats" : "Show your chats"} icon={History} aria-pressed={side} onClick={() => setSide((v) => !v)} />
-        <IconButton label="New conversation" icon={MessageSquarePlus} onClick={newConversation} />
-        <a className="icon-btn" href={href("home")} aria-label="Talk to XENIO, with the orb" title="Talk to XENIO, with the orb"><AudioLines size={18} aria-hidden="true" /></a>
-      </div>
+      {sharing && <ShareDialog onClose={() => setSharing(false)} />}
+      {(() => {
+        const bar = (
+          <>
+            <IconButton label={side ? "Hide your chats" : "Show your chats"} icon={History} aria-pressed={side} onClick={() => setSide((v) => !v)} />
+            <IconButton label="New conversation" icon={MessageSquarePlus} onClick={newConversation} />
+            <IconButton label="Share this chat" icon={Share} onClick={() => setSharing(true)} />
+            <a className="icon-btn" href={href("home")} aria-label="Talk to XENIO, with the orb" title="Talk to XENIO, with the orb"><AudioLines size={18} aria-hidden="true" /></a>
+          </>
+        );
+        return slot ? createPortal(bar, slot) : <div className="chat-page__bar">{bar}</div>;  // in the top bar: no row of its own
+      })()}
       <div className="chat-page__scroll">
         <div className="chat-page__column">
           {empty ? (

@@ -98,6 +98,12 @@ export class FakeApi implements XenioApi {
   chats = vi.fn(async (_query: string, _signal?: AbortSignal) => ({ chats: [] as import("../api/types").ChatSummary[], current: null as string | null }));
   changeChat = vi.fn(async (_id: string, _action: "open" | "delete") => ({ ok: true }));
   deleteAllChats = vi.fn(async () => ({ ok: true, removed: 0 }));
+  editMessage = vi.fn(async (_m: string, _t: string) => ({ turn: "t9" }));
+  regenerate = vi.fn(async (_m: string) => ({ turn: "t9" }));
+  branch = vi.fn(async (_m: string) => ({ ok: true, id: "chat_00000000000000b1" }));
+  chatAll = vi.fn(async (id: string): Promise<{ id: string; title: string; messages: import("../api/types").Message[] }> => ({ id, title: "A chat", messages: [] }));
+  saveShare = vi.fn(async (_t: string, _h: string, format: "pdf" | "html" = "html") => ({ saved: `~/Downloads/XENIO - A chat.${format}`, name: `XENIO - A chat.${format}`, format }));
+  openShare = vi.fn(async (_n: string, _r: boolean) => ({ ok: true }));
   setPaused = vi.fn(async () => ({}));
   dismissError = vi.fn(async () => ({}));
   approvals = vi.fn(async () => ({ pending: [] as Approval[], history: [] as Approval[] }));
@@ -119,6 +125,8 @@ export class FakeApi implements XenioApi {
   changeMemory = vi.fn(async (c: import("../api/types").MemoryChange) => ({ ok: true, store: "user", action: c.action }));
   image = vi.fn(async (id: string): Promise<import("../api/types").ImageJob> => ({ id, state: "generating", prompt: "a boat", size: "1024x1024" }));
   imageFile = vi.fn(async (_id: string): Promise<ArrayBuffer> => new ArrayBuffer(8));
+  webImages = vi.fn(async (query: string): Promise<{ query: string; images: import("../api/types").WebImage[] }> => ({ query, images: [] }));
+  webImageFile = vi.fn(async (_id: string): Promise<ArrayBuffer> => new ArrayBuffer(8));
   changeImage = vi.fn(async (id: string, _c: Record<string, unknown>): Promise<import("../api/types").ImageJob & { jobs?: import("../api/types").ImageJob[]; saved?: string }> => ({ id, state: "generating", prompt: "a boat", size: "1024x1024" }));
   upload = vi.fn(async (f: File): Promise<import("../api/types").UploadedFile> => ({ id: "f1", name: f.name, size: f.size, kind: "text", mime: "" }));
   learning = vi.fn(async (): Promise<import("../api/types").LearningOverview> => ({ topics: [], modes: { teach: "Teach me" }, default_mode: "teach", writer: true, style: "", due: [] }));

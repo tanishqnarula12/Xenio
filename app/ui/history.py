@@ -126,6 +126,50 @@ class ChatHistory:
             rows = conn.execute("SELECT body FROM messages WHERE chat_id = ? ORDER BY seq", (chat_id,)).fetchall()
         return [json.loads(r["body"]) for r in rows]
 
+    def title(self, chat_id: str) -> str:
+        with self._connect() as conn:
+            row = conn.execute("SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return row["title"] if row else ""
+
+    def retitle(self, chat_id: str, first_words: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE chats SET title = ? WHERE id = ?", (title_of(first_words), chat_id))
+
+    def _seq_of(self, conn: sqlite3.Connection, chat_id: str, message_id: str) -> int | None:
+        for row in conn.execute("SELECT seq, body FROM messages WHERE chat_id = ? ORDER BY seq", (chat_id,)):
+            try:
+                if json.loads(row["body"]).get("id") == message_id:
+                    return int(row["seq"])
+            except ValueError:
+                continue
+        return None
+
+    def truncate(self, chat_id: str, message_id: str) -> list[dict] | None:
+        """Edit and regenerate: that message and everything after it go; what came before stays. None when it is not in this chat."""
+        with self._lock, self._connect() as conn:
+            seq = self._seq_of(conn, chat_id, message_id)
+            if seq is None:
+                return None
+            conn.execute("DELETE FROM messages WHERE chat_id = ? AND seq >= ?", (chat_id, seq))
+            left = conn.execute("SELECT COUNT(*) FROM messages WHERE chat_id = ?", (chat_id,)).fetchone()[0]
+            conn.execute("UPDATE chats SET updated = ?, messages = ? WHERE id = ?", (self._clock(), left, chat_id))
+        return self.messages(chat_id)
+
+    def branch(self, chat_id: str, message_id: str) -> str | None:
+        """A new chat holding this one up to and including that message; this one is left as it is. None when it is not in this chat."""
+        with self._lock, self._connect() as conn:
+            seq = self._seq_of(conn, chat_id, message_id)
+            row = conn.execute("SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            if seq is None or row is None:
+                return None
+            bodies = [r["body"] for r in conn.execute("SELECT body FROM messages WHERE chat_id = ? AND seq <= ? ORDER BY seq", (chat_id, seq))]
+            new_id = "chat_" + secrets.token_hex(8)
+            now = self._clock()
+            title = row["title"] if row["title"].startswith("Branch · ") else "Branch · " + row["title"]
+            conn.execute("INSERT INTO chats (id, title, created, updated, messages) VALUES (?,?,?,?,?)", (new_id, title[:TITLE_CHARS + 12], now, now, len(bodies)))
+            conn.executemany("INSERT INTO messages (chat_id, body) VALUES (?,?)", [(new_id, b) for b in bodies])
+        return new_id
+
     def delete(self, chat_id: str) -> bool:
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM messages WHERE chat_id = ?", (chat_id,))

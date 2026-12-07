@@ -96,6 +96,7 @@ function TopBar({ page, onMenu }: { page: PageId; onMenu: () => void }) {
         onClick={() => setLayout({ sidebar: rail ? "open" : "rail" })} />
       <p className="topbar__where" aria-hidden="true">{label}</p>
       <div className="topbar__right">
+        <div id="topbar-slot" className="topbar__slot" />{/* a page's own buttons (the chat's) */}
         <ConnectionStatus />
         <QuickChatButton />
         {page === "home" && (

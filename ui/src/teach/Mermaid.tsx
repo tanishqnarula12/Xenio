@@ -1,4 +1,5 @@
 import { Maximize2, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 // Diagrams drawn from the UI's own files, loaded the first time one is needed. Mermaid in its strict mode, and what comes back is cleaned once more
@@ -179,11 +180,12 @@ export function MermaidView({ source, alt, notes, showSource }: { source: string
         {svg && <button type="button" className="diagram-frame__zoom" aria-label="See the diagram bigger" title="See it bigger" onClick={() => setBig(true)}><Maximize2 size={14} aria-hidden="true" /></button>}
       </div>
       {!svg && <p className="meta">Drawing the diagram…</p>}
-      {big && svg && (
+      {big && svg && createPortal(  // at the page's root: inside the chat's faded scroll area it was clipped, its Close out of sight (2026-12-07)
         <div className="diagram-big" role="dialog" aria-modal="true" aria-label={alt ?? "The diagram, bigger"} onClick={(e) => { if (e.target === e.currentTarget) setBig(false); }}>
           <button type="button" className="diagram-big__close" aria-label="Close" autoFocus onClick={() => setBig(false)}><X size={18} aria-hidden="true" /></button>
           <div className="diagram diagram--big" dangerouslySetInnerHTML={{ __html: svg }} />
-        </div>
+        </div>,
+        document.body,
       )}
       {lookup.size > 0 && (
         <div className="diagram-notes">

@@ -188,8 +188,16 @@ export class DemoApi implements XenioApi {
   async chats() { return { chats: [], current: null }; }
   async changeChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
   async deleteAllChats() { return { ok: true, removed: 0 }; }
+  async editMessage(): Promise<never> { throw new Error("editing is not available in demo mode"); }
+  async regenerate(): Promise<never> { throw new Error("a new answer is not available in demo mode"); }
+  async branch(): Promise<never> { throw new Error("branching is not available in demo mode"); }
+  async chatAll(id: string) { return { id, title: "Demo chat", messages: this.conversation }; }
+  async saveShare(): Promise<never> { throw new Error("saving is not available in demo mode"); }
+  async openShare(): Promise<never> { throw new Error("not available in demo mode"); }
   async image(): Promise<never> { throw new Error("pictures are not available in demo mode"); }
   async imageFile(): Promise<never> { throw new Error("pictures are not available in demo mode"); }
+  async webImages(query: string) { return { query, images: [] }; }  // no web in demo mode: no picture rather than a fake one
+  async webImageFile(): Promise<never> { throw new Error("pictures are not available in demo mode"); }
   async changeImage(): Promise<never> { throw new Error("pictures are not available in demo mode"); }
   async upload(): Promise<never> { throw new Error("files cannot be added in demo mode"); }
   async learning() { return { topics: [], modes: { teach: "Teach me" }, default_mode: "teach", writer: false, style: "", due: [] }; }

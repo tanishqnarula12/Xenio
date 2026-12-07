@@ -188,3 +188,45 @@ describe("when Nabh is limiting requests", () => {
     expect(await screen.findByText("Nabh is limiting requests: trying again in 30 s")).toBeInTheDocument();
   });
 });
+
+describe("the redesigned card", () => {
+  it("while it is made: the dot field and the real seconds so far, never a percentage", async () => {
+    const api = new FakeApi();
+    api.image.mockResolvedValue(job({ state: "generating", created: Date.now() / 1000 - 7 }));
+    const { container } = show(api);
+    await screen.findByText(/Generating/);
+    expect(screen.getByLabelText(/^(7|8) seconds so far$/)).toBeInTheDocument();
+    expect(container.querySelector(".genmark canvas")).not.toBeNull();  // the dot field
+    expect(container.textContent).not.toMatch(/\d+\s*%/);
+  });
+
+  it("when made: how long it took, its size and model, and the tools over the picture", async () => {
+    const api = new FakeApi();
+    api.image.mockResolvedValue(job({ state: "complete", has_image: true, ms: 6200, model: "nabh/sdxl-turbo" }));
+    show(api);
+    await screen.findByRole("img", { name: "a boat at dawn" });
+    expect(screen.getByRole("status")).toHaveTextContent("Made in 6 s · 1024 × 1024 · sdxl-turbo");
+    expect(screen.getByRole("button", { name: "Larger" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save to Downloads" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+});
+
+describe("the reveal", () => {
+  it("a picture watched being made is held back until the dots have become it; one from history shows at once", async () => {
+    const api = new FakeApi();
+    api.image.mockResolvedValue(job({ state: "generating", updated: 1 }));
+    const { store, container } = show(api);
+    await screen.findByText(/Generating/);
+    act(() => { store.set((s) => ({ images: { ...s.images, img_1: job({ state: "complete", has_image: true, updated: 2 }) } })); });
+    await screen.findByRole("img", { name: "a boat at dawn" });
+    await waitFor(() => expect(container.querySelector(".image-open--in")).not.toBeNull());  // no canvas here: it hands over at once
+    await waitFor(() => expect(container.querySelector(".genmark")).toBeNull(), { timeout: 2000 });
+
+    const old = new FakeApi();
+    old.image.mockResolvedValue(job({ state: "complete", has_image: true }));
+    const again = show(old);
+    await waitFor(() => expect(again.container.querySelector(".image-open img")).not.toBeNull());
+    expect(again.container.querySelector(".image-open--hidden, .image-open--in, .genmark")).toBeNull();
+  });
+});

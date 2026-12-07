@@ -544,3 +544,28 @@ def test_the_meeting_board_over_http_and_miro_linked_without_the_token_ever_comi
     status, again, _ = call(stack.server, "GET", "/api/v1/meetings/board?meeting=mb")
     assert status == 200 and len(again["items"]) == 1 and "testsecretvalue-miro" not in json.dumps(again)
     assert call(stack.server, "POST", "/api/v1/meetings/board/miro", {"meeting": "mb", "board": "not a board"})[0] == 422
+
+
+def test_web_pictures_need_the_token_and_only_come_from_a_search(stack):
+    import httpx
+
+    from app.ui import webimages
+
+    pages = {"query": {"pages": {"1": {"index": 1, "title": "File:Feistel cipher diagram en.svg", "imageinfo": [{
+        "thumburl": "https://upload.wikimedia.org/x/960px-feistel.png", "mime": "image/svg+xml", "thumbwidth": 960, "thumbheight": 700,
+        "descriptionurl": "https://commons.wikimedia.org/wiki/File:Feistel_cipher_diagram_en.svg", "extmetadata": {}}]}}}}
+
+    def answer(request):
+        if request.url.host == "commons.wikimedia.org":
+            return httpx.Response(200, json=pages)
+        return httpx.Response(200, content=b"\x89PNG....", headers={"Content-Type": "image/png"})
+
+    stack.ctl._web_images = webimages.WebImages(client=httpx.Client(transport=httpx.MockTransport(answer)))
+    assert call(stack.server, "GET", "/api/v1/web-images?q=Feistel+cipher", token=False)[0] == 401
+    status, body, _ = call(stack.server, "GET", "/api/v1/web-images?q=Feistel+cipher")
+    assert status == 200 and [i["title"] for i in body["images"]] == ["Feistel cipher diagram en"]
+    assert "upload.wikimedia.org" not in json.dumps(body)  # the page gets an id, never an address
+    status, raw, headers = call(stack.server, "GET", f"/api/v1/web-images/{body['images'][0]['id']}")
+    assert status == 200 and raw == b"\x89PNG...." and headers["Content-Type"] == "image/png"
+    assert call(stack.server, "GET", "/api/v1/web-images/wi_" + "0" * 20)[0] == 404
+    assert call(stack.server, "GET", "/api/v1/web-images/https%3A%2F%2Fevil.example")[0] == 404

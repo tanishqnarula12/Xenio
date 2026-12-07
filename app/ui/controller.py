@@ -34,6 +34,7 @@ from app.ui.events import EventHub
 
 log = logging.getLogger("xenio.ui")
 
+START_WAIT = 20.0  # seconds a message sent while XENIO starts waits for Hermes
 MAX_MESSAGE = 32_000  # a long pasted prompt (2026-12-06: one was cut at 4,000 characters, mid-sentence)
 MAX_AUDIO_BYTES = 12_000_000
 HEALTH_SECONDS = 60.0
@@ -77,6 +78,10 @@ STEER_NOTE = ("[XENIO: the user is guiding you while you work. Your last request
               "email\", \"skip that\"), carry on with the SAME task from where it stands now: read the page again first, do not "
               "start over or repeat steps already done, and keep going until it is finished. If it is a new request, do that instead.]")
 _STARTUP = "startup"  # the session Hermes resumed by itself when XENIO started
+_REWOUND = "rewound"  # the chat was cut back (edit, regenerate): the next message starts a session from what is left
+SHARE_LIMIT = 24 * 1024 * 1024  # a whole chat as one page: diagrams and pictures included
+_SHARE_CSP = ('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; '
+              'font-src data:; base-uri \'none\'; form-action \'none\'">')
 
 
 class UiError(Exception):
@@ -207,6 +212,10 @@ class UiController:
                     self.state.connection = "disconnected"
                     self.state.error = "The connection to Hermes was lost."
                     self.hub.publish("assistant.error", {"error": self.state.error})
+                elif self.state.connection == "disconnected" and connected is True:  # a message started it again
+                    self.state.connection = "connected"
+                    self.state.error = ""
+                    self.publish_state()
                 if self.state.turn is not None and self._turn_task is not None and self._turn_task.done():
                     self.state.turn_finished(False, cancelled=True)  # a turn that ended without saying so must not hold the orb and the chat
                 now = self.state.snapshot()
@@ -270,11 +279,22 @@ class UiController:
             # typed while XENIO works: guidance for what it is doing, never "still answering"
             self.run(self._steer(turn_id, text, via, quiet, attached), timeout=20)
             return {"turn": turn_id, "steered": True}
+        self._wait_for_start()
         refusal = self._refusal()
         if refusal is not None:
+            event(log, "Message refused", logging.WARNING, why=str(refusal), status=refusal.status)
             raise refusal
         self.run(self._begin(turn_id, text, via, quiet, attached), timeout=10)
         return {"turn": turn_id}
+
+    def _wait_for_start(self, seconds: float = START_WAIT) -> None:
+        """A message sent while XENIO is starting waits for Hermes rather than being refused (2026-12-07: "sometimes when
+        i click send it shows not sent", right after a restart). Called from a request thread, never XENIO's loop."""
+        end = time.monotonic() + seconds
+        while (self.loop is None or self.state.connection in ("connecting", "initializing")) and time.monotonic() < end:
+            time.sleep(0.2)
+        if self.loop is None:
+            raise UiError("XENIO is still starting", 503)
 
     async def _steer(self, turn_id: str, text: str, via: str, quiet: bool = False, attached: list[dict] | None = None) -> None:
         """Stop the step in progress (its hands too), then carry on with the user's words as guidance for the same task:
@@ -298,8 +318,10 @@ class UiController:
         """Why a new request cannot start now (typed or spoken), or None."""
         if self.state.paused:
             return UiError("XENIO is paused: resume it to send a request", 409)
-        if self.state.connection != "connected":
-            return UiError("XENIO is not connected to Hermes", 503)
+        if self.state.connection in ("connecting", "initializing"):
+            return UiError("XENIO is still starting: send that again in a moment", 503)
+        # "disconnected" is no reason to refuse: Hermes is started again by the turn itself (HermesAdapter.send_message),
+        # and if that fails the answer says why
         if self.turn_running():
             return UiError("XENIO is still answering: stop it or wait for the answer", 409)
         return None
@@ -402,6 +424,148 @@ class UiController:
         self.hub.publish("chat.reset", {})
         self.hub.publish("chats.changed", {})
         return {"ok": True, "removed": removed}
+
+    # ---- edit a message, a new answer, a branch, a shared page (2026-12-07: "like in ChatGPT or Claude") ----------------------
+
+    def _chat_messages(self) -> list[dict]:
+        if self.chat_id is None:
+            raise UiError("this conversation is not kept yet: write something first", 409)
+        return self.history.messages(self.chat_id)
+
+    def _rewind_and_send(self, message_id: str, text: str, files: list | None) -> dict:
+        """The chat goes back to just before ``message_id``, then ``text`` is sent from there. The model is told only what is left:
+        its session starts again from that record, so nothing said after that point leads it."""
+        refusal = self._refusal()
+        if refusal is not None:
+            raise refusal
+        text = (text or "").strip()
+        if not text:
+            raise UiError("type something first", 422)
+        if len(text) > MAX_MESSAGE:
+            raise UiError(f"messages are limited to {MAX_MESSAGE} characters", 422)
+        attached = self._attached(files)
+        kept = self.history.truncate(self.chat_id, message_id) if self.chat_id else None
+        if kept is None:
+            raise UiError("that message is not in this conversation", 404)
+        if not kept:
+            self.history.retitle(self.chat_id, self.redact(text))
+        self.end_grant("the conversation was changed")
+        self.conversation = kept[-200:]
+        self._session_for = _REWOUND
+        self.hub.publish("chat.opened", {"id": self.chat_id, "conversation": self.conversation[-self.ui_settings()["transcript_lines"]:]})
+        self.hub.publish("chats.changed", {})
+        turn_id = uuid.uuid4().hex[:12]
+        self.run(self._begin(turn_id, text, "text", False, attached), timeout=10)
+        return {"turn": turn_id}
+
+    def chat_edit(self, message_id: str, text: str, files: list | None = None) -> dict:
+        """Your message, changed and sent again: what came after it is replaced by the new answer."""
+        mine = next((m for m in self._chat_messages() if m.get("id") == message_id), None)
+        if mine is None or mine.get("role") != "user":
+            raise UiError("only your own messages can be edited", 422)
+        return self._rewind_and_send(message_id, text, files)
+
+    def chat_regenerate(self, message_id: str) -> dict:
+        """A new answer to the same message: that answer, and anything after it, is replaced."""
+        said = self._chat_messages()
+        at = next((i for i, m in enumerate(said) if m.get("id") == message_id), None)
+        if at is None or said[at].get("role") != "assistant":
+            raise UiError("that answer is not in this conversation", 404)
+        asked = next((m for m in reversed(said[:at]) if m.get("role") == "user"), None)
+        if asked is None:
+            raise UiError("there is no message of yours before that answer", 422)
+        files = [f.get("id") for f in asked.get("files") or [] if f.get("id")]
+        try:
+            self._attached(files)
+        except UiError:
+            files = []  # a file that is gone: the question is asked again without it
+        return self._rewind_and_send(asked["id"], str(asked.get("text") or ""), files)
+
+    def chat_branch(self, message_id: str) -> dict:
+        """A new chat that goes on from that message; this one stays as it is."""
+        if self.turn_running():
+            raise UiError("XENIO is still answering: stop it first", 409)
+        if self.chat_id is None:
+            raise UiError("this conversation is not kept yet: write something first", 409)
+        new_id = self.history.branch(self.chat_id, message_id)
+        if new_id is None:
+            raise UiError("that message is not in this conversation", 404)
+        self.end_grant("another conversation was opened")
+        self.chat_id = new_id
+        self.conversation = self.history.messages(new_id)[-200:]
+        self.hub.publish("chat.opened", {"id": new_id, "conversation": self.conversation[-self.ui_settings()["transcript_lines"]:]})
+        self.hub.publish("chats.changed", {})
+        return {"ok": True, "id": new_id}
+
+    def chat_all(self, chat_id: str) -> dict:
+        """Every message of a chat, for a page of the whole of it."""
+        self._require_chat(chat_id)
+        return {"id": chat_id, "title": self.history.title(chat_id), "messages": self.history.messages(chat_id)}
+
+    def chat_share_save(self, payload: dict) -> dict:
+        """The page the screen made of a chat, saved in Downloads: as a PDF (opens on any phone, sends anywhere) or as the page
+        itself. Made to be opened anywhere: no script runs in it (its own policy says so), nothing is fetched, every picture
+        is inside it."""
+        html, title = payload.get("html"), str(payload.get("title") or "XENIO chat")
+        kind = "pdf" if payload.get("format") == "pdf" else "html"
+        if not isinstance(html, str) or not html.lstrip()[:15].lower().startswith("<!doctype html>"):
+            raise UiError("that is not a page", 422)
+        at = html.lower().find("<head>")
+        if at < 0:
+            raise UiError("that page has no head", 422)
+        html = html[:at + 6] + _SHARE_CSP + html[at + 6:]
+        data = self._print_pdf(html) if kind == "pdf" else html.encode("utf-8")
+        safe = re.sub(r"[^\w\- ]+", "", title).strip()[:60] or "chat"
+        folder = Path.home() / "Downloads"
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = f"XENIO - {safe} - {datetime.now():%Y-%m-%d %H%M}"
+        target, n = folder / f"{stem}.{kind}", 2
+        while target.exists():
+            target, n = folder / f"{stem} ({n}).{kind}", n + 1
+        target.write_bytes(data)
+        self._shared = getattr(self, "_shared", set()) | {str(target)}
+        event(log, "CHAT_SHARED", kind=kind, size=len(data))
+        return {"saved": str(target).replace(str(Path.home()), "~", 1), "name": target.name, "format": kind}
+
+    def _print_pdf(self, html: str) -> bytes:
+        """The page printed to a PDF by a headless Chromium (the one XENIO Code uses for screenshots), in the sandbox, with no
+        network: it can read the page and write the PDF, nothing else."""
+        import shutil
+        import tempfile
+
+        from app.code.tools import find_browser
+        from app.foundry import sandbox
+
+        browser = find_browser()
+        if browser is None:
+            raise UiError("a PDF needs Google Chrome (or Edge, Brave, Chromium) on this Mac: save it as a web page instead", 424)
+        work = Path(tempfile.mkdtemp(prefix="xenio-share-"))
+        try:
+            page, out = work / "chat.html", work / "chat.pdf"
+            page.write_text(html, encoding="utf-8")
+            argv = [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+                    "--no-pdf-header-footer", "--print-to-pdf-no-header", "--run-all-compositor-stages-before-draw", "--virtual-time-budget=5000",
+                    f"--print-to-pdf={out}", f"--user-data-dir={work / 'profile'}", page.as_uri()]
+            readable = [browser.parent if browser.name == "chrome-headless-shell" else browser.parent.parent.parent]
+            runner = getattr(self, "_pdf_runner", None) or sandbox.run
+            try:
+                result = runner(argv, work, [work], network=False, timeout=120, readable=readable, env={"HOME": str(work)})
+            except sandbox.SandboxUnavailable as exc:
+                raise UiError(f"the PDF could not be made: {exc}", 503) from None
+            if not out.is_file() or out.stat().st_size < 100:
+                log.warning("Share PDF failed: %s", (getattr(result, "output", "") or "")[-300:])
+                raise UiError("the browser made no PDF: save it as a web page instead", 502)
+            return out.read_bytes()
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def chat_share_open(self, name: str, reveal: bool) -> dict:
+        """Open a page saved by chat_share_save (in your browser), or show it in Finder. Only a page this XENIO saved."""
+        target = Path.home() / "Downloads" / Path(str(name or "")).name
+        if str(target) not in getattr(self, "_shared", set()) or not target.is_file():
+            raise UiError("that page was not saved here", 404)
+        subprocess.run(["open", "-R", str(target)] if reveal else ["open", str(target)], check=False, timeout=10)
+        return {"ok": True}
 
     async def _read_attached(self, attached: list[dict]) -> str:
         from app.ui.uploads import Uploads, note_for
@@ -2278,6 +2442,27 @@ class UiController:
             if fast is not None:
                 fast._images = self._images
         return self._images
+
+    def web_images(self, query: str) -> dict:
+        """Pictures from Wikimedia Commons for an answer's ``images`` block (app.ui.webimages)."""
+        from app.ui.webimages import WebImageError, WebImages
+
+        if getattr(self, "_web_images", None) is None:
+            self._web_images = WebImages()
+        try:
+            return {"query": query, "images": self._web_images.search(query)}
+        except WebImageError as exc:
+            raise UiError(str(exc), exc.status) from None
+
+    def web_image(self, pid: str) -> tuple[bytes, str]:
+        from app.ui.webimages import WebImageError
+
+        if getattr(self, "_web_images", None) is None:
+            raise UiError("that picture was not found by a search here", 404)
+        try:
+            return self._web_images.picture(pid)
+        except WebImageError as exc:
+            raise UiError(str(exc), exc.status) from None
 
     def image_list(self) -> dict:
         return {"images": self.images.list(40)}
