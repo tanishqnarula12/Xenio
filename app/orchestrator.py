@@ -400,9 +400,14 @@ class Orchestrator:
             event(log, "TUTOR_DEFERRED", reason="the teacher could not answer: the main model takes it")
             return None
         written, stopped = out
+        words, offered = followups.split(written)
+        if not words.strip() and not stopped:
+            # nothing but the next-steps line (2026-12-08: "Quiz me on ECC" showed "No answer came back"): nothing was shown,
+            # so the main model answers instead
+            event(log, "TUTOR_EMPTY", logging.WARNING, chars=len(written or ""), offered=len(offered), quiz="```quiz" in (written or ""))
+            return None
         if on_chunk is not None and (rest := visible.flush()):
             on_chunk(rest)
-        words, offered = followups.split(written)
         event(log, "TUTOR_ANSWERED", ms=int((time.monotonic() - started) * 1000), words=len(words.split()), diagram="```mermaid" in words, stopped=stopped)
         self._remember(text, words, taught=True)
         about = " ".join(text.split())[:160].replace("]", " ")

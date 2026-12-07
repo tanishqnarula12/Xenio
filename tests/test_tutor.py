@@ -292,3 +292,12 @@ class TestNewsGoesToTheWeb:
         from app.teacher.modes import TEACHING_NOTE
         assert "<<search>>" in PROMPT and "web_search" in TEACHING_NOTE and "without being asked" in TEACHING_NOTE
         assert "career" in PROMPT and "career" in TEACHING_NOTE
+
+
+class TestAnEmptyLesson:
+    def test_only_the_next_line_is_no_answer_the_main_model_gives_one(self, tmp_path):
+        """2026-12-08: "Quiz me on ECC" came back as next steps with nothing above them: "No answer came back"."""
+        empty = FakeClient(text="<<next: Trace a point addition | How does ECDSA work?>>")
+        ((reply, streamed),), _, hermes, _ = talk(tmp_path, "quiz me on elliptic curve cryptography", client=empty)
+        assert reply.text == "from the main model" and streamed == "from the main model"
+        assert len(hermes.messages) == 1
