@@ -78,6 +78,33 @@ function cellsOf(line: string): string[] {
   return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
 }
 
+function tableBlock(head: string[], rows: string[][], key: number) {
+  return (
+    <div key={`b${key}`} className="compare-wrap"><table className="compare">
+      <thead><tr>{head.map((cell, n) => <th key={n} scope="col">{inline(cell, `t${key}-${n}`)}</th>)}</tr></thead>
+      <tbody>{rows.map((row, r) => <tr key={r}>{row.map((cell, n) => (n === 0 ? <th key={n} scope="row">{inline(cell, `t${key}-${r}-${n}`)}</th> : <td key={n}>{inline(cell, `t${key}-${r}-${n}`)}</td>))}</tr>)}</tbody>
+    </table></div>
+  );
+}
+
+const CODE_SIGNS = /[;{}]|=>|==|:=|\(\)|^\s*(?:def|class|function|return|import|for|while|if|mov|push|pop|SELECT)\b/i;
+
+/** A table written as columns lined up with spaces in a plain block (2026-12-08: a points table showed as a terminal):
+ *  three or more columns, split by two or more spaces, the same number on (nearly) every row. Never code. */
+export function alignedTable(body: string): { head: string[]; rows: string[][] } | null {
+  const lines = body.split("\n").map((l) => l.replace(/\s+$/, "")).filter((l) => l.trim());
+  if (lines.length < 3 || lines.some((l) => CODE_SIGNS.test(l))) return null;
+  const split = lines.map((l) => l.trim().split(/\s{2,}|\t+/));
+  const width = split[0]!.length;
+  if (width < 3 || width > 12) return null;
+  const word = (c: string) => /[a-z]{2,}/i.test(c) && !/^(?:0x)?[0-9a-f]{1,8}$/i.test(c);
+  if (split[0]!.filter(word).length < Math.ceil(width / 2)) return null;  // a header of words, not a grid of numbers
+  const fits = split.slice(1).filter((cells) => cells.length === width).length;
+  if (fits < (lines.length - 1) * 0.8) return null;
+  const rows = split.slice(1).map((cells) => (cells.length >= width ? [...cells.slice(0, width - 1), cells.slice(width - 1).join(" ")] : [...cells, ...Array(width - cells.length).fill("")]));
+  return { head: split[0]!, rows };
+}
+
 function isTable(lines: string[], i: number): boolean {
   return lines[i]!.includes("|") && i + 1 < lines.length && lines[i + 1]!.includes("-") && TABLE_RULE.test(lines[i + 1]!);
 }
@@ -117,6 +144,8 @@ export function RichText({ text, className }: { text: string; className?: string
         if (closed) blocks.push(<WebImages key={`b${blocks.length}`} source={body} />);
         continue;
       }
+      const aligned = closed && (PLAIN_FENCES.has(language) || language === "table") ? alignedTable(body) : null;
+      if (aligned) { blocks.push(tableBlock(aligned.head, aligned.rows, blocks.length)); continue; }
       const matrices = closed && MATRIX_LABELS.has(language) ? parseMatrices(body) : null;
       if (matrices) { blocks.push(<MatrixBlock key={`b${blocks.length}`} matrices={matrices} />); continue; }
       blocks.push(language === "mermaid"
@@ -139,13 +168,7 @@ export function RichText({ text, className }: { text: string; className?: string
       const rows: string[][] = [];
       i += 2;
       while (i < lines.length && lines[i]!.includes("|") && lines[i]!.trim()) { rows.push(cellsOf(lines[i]!)); i += 1; }
-      const key = blocks.length;
-      blocks.push(
-        <div key={`b${key}`} className="compare-wrap"><table className="compare">
-          <thead><tr>{head.map((cell, n) => <th key={n} scope="col">{inline(cell, `t${key}-${n}`)}</th>)}</tr></thead>
-          <tbody>{rows.map((row, r) => <tr key={r}>{row.map((cell, n) => (n === 0 ? <th key={n} scope="row">{inline(cell, `t${key}-${r}-${n}`)}</th> : <td key={n}>{inline(cell, `t${key}-${r}-${n}`)}</td>))}</tr>)}</tbody>
-        </table></div>,
-      );
+      blocks.push(tableBlock(head, rows, blocks.length));
       continue;
     }
     if (QUOTE.test(line)) {

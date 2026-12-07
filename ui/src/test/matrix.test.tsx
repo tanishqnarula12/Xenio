@@ -44,3 +44,26 @@ describe("matrices in an answer", () => {
     expect(container.querySelector(".term")).not.toBeNull();
   });
 });
+
+describe("a table lined up with spaces in a plain block", () => {
+  const points = "```text\nx   x³+7 mod 11   square?   y values   points\n0   7             no        —          0\n2   4             yes       2, 9       2\n5   0             yes       0          1\n```";
+
+  it("is drawn as a table, not a terminal", async () => {
+    const { alignedTable } = await import("../components/RichText");
+    expect(alignedTable(points.split("\n").slice(1, -1).join("\n"))).toEqual({
+      head: ["x", "x³+7 mod 11", "square?", "y values", "points"],
+      rows: [["0", "7", "no", "—", "0"], ["2", "4", "yes", "2, 9", "2"], ["5", "0", "yes", "0", "1"]],
+    });
+    const { container } = render(<RichText text={points} />);
+    expect(container.querySelector("table.compare")).not.toBeNull();
+    expect(container.querySelector(".term")).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "y values" })).toBeInTheDocument();
+  });
+
+  it("code, hex grids and two columns are not tables", async () => {
+    const { alignedTable } = await import("../components/RichText");
+    expect(alignedTable("for i in range(3):\n    print(i)  # one\n    x = 1  ;  y = 2")).toBeNull();
+    expect(alignedTable("0x63  0x7c  0x77\n0xca  0x82  0xc9\n0xb7  0xfd  0x93")).toBeNull();
+    expect(alignedTable("name   value\nalpha   1\nbeta   2")).toBeNull();
+  });
+});

@@ -104,6 +104,18 @@ function Results({ quiz, progress, onRetry, onRetryMissed }: { quiz: Quiz; progr
   const radius = 26, around = 2 * Math.PI * radius;
   const ask = (text: string) => { void ctx?.app.send(text, "text", true); };
   const topic = quiz.title ? ` on ${quiz.title}` : "";
+  const theirs = (q: QuizQuestion, i: number) => (progress.picked[i] ?? []).map((n) => q.options[n]?.text).filter(Boolean).join("; ") || "nothing";
+  const rightText = (q: QuizQuestion) => q.options.filter((o) => o.right).map((o) => o.text).join("; ");
+  // what they picked goes with each question (2026-12-08: "why is it not able to see my answer"): without it the
+  // explanation can only guess at the mistake
+  const explain = () => {
+    let text = `Explain what I got wrong${topic}. For each one, tell me why my answer is wrong and why the right one is right.`;
+    missed.forEach(({ q, i }, n) => {
+      const one = `\n\n${n + 1}. ${q.question}\nMy answer: ${theirs(q, i)}\nThe right answer: ${rightText(q)}`;
+      if (text.length + one.length <= 3000) text += one;
+    });
+    ask(text);
+  };
   return (
     <div className="quiz__results">
       <div className="quiz__score">
@@ -117,14 +129,14 @@ function Results({ quiz, progress, onRetry, onRetryMissed }: { quiz: Quiz; progr
       {missed.length > 0 && (
         <ul className="quiz__missed" aria-label="What you missed">
           {missed.map(({ q, i }) => (
-            <li key={i}><X size={14} aria-hidden="true" className="quiz__x" /><div><p><Inline text={q.question} /></p><p className="quiz__muted">The answer: <Inline text={q.options.filter((o) => o.right).map((o) => o.text).join("; ")} /></p></div></li>
+            <li key={i}><X size={14} aria-hidden="true" className="quiz__x" /><div><p><Inline text={q.question} /></p><p className="quiz__muted quiz__yours">Your answer: <Inline text={theirs(q, i)} /></p><p className="quiz__muted">The answer: <Inline text={rightText(q)} /></p></div></li>
           ))}
         </ul>
       )}
       <div className="quiz__actions">
         {missed.length > 0 && <button type="button" className="btn btn--primary" onClick={onRetryMissed}><RotateCcw size={14} aria-hidden="true" /> Retry the {missed.length === 1 ? "one" : missed.length} I missed</button>}
         <button type="button" className="btn btn--secondary" onClick={onRetry}>Start over</button>
-        {ctx && missed.length > 0 && <button type="button" className="btn btn--quiet" onClick={() => ask(`Explain what I got wrong${topic}: ${missed.map(({ q }) => q.question).join(" | ").slice(0, 700)}`)}>Explain what I got wrong</button>}
+        {ctx && missed.length > 0 && <button type="button" className="btn btn--quiet" onClick={explain}>Explain what I got wrong</button>}
         {ctx && <button type="button" className="btn btn--quiet" onClick={() => ask(`Give me harder questions${topic}`)}>Harder questions</button>}
       </div>
     </div>

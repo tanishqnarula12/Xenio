@@ -631,6 +631,22 @@ describe("a quiz in the chat", () => {
 
   const render1 = (questions: unknown[]) => { keep(); return render(<QuizBlock source={source(questions)} finished />); };
 
+  it("explaining the misses sends what you picked, not only the question (2026-12-08)", async () => {
+    keep();
+    const api = new FakeApi();
+    within_app(api, <QuizBlock source={source([one()])} finished />);
+    fireEvent.click(screen.getByRole("radio", { name: /Index 9/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "See how I did" }));
+    expect(screen.getByText(/Your answer:/).textContent).toContain("Index 9");
+    fireEvent.click(screen.getByRole("button", { name: "Explain what I got wrong" }));
+    await waitFor(() => expect(api.chat).toHaveBeenCalled());
+    const sent = api.chat.mock.calls[0]![0] as string;
+    expect(sent).toContain("Which index is checked first?");
+    expect(sent).toContain("My answer: Index 9");
+    expect(sent).toContain("The right answer: Index 4");
+  });
+
   it("hides the answer and every explanation until you commit", () => {
     render1([one()]);
     expect(screen.queryByText("Index 4 because")).toBeNull();
