@@ -203,6 +203,11 @@ export class DemoApi implements XenioApi {
   async learning() { return { topics: [], modes: { teach: "Teach me" }, default_mode: "teach", writer: false, style: "", due: [] }; }
   async learningTopic(): Promise<never> { throw new Error("lessons are not available in demo mode"); }
   async lesson(): Promise<never> { throw new Error("lessons are not available in demo mode"); }
+  async dsa(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
+  async dsaReport(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
+  async dsaProblems(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
+  async dsaProfile(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
+  async dsaProblem(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async changeLearning(): Promise<never> { throw new Error("lessons are not available in demo mode"); }
   async profile() { return { available: false, reason: "The profile is not available in demo mode.", categories: {}, suggestions: [], entries: [], last_form: null }; }
   async changeProfile(): Promise<{ ok: boolean }> { throw new Error("the profile cannot be changed in demo mode"); }

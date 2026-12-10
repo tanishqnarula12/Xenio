@@ -4,6 +4,7 @@ import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Message, ToolActivity, UploadedFile } from "../api/types";
 import { ImageCard } from "../images/ImageCard";
+import { DsaCard } from "../teach/Dsa";
 import { LessonCard } from "../teach/LessonView";
 import { useApp, useAppState } from "../state/context";
 import { friendlyTool } from "../orb/machine";
@@ -150,7 +151,8 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
       {message.cancelled && <Status tone="neutral">Stopped</Status>}
       {message.ok === false && !message.cancelled && <Status tone="danger">This request failed</Status>}
       {message.text ? <RichText text={shown} /> : !message.cancelled && <p className="meta">No answer came back.</p>}
-      {!writing && message.attachments?.map((card) => (card.kind === "lesson" ? <LessonCard key={`l${card.id}`} id={Number(card.id)} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
+      {!writing && message.attachments?.map((card) => (card.kind === "lesson" ? <LessonCard key={`l${card.id}`} id={Number(card.id)} />
+        : card.kind === "dsa" ? <DsaCard key={`d${card.id}`} id={Number(card.id)} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
       {!writing && !!actions.length && <ul className="actions" aria-label="What XENIO did">{actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
       {!writing && !!message.sources?.length && <Sources sources={message.sources} searched={searched} />}
       {!writing && <AnswerTools message={message} last={last} busy={busy} />}

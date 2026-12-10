@@ -167,7 +167,7 @@ export interface Message {
   /** what the reply offers to do next: buttons under the newest one */
   next?: string[];
   /** cards made in this turn: a lesson, a picture */
-  attachments?: { kind: "lesson" | "image"; id: number | string }[];
+  attachments?: { kind: "lesson" | "image" | "dsa"; id: number | string }[];
   /** files the user added to this message */
   files?: { id: string; name: string; size: number; kind: string }[];
   at: string;
@@ -555,12 +555,47 @@ export interface MemoryList {
   entries: MemoryEntry[];
   usage?: Record<"memory" | "user", { used: number | null; limit: number }>;
   folder?: string;
+  /** what XENIO learned from the user's chats (app/memory/learned.py); null when it is not running */
+  learned?: LearnedMemory | null;
 }
+
+export interface LearnedFact {
+  id: number;
+  text: string;
+  kind: string;
+  /** 0 to 1: grows each time it comes up again, fades when it does not; kept facts are 1 */
+  strength: number;
+  seen: number;
+  kept: boolean;
+  status: "active" | "outdated";
+  why: string;
+  first: string;
+  last: string;
+  used: "always" | "when relevant" | "fading";
+}
+
+export interface LearnedMemory {
+  enabled: boolean;
+  facts: LearnedFact[];
+  /** chat messages searchable for recall */
+  indexed: number;
+  learned_at: string | null;
+}
+
+/** what a memory change answers: the store and action, or for "learn now" what was learned */
+export interface MemoryChanged { ok: boolean; store?: string; action?: string; learned?: boolean; reason?: string; read?: number; new?: number; again?: number; outdated?: number }
 
 export type MemoryChange =
   | { action: "add"; store: "memory" | "user"; text: string }
   | { action: "correct"; id: string; text: string }
-  | { action: "delete"; id: string };
+  | { action: "delete"; id: string }
+  | { action: "learned_add"; text: string }
+  | { action: "learned_keep"; id: number; kept: boolean }
+  | { action: "learned_correct"; id: number; text: string }
+  | { action: "learned_forget"; id: number }
+  | { action: "learned_forget_all" }
+  | { action: "learned_switch"; on: boolean }
+  | { action: "learned_now" };
 
 /** V3 context engine: XENIO's own records of where the work stands (app/context.py) */
 export interface ContextBrief {
@@ -689,3 +724,195 @@ export interface FoundryLive {
 export interface FoundryArtifact { path: string; kind: string; bytes: number; modified: string; versions: number; history: { commit: string; by: string; at: string; what: string }[] }
 export interface FoundryCapability { id: string; name: string; kind: string; how: string; available: boolean; missing: string }
 export interface VaultState { exists: boolean; touch_available: boolean; touch_ready: boolean; items: { id: string; host: string; label: string; added: string }[] }
+
+/** The DSA coach (app/teacher/dsa.py, 2026-12-08) */
+export interface DsaProblem {
+  id: number;
+  day: string;
+  kind: "daily" | "review" | "extra" | "test";
+  stage: string;
+  concept: string;
+  level: string;
+  title: string;
+  status: "open" | "solved" | "revealed";
+  runs: number;
+  statement: string;
+  input_format: string;
+  output_format: string;
+  constraints: string[];
+  /** args: one JSON value per parameter (LeetCode-style problems) */
+  examples: { input: string; output: string; explain: string; args?: string[] }[];
+  /** "function": LeetCode style, the learner writes one method of class Solution; "stdin": the older kind that reads input and prints */
+  style?: "function" | "stdin";
+  signature?: DsaSignature | null;
+  /** seconds of CPU for all the tests of one run together */
+  time_limit?: number;
+  /** the Ask XENIO conversation about this problem */
+  chat?: DsaChatMessage[];
+  /** the intended solution's time and space complexity (GfG's "Expected complexity"); null when the problem does not say it plainly */
+  complexity?: { time: string; space: string } | null;
+  /** Ask XENIO questions left: on this problem (fewer while it is open) and today across every problem */
+  asks?: { problem: number; problem_limit: number; today: number };
+  hints: string[];
+  hints_left: number;
+  /** names only: what the hidden tests check */
+  tests: string[];
+  approach: string;
+  solution: string;
+  /** the solution in other languages, once the problem is over: each passed every test before it was kept */
+  solutions?: Record<string, string>;
+  starter: Record<string, string>;
+  language: string;
+  languages: Record<string, string>;
+  code: string;
+  solved_at: string | null;
+  secret_tests: number;
+  points: number;
+  /** 1 understood, -1 tried and not yet, 0 not tried */
+  explained: number;
+  explain_left: number;
+  feedback: string;
+  flags: string[];
+  /** "LeetCode #15" for a classic interview problem (in XENIO's own words), "" for XENIO's own */
+  source: string;
+  /** the original's address, only once the problem is over (its page shows solutions) */
+  link: string;
+  classic: number;
+  /** seconds spent on it while on screen; solve_seconds: when it was solved */
+  seconds?: number;
+  solve_seconds?: number;
+  mode?: string;
+  interview_minutes?: number;
+  submissions?: DsaSubmission[];
+}
+
+export interface DsaSubmission { at: string; language: string; passed: number; total: number; verdict: "accepted" | "wrong" | "time" | "error" | "compile"; counted: number; mode: string }
+export interface DsaSignature { function: string; params: { name: string; type: string }[]; returns: string; compare: "exact" | "any_order"; inplace?: string }
+export interface DsaChatMessage { role: "you" | "xenio"; text: string; at: string }
+/** LeetCode's Run: each case's answer beside the reference solution's */
+export interface DsaRunCase { input: string[]; output: string; expected: string; stdout: string; passed: boolean; error: string; timed_out: boolean; ran: boolean }
+export interface DsaRunResult { phase: "run" | "compile"; error: string; ms: number; cases: DsaRunCase[]; all_passed: boolean }
+/** Teach & Solve: the roadmap pattern by pattern, each with its lesson and its problems */
+export interface DsaLessonState { state: "none" | "started" | "done" | "skipped"; reached: number; steps: number }
+export interface DsaLessonCheck {
+  kind: "choice" | "short" | "code"; tf?: boolean; question: string; options?: string[];
+  /** only once it was answered right */ answer?: number | string; why?: string; wrong?: Record<string, string>; accept?: string[];
+  signature?: DsaSignature; starters?: Record<string, string>; examples?: { input: string; output: string }[];
+}
+export interface DsaLessonStep { title: string; teach: string; check: DsaLessonCheck; answered: { right: boolean; tries: number; given?: string; revealed?: boolean } | null; again: string }
+/** the step-by-step lesson on one pattern: only the steps reached so far are sent */
+export interface DsaLesson { state: DsaLessonState["state"]; reached: number; stage_key: string; idea: string; title: string; hook: string; steps: DsaLessonStep[]; total: number; recap: string[] }
+export interface DsaLessonAnswer {
+  right: boolean; tries: number; why?: string; hint?: string; lesson: DsaLesson;
+  result: { verdict: string; passed: number; total: number; compile_error: string; failing: { stdin: string; expected: string; got: string; error: string } | null } | null;
+}
+export interface DsaPathStep {
+  stage_key: string; stage: string; idea: string; lesson: DsaLessonState; learned: boolean; solved: number; goal: number; done: boolean;
+  /** after today's pattern: opens once today's is done (one step at a time) */
+  locked?: boolean;
+  problems: { number: number; title: string; level: string; problem: number | null; status: string }[];
+}
+export interface DsaPath { steps: DsaPathStep[]; current: number; done: number; total: number; /** the coach's language (the learner's choice) */ language?: string }
+
+/** the time and space complexity of your code, beside what the problem expects */
+export interface DsaComplexity { time: string; space: string; why: string; expected: { time: string; space: string } | null; problem: DsaProblem }
+
+/** XENIO's small fix, written into the editor (with what changed and how it does on the examples) */
+export interface DsaFixResult {
+  code: string; changed: number; changes: { line: number; what: string }[]; counted_as_hint: boolean; problem: DsaProblem;
+  check: { compiles: boolean; passed: number; total: number; error: string } | null;
+}
+
+export interface DsaAskResult { ok: boolean; reply: string; counted_as_hint: boolean; problem: DsaProblem }
+
+export interface DsaXp { points: number; level: number; title: string; floor: number; next: number | null; solved?: Record<"Easy" | "Medium" | "Hard", number> }
+export interface DsaAward { key: string; name: string; what: string; earned?: string | null }
+
+export interface DsaStreak { current: number; best: number; today: number; goal: number; done_today: boolean; at_risk: boolean }
+
+export interface DsaStage {
+  key: string;
+  name: string;
+  ideas: { name: string; state: string; score: number | null; due: string | null; is_due: boolean }[];
+  mastered: number;
+  total: number;
+  done: boolean;
+  current: boolean;
+  classics: { number: number; title: string; level: string; idea: string; status: string; ready?: boolean }[];
+}
+
+export interface DsaStatus {
+  settings: { started: boolean; language: string; languages: Record<string, string>; remind: string; goal: number; stage: string; mix: "both" | "interview" | "original"; handle: string };
+  xp: DsaXp;
+  awards: DsaAward[];
+  /** problem lists the learner imported from sheets they follow (kept only in their own store) */
+  sheets: { name: string; solved: number; total: number; items: { id: number; section: string; title: string; link: string; number: number; problem: number | null; status: string; level?: string; ready?: boolean }[] }[];
+  /** problems an earlier version wrote ahead, not opened yet (they open with no model call); nothing is written ahead any more */
+  bank?: { ready: number };
+  streak: DsaStreak;
+  heat: { day: string; solved: number }[];
+  stages: DsaStage[];
+  today: DsaProblem | null;
+  recent: { id: number; day: string; title: string; level: string; status: string; concept: string }[];
+  solved: number;
+  due_reviews: number;
+}
+
+export interface DsaListItem { id: number; day: string; kind: DsaProblem["kind"]; title: string; level: string; status: DsaProblem["status"]; stage: string; concept: string; source: string; classic: number; points: number }
+
+/** The coding profile: everything comes from the learner's own record in the coach. */
+export interface DsaProfile {
+  /** a small picture (data URL) the learner chose, or null */
+  avatar?: string | null;
+  interviews?: number;
+  handle: string;
+  since: string | null;
+  xp: DsaXp;
+  streak: DsaStreak;
+  /** the last 365 days, oldest first */
+  year: { day: string; solved: number }[];
+  active_days: number;
+  solved: number;
+  tried: number;
+  hint_free: number;
+  explained: number;
+  languages: { name: string; solved: number }[];
+  skills: { name: string; solved: number }[];
+  stages: { done: number; total: number };
+  classics: { solved: number; total: number };
+  sheets: { name: string; solved: number; total: number }[];
+  awards: DsaAward[];
+  recent: { id: number; title: string; level: string; solved_at: string; source: string }[];
+}
+
+export interface DsaPeriod {
+  solved: number; by_level: Record<"Easy" | "Medium" | "Hard", number>; xp: number; minutes: number; submissions: number;
+  verdicts: { accepted: number; wrong: number; time: number; error: number }; acceptance: number | null; first_try: number; hinted: number;
+  explained: number; interviews: number; revealed: number; active_days: number; avg_minutes: Partial<Record<"Easy" | "Medium" | "Hard", number>>;
+}
+export interface DsaTopic { name: string; solved: number; fails: number; revealed: number; hinted: number; score: number }
+export interface DsaTest {
+  id: number; week: string; minutes: number; started: string | null; finished: string | null; seconds_left: number | null; focus: string[];
+  problems: { id: number; title: string; level: string; status: string; concept: string; points: number }[]; solved: number; total: number; score: number;
+}
+export interface DsaReport {
+  period: "week" | "month"; from: string; to: string; now: DsaPeriod; before: DsaPeriod; daily: { day: string; solved: number; minutes: number }[];
+  strong: DsaTopic[]; weak: DsaTopic[]; mistakes: { id: number; title: string; level: string; concept: string; status: string; what: string[]; feedback: string }[];
+  advice: string[]; streak: DsaStreak; test: DsaTest | null;
+}
+
+export interface DsaCheck { name: string; stdin: string; expected: string; got: string; error: string; timed_out: boolean; passed: boolean; hidden: boolean; secret?: boolean; stdout?: string; skipped?: boolean }
+
+export interface DsaSubmitResult {
+  ok: boolean; passed: number; total: number; all_passed: boolean; results: DsaCheck[]; solved_now: boolean; problem: DsaProblem; streak: DsaStreak;
+  /** false when every test passed but the work was not the learner's own (flags, why) */
+  counted: boolean; flags: string[]; why: string; points: number; awards: DsaAward[]; xp: DsaXp;
+  interview_bonus?: boolean;
+  verdict?: DsaSubmission["verdict"];
+  compile_error?: string;
+  /** milliseconds the whole run took (all the tests, one process), and the time limit in seconds */
+  ms?: number;
+  time_limit?: number;
+}
+
+export interface DsaExplainResult { ok: boolean; understood: boolean; complexity_right: boolean; feedback: string; points: number; awards: DsaAward[]; xp: DsaXp; problem: DsaProblem }

@@ -54,7 +54,7 @@ INT_RANGES = {"transcript_lines": (10, 200), "summon_interval_ms": (200, 1000)}
 
 IMAGE_POLL_SECONDS = 0.5
 _IMAGE_CARD = re.compile(r"\[xenio-card image (img_[0-9a-f]{16})\]")
-_CARD_WORDS = re.compile(r"\s*\[xenio-card (?:lesson|image) [\w-]{1,40}\]|^\s*PHANTOM:\s*(?:CONTINUE|DONE|NEED_YOU)\b.*$", re.M)
+_CARD_WORDS = re.compile(r"\s*\[xenio-card (?:lesson|image|dsa) [\w-]{1,40}\]|^\s*PHANTOM:\s*(?:CONTINUE|DONE|NEED_YOU)\b.*$", re.M)
 PHANTOM_ROUNDS = 24  # a task in Phantom Mode: at most this many steps of work, each a full turn with tools
 PHANTOM_STATUS = re.compile(r"^\s*PHANTOM:\s*(CONTINUE|DONE|NEED_YOU)\b[\s:—–-]*(.*)$", re.M | re.I)
 PHANTOM_NOTE = ("[XENIO Phantom Mode: you are working ON YOUR OWN on the user's task while they watch: \"{goal}\". They agreed to "
@@ -376,6 +376,7 @@ class UiController:
             log.exception("The chat history could not be read")
             return None
         holds, self._session_for = self._session_for, self.chat_id
+        self.orchestrator.chat_id = self.chat_id  # recall brings back other chats, not this one
         if holds == self.chat_id:
             return None
         if earlier or holds not in (None, _STARTUP):
@@ -2328,7 +2329,47 @@ class UiController:
         except MemoryEditError as exc:
             return {"available": False, "reason": str(exc), "entries": []}
         return {"available": True, "editable": sys.platform != "win32", "entries": entries, "usage": files.usage(),
-                "folder": str(files.folder)}
+                "folder": str(files.folder), "learned": self._learned_list(words)}
+
+    def _learned_list(self, words: list[str]) -> dict | None:
+        learned = getattr(self.orchestrator, "memory", None)
+        if learned is None:
+            return None
+        try:
+            out = learned.summary()
+        except Exception:  # noqa: BLE001 - the rest of the page still shows
+            log.exception("The learned memory could not be read")
+            return None
+        out["facts"] = [{**f, "text": self.redact(f["text"])} for f in out["facts"] if all(w in f["text"].lower() for w in words)]
+        return out
+
+    def _learned_change(self, action: str, payload: dict) -> dict:
+        """The user's hands on what XENIO learned from their chats: keep, correct, forget, forget everything, switch off, learn now."""
+        from app.integrations import nabh as nabh_module
+
+        learned = getattr(self.orchestrator, "memory", None)
+        if learned is None:
+            raise UiError("learning from chats is not running", 409)
+        fact = payload.get("id")
+        if action == "learned_add":
+            out = {"fact": learned.add(str(payload.get("text") or ""), str(payload.get("kind") or "other"), kept=True)}
+        elif action == "learned_keep":
+            out = {"fact": learned.keep(fact, payload.get("kept") is not False)}
+        elif action == "learned_correct":
+            out = {"fact": learned.correct(fact, str(payload.get("text") or ""))}
+        elif action == "learned_forget":
+            learned.forget(fact)
+            out = {}
+        elif action == "learned_forget_all":
+            learned.forget_everything()
+            out = {}
+        elif action == "learned_switch":
+            learned.set_enabled(payload.get("on") is True)
+            out = {"enabled": learned.enabled()}
+        else:  # learned_now
+            out = learned.learn(nabh_module.client(), force=True)
+        out.pop("text", None)
+        return out
 
     def memory_change(self, payload: dict) -> dict:
         """add (store, text) / correct (id, text) / delete (id): the user's own changes, under Hermes' lock and XENIO's
@@ -2338,6 +2379,12 @@ class UiController:
         action = str((payload or {}).get("action") or "")
         files = self._memory_files()
         try:
+            if action.startswith("learned_"):
+                if action not in ("learned_add", "learned_keep", "learned_correct", "learned_forget", "learned_forget_all", "learned_switch", "learned_now"):
+                    raise UiError("unknown memory action", 422)
+                out = self._learned_change(action, payload)
+                self.hub.publish("memory.changed", {"store": "learned", "action": action})  # never the text
+                return {"ok": True, **out}
             if action == "add":
                 store = str(payload.get("store") or "")
                 if store not in STORES:
@@ -2569,6 +2616,31 @@ class UiController:
             raise UiError("that subject is not there any more", 404)
         return found
 
+    def _dsa(self):
+        from app.teacher.dsa import coach
+
+        return coach()
+
+    def dsa_status(self) -> dict:
+        return self._dsa().status()
+
+    def dsa_report(self, period: str) -> dict:
+        return self._dsa().report(period)
+
+    def dsa_problems(self) -> dict:
+        return {"problems": self._dsa().problems()}
+
+    def dsa_profile(self) -> dict:
+        return self._dsa().profile()
+
+    def dsa_problem(self, problem_id: int) -> dict:
+        from app.teacher.engine import TeachError
+
+        try:
+            return self._dsa().problem(problem_id)
+        except TeachError as exc:
+            raise UiError(str(exc), 404) from None
+
     def lesson(self, lesson_id: int) -> dict:
         found = self._teacher().lesson(lesson_id)
         if found is None:
@@ -2589,6 +2661,97 @@ class UiController:
                 out = t.compose(str(get("topic") or ""), str(get("concept") or ""), str(get("mode") or ""), get("fresh") is True)
             elif action == "answer":
                 out = t.answer(get("id"), str(get("answer") or ""), source="learn page")
+            elif action == "quiz_answer":  # a quiz card in the chat, checked by the learner: a real answer, recorded like any other
+                ints = lambda v: [int(i) for i in v if isinstance(i, int) and not isinstance(i, bool)] if isinstance(v, list) else []  # noqa: E731
+                options = get("options") if isinstance(get("options"), list) else []
+                out = t.record_quiz(str(get("topic") or ""), str(get("concept") or ""), str(get("question") or ""), [str(o) for o in options],
+                                    ints(get("right")), ints(get("picked")), get("hinted") is True, str(get("wrong_idea") or ""))
+            elif action.startswith("dsa_"):  # the DSA coach (app/teacher/dsa.py): the learner's own code, in the sandbox
+                from app.teacher import sandbox
+
+                dsa = self._dsa()
+                try:
+                    if action == "dsa_today":
+                        out = {"problem": dsa.today()}
+                    elif action == "dsa_more":
+                        out = {"problem": dsa.another(str(get("level") or "") or None, str(get("source") or "") or None)}
+                    elif action == "dsa_practice":
+                        number = get("number")
+                        if not isinstance(number, int) or isinstance(number, bool):
+                            raise UiError("which classic problem? its number is missing", 422)
+                        out = {"problem": dsa.practice(number, str(get("title") or ""))}
+                    elif action == "dsa_submit":
+                        out = dsa.submit(get("id"), str(get("language") or ""), str(get("code") or ""), get("typed"), get("pasted"), get("seconds"),
+                                         str(get("mode") or ""), get("away"))
+                    elif action == "dsa_import":
+                        out = dsa.import_sheet(str(get("sheet") or ""), str(get("text") or "")[:300_000])
+                    elif action == "dsa_sheet_item":
+                        out = {"problem": dsa.practice_item(get("id"))}
+                    elif action == "dsa_sheet_next":
+                        out = {"problem": dsa.next_from_sheet(str(get("sheet") or ""))}
+                    elif action == "dsa_sheet_forget":
+                        dsa.forget_sheet(str(get("sheet") or ""))
+                        out = {}
+                    elif action == "dsa_explain":
+                        out = dsa.explain(get("id"), str(get("text") or ""))
+                    elif action == "dsa_save":
+                        dsa.save_code(get("id"), str(get("language") or ""), str(get("code") or ""), get("typed"), get("pasted"), get("seconds"))
+                        return {"ok": True}  # no event: a draft changes no record
+                    elif action == "dsa_test":
+                        out = {"test": dsa.weekly_test()}
+                    elif action == "dsa_test_start":
+                        out = {"test": dsa.start_test(get("id"))}
+                    elif action == "dsa_avatar":
+                        picture = get("avatar")
+                        out = dsa.set_avatar(picture if isinstance(picture, str) else "")
+                    elif action == "dsa_run":  # LeetCode's Run: the method on the testcases, beside the reference's answers
+                        cases = get("cases")
+                        return {"result": dsa.run_cases(get("id"), str(get("language") or ""), str(get("code") or "")[:60_000], cases if isinstance(cases, list) else [])}
+                    elif action == "dsa_upgrade":
+                        out = {"problem": dsa.upgrade(get("id"))}
+                    elif action == "dsa_format":  # a real formatter on this Mac (no model): the page puts the code back in the editor
+                        from app.teacher.dsa import format_code
+
+                        return {"code": format_code(str(get("language") or ""), str(get("code") or "")[:60_000])}
+                    elif action == "dsa_complexity":  # the learner's code's time and space complexity, beside the expected one
+                        out = dsa.analyze(get("id"), str(get("code") or "")[:60_000], str(get("language") or ""), auto=bool(get("auto")))
+                    elif action == "dsa_path":  # Teach & Solve: the roadmap pattern by pattern; today's lesson starts being written
+                        dsa.warm_today()
+                        return {"path": dsa.path()}
+                    elif action == "dsa_learn":  # the step-by-step lesson on one pattern (written once, then kept)
+                        out = {"lesson": dsa.learn(str(get("stage") or ""), str(get("idea") or ""))}
+                    elif action == "dsa_lesson_answer":  # one step's quick question answered: right opens the next step
+                        out = dsa.answer_step(str(get("stage") or ""), str(get("idea") or ""), get("index"), get("answer"))
+                    elif action == "dsa_lesson_reveal":
+                        out = dsa.reveal_step(str(get("stage") or ""), str(get("idea") or ""), get("index"))
+                    elif action == "dsa_lesson_again":  # one step explained again, simpler
+                        out = dsa.explain_again(str(get("stage") or ""), str(get("idea") or ""), get("index"), str(get("question") or ""))
+                    elif action == "dsa_lesson_skip":  # "I already know this pattern"
+                        out = dsa.skip_lesson(str(get("stage") or ""), str(get("idea") or ""))
+                    elif action == "dsa_pattern_problem":  # the next problem on one pattern
+                        out = {"problem": dsa.pattern_problem(str(get("stage") or ""), str(get("idea") or ""))}
+                    elif action == "dsa_fix":  # XENIO fixes small mistakes and the page writes the code into the editor
+                        out = dsa.fix(get("id"), str(get("code") or "")[:60_000], str(get("language") or ""))
+                    elif action == "dsa_solution":  # the solution in the learner's language, checked against every test first
+                        out = {"problem": dsa.solution_in(get("id"), str(get("language") or ""))}
+                    elif action == "dsa_ask":
+                        out = dsa.ask(get("id"), str(get("text") or ""), str(get("code") or "")[:60_000], str(get("language") or ""))
+                    elif action == "dsa_hint":
+                        out = {"problem": dsa.hint(get("id"))}
+                    elif action == "dsa_reveal":
+                        out = {"problem": dsa.reveal(get("id"))}
+                    elif action == "dsa_settings":
+                        goal = get("goal")
+                        out = {"settings": dsa.configure(language=get("language") if isinstance(get("language"), str) else None,
+                                                         remind=get("remind") if isinstance(get("remind"), str) else None,
+                                                         goal=int(goal) if isinstance(goal, int) and not isinstance(goal, bool) else None,
+                                                         stage=get("stage") if isinstance(get("stage"), str) else None, start=get("start") is True,
+                                                         mix=get("mix") if isinstance(get("mix"), str) else None,
+                                                         handle=get("handle") if isinstance(get("handle"), str) else None)}
+                    else:
+                        raise UiError("unknown learning action", 422)
+                except sandbox.CodeError as exc:
+                    raise UiError(str(exc), 422) from None
             elif action == "ask":
                 out = t.ask(get("id"))
             elif action == "hint":

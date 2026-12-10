@@ -6,19 +6,23 @@ export const PAGES = [
   { id: "warroom", label: "War Room" },
   { id: "meetings", label: "Meetings" },
   { id: "agents", label: "Agents", hidden: true }, // they live in the War Room now; old links still work
-  { id: "orchestration", label: "Orchestration" },
+  { id: "orchestration", label: "Orchestration", hidden: true },
   { id: "tasks", label: "Tasks & projects" },
   { id: "schedules", label: "Schedules" },
   { id: "tools", label: "Skills & tools" },
   { id: "memory", label: "Memory" },
   { id: "learn", label: "Learn" },
+  { id: "practice", label: "DSA" }, // the coach's own page: problem lists, roadmap, the full-screen editor
   { id: "profile", label: "Profile" },
-  { id: "activity", label: "Activity" },
-  { id: "approvals", label: "Approvals" },
-  { id: "integrations", label: "Integrations" },
-  { id: "system", label: "System" },
+  { id: "activity", label: "Activity", hidden: true },
+  { id: "approvals", label: "Approvals", hidden: true },
+  { id: "integrations", label: "Integrations", hidden: true },
+  { id: "system", label: "System", hidden: true },
   { id: "settings", label: "Settings" },
 ] as const;
+// 2026-12-08: the sidebar keeps what is used every day. Hidden pages still open from their links (Settings lists them),
+// Approvals shows in the sidebar only while something waits, and Profile and Settings sit at the bottom.
+export const BOTTOM_PAGES = ["profile", "settings"] as const;
 
 export type PageId = (typeof PAGES)[number]["id"];
 

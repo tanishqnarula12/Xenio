@@ -3,7 +3,7 @@
 
 import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
-  Agent, Approval, ContextBrief, DesktopStats, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
+  Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
   RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, WorkspaceProject, XenioEvent,
 } from "./types";
 
@@ -66,6 +66,11 @@ export interface XenioApi {
   learning(signal?: AbortSignal): Promise<LearningOverview>;
   learningTopic(id: number, signal?: AbortSignal): Promise<LearningTopic>;
   lesson(id: number, signal?: AbortSignal): Promise<Lesson>;
+  dsa(signal?: AbortSignal): Promise<DsaStatus>;
+  dsaProblem(id: number, signal?: AbortSignal): Promise<DsaProblem>;
+  dsaProfile(signal?: AbortSignal): Promise<DsaProfile>;
+  dsaProblems(signal?: AbortSignal): Promise<{ problems: DsaListItem[] }>;
+  dsaReport(period: "week" | "month", signal?: AbortSignal): Promise<DsaReport>;
   changeLearning(change: Record<string, unknown>): Promise<LearningResult>;
   cancel(): Promise<{ cancelled: boolean }>;
   phantomAnswer(id: string, go: boolean): Promise<{ ok: boolean; go: boolean }>;
@@ -126,7 +131,7 @@ export interface XenioApi {
   projects(signal?: AbortSignal): Promise<{ projects: Project[]; current: string | null; workspace?: WorkspaceProject[]; workspace_path?: string | null }>;
   schedules(signal?: AbortSignal): Promise<{ available: boolean; jobs: ScheduledJob[]; reminders?: Reminder[]; ticking?: boolean; timezone?: string; note?: string }>;
   memory(query: string, signal?: AbortSignal): Promise<MemoryList>;
-  changeMemory(change: MemoryChange): Promise<{ ok: boolean; store: string; action: string }>;
+  changeMemory(change: MemoryChange): Promise<MemoryChanged>;
   profile(signal?: AbortSignal): Promise<ProfileData>;
   changeProfile(change: ProfileChange): Promise<{ ok: boolean; value?: string; deleted?: boolean }>;
   context(query?: string, signal?: AbortSignal): Promise<ContextBrief>;
@@ -236,9 +241,14 @@ export class HttpApi implements XenioApi {
   learning(signal?: AbortSignal) { return this.request<LearningOverview>("GET", "/learning", { signal }); }
   learningTopic(id: number, signal?: AbortSignal) { return this.request<LearningTopic>("GET", `/learning/topics/${id}`, { signal }); }
   lesson(id: number, signal?: AbortSignal) { return this.request<Lesson>("GET", `/learning/lessons/${id}`, { signal }); }
+  dsa(signal?: AbortSignal) { return this.request<DsaStatus>("GET", "/learning/dsa", { signal }); }
+  dsaProblem(id: number, signal?: AbortSignal) { return this.request<DsaProblem>("GET", `/learning/dsa/${id}`, { signal }); }
+  dsaReport(period: "week" | "month", signal?: AbortSignal) { return this.request<DsaReport>("GET", `/learning/dsa/report/${period}`, { signal }); }
+  dsaProblems(signal?: AbortSignal) { return this.request<{ problems: DsaListItem[] }>("GET", "/learning/dsa/problems", { signal }); }
+  dsaProfile(signal?: AbortSignal) { return this.request<DsaProfile>("GET", "/learning/dsa/profile", { signal }); }
   changeLearning(change: Record<string, unknown>) {
     // writing a lesson, and running or marking code, take longer than an ordinary request
-    return this.request<LearningResult>("POST", "/learning", { body: change, timeout: change.action === "compose" || change.action === "add_material" ? 400_000 : 90_000 });
+    return this.request<LearningResult>("POST", "/learning", { body: change, timeout: change.action === "compose" || change.action === "add_material" || ["dsa_today", "dsa_more", "dsa_practice", "dsa_sheet_item", "dsa_sheet_next", "dsa_test", "dsa_upgrade", "dsa_ask", "dsa_solution", "dsa_fix", "dsa_complexity", "dsa_learn", "dsa_pattern_problem", "dsa_lesson_again"].includes(String(change.action)) ? 400_000 : 90_000 });
   }
   cancel() { return this.request<{ cancelled: boolean }>("POST", "/chat/cancel", { body: {} }); }
   phantomAnswer(id: string, go: boolean) { return this.request<{ ok: boolean; go: boolean }>("POST", "/phantom/answer", { body: { id, go } }); }
@@ -375,7 +385,7 @@ export class HttpApi implements XenioApi {
     return this.request<{ ok: boolean; value?: string; deleted?: boolean }>("POST", "/profile", { body: change });
   }
   changeMemory(change: MemoryChange) {
-    return this.request<{ ok: boolean; store: string; action: string }>("POST", "/memory", { body: change });
+    return this.request<MemoryChanged>("POST", "/memory", { body: change });
   }
   context(query = "", signal?: AbortSignal) { return this.request<ContextBrief>("GET", `/context?q=${encodeURIComponent(query)}`, { signal }); }
   activity(limit = 200, signal?: AbortSignal, offset = 0, kind: ActivityKind = "all") {

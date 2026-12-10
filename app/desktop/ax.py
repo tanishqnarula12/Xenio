@@ -42,6 +42,12 @@ class AXClient:
         return self._call("find", timeout=budget + 4, id=int(hwnd), query=query or "", limit=int(limit),
                           max_nodes=int(max_nodes), budget=float(budget))
 
+    def snapshot(self, hwnd: int, max_nodes: int = 2500, budget: float = 0.9) -> tuple[dict, int, bool, int]:
+        """One window's texts and text boxes with their positions (rect: x, y, width, height), time-capped, in the shape of
+        UIAClient.snapshot (tree, nodes seen, complete, pid). Used to read a chat app's open conversation."""
+        out = self._call("chat_snapshot", timeout=budget + 5, id=int(hwnd), max_nodes=int(max_nodes), budget=float(budget))
+        return out.get("tree") or {"role": "AXWindow", "kids": []}, int(out.get("count") or 0), bool(out.get("complete")), int(out.get("pid") or 0)
+
     def read_text(self, hwnd: int, max_chars: int = 60000) -> dict:
         """The window's text (a web page: the page only, also what is scrolled out of view) and its code editors."""
         return self._call("text", timeout=10, id=int(hwnd), max_chars=int(max_chars))

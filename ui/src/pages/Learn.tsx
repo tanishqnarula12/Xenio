@@ -6,6 +6,7 @@ import { Button, Empty, ErrorNote, IconButton, Loaded, PageHeader, Section, Time
 import { useApp } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
+import { DsaLink } from "../teach/Practice";
 import { LessonPlayer } from "../teach/LessonView";
 
 const STATE_WORDS: Record<string, string> = { not_tried: "Not tried yet", needs_practice: "Needs practice", practising: "Getting there", demonstrated: "Shown you understand" };
@@ -206,6 +207,7 @@ export function LearnPage({ param }: { param: string | null }) {
         {(data) => (
           <>
             <NewLesson data={data} onMade={(topic, lesson) => { window.location.hash = href("learn", `${topic}-${lesson}`); }} />
+            <DsaLink />
             {data.due.length > 0 && (
               <Section title="Due for review" id="learn-due">
                 <ul className="learn-list">{data.due.map((d, i) => <li key={i}><CalendarClock size={14} aria-hidden="true" /> <span><strong>{d.concept}</strong><span className="meta"> · {d.topic}</span></span></li>)}</ul>

@@ -160,7 +160,7 @@ def not_confirmed(call) -> bool:
     return "**status:** UNVERIFIED" in str(getattr(call, "result", "") or "")
 
 
-_CARD = re.compile(r"\[xenio-card (lesson|image) ([\w-]{1,40})\]")
+_CARD = re.compile(r"\[xenio-card (lesson|image|dsa) ([\w-]{1,40})\]")
 
 
 def cards_of(tool_calls: list) -> list[dict]:
@@ -168,7 +168,7 @@ def cards_of(tool_calls: list) -> list[dict]:
     seen: list[dict] = []
     for call in tool_calls:
         for kind, card in _CARD.findall(str(getattr(call, "result", "") or "")):
-            item = {"kind": kind, "id": int(card) if kind == "lesson" and card.isdigit() else card}
+            item = {"kind": kind, "id": int(card) if kind in ("lesson", "dsa") and card.isdigit() else card}
             if item not in seen:
                 seen.append(item)
     return seen
@@ -210,6 +210,10 @@ class Orchestrator:
                  sources_file: Path | None = None, fast_path=None, tutor=None):
         self.hermes = hermes
         self.tutor = tutor  # app.teacher.tutor.Tutor: someone wanting to understand something gets a real teacher
+        self.memory = None  # app.memory.learned.LearnedMemory: what XENIO has learned about the user, as a note before an answer
+        self.chat_id: str | None = None  # the chat this conversation is (set by the UI), so recall brings back other chats, not this one
+        self._told: set[int] = set()  # learned facts already in this conversation: each is told once
+        self.coach_lock: Callable[[], str] | None = None  # app.teacher.dsa: while a problem is open, hints only (set by the UI)
         self._talk: list[dict] = []  # the conversation so far, for the teacher
         self._taught_last = False
         self.fast = fast_path  # app.fastpath.FastPath: simple commands without the model (None = always Hermes)
@@ -305,7 +309,7 @@ class Orchestrator:
                 return taught
             # V5.5: the language this request was spoken in (reply in it) and its language-independent intents
             local, self._local_notes = "\n".join(self._local_notes), []
-            notes = "\n".join(n for n in (context, local, language_note(text)) if n)
+            notes = "\n".join(n for n in (context, local, await self._memory_note(text), await self._coach_note(), language_note(text)) if n)
             message = f"{text}\n\n{notes}" if notes else text
             mark = self.sources.mark()
             self._declined, self._approved = [], []
@@ -414,8 +418,27 @@ class Orchestrator:
         self._local_notes = [*self._local_notes, f"[XENIO taught this itself just now, in the chat: {about}]"][-5:]
         return XenioResponse(words, ok=True, cancelled=stopped, next=[] if stopped else offered)
 
+    async def _coach_note(self) -> str:
+        if self.coach_lock is None:
+            return ""
+        try:
+            return await asyncio.to_thread(self.coach_lock)
+        except Exception:  # noqa: BLE001 - never a reason for no answer
+            log.exception("The DSA coach could not be asked")
+            return ""
+
+    async def _memory_note(self, text: str) -> str:
+        """What XENIO has learned about the user that fits this message (app/memory/learned.py). Never a reason for no answer."""
+        if self.memory is None:
+            return ""
+        try:
+            return await asyncio.to_thread(self.memory.note, text, self._told, self.chat_id)
+        except Exception:  # noqa: BLE001
+            log.exception("The learned memory could not be read")
+            return ""
+
     async def new_session(self) -> bool:
-        self._talk, self._taught_last = [], False
+        self._talk, self._taught_last, self._told = [], False, set()
         try:
             await self.hermes.new_session()
             return True

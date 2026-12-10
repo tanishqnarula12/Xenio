@@ -340,6 +340,15 @@ export function SettingsPage() {
         </div>
         <p className="meta">Privacy: this interface runs only on this Mac (127.0.0.1). What you type or say is not kept in the activity log; keys and tokens never reach this page.</p>
       </Section>
+      <Section title="More" id="set-more">
+        <ul className="more-links">
+          <li><a href={href("approvals")}>Approvals</a><span className="meta">Everything XENIO asked to do. Waiting ones also show in the chat.</span></li>
+          <li><a href={href("activity")}>Activity</a><span className="meta">What XENIO did, step by step.</span></li>
+          <li><a href={href("orchestration")}>Orchestration</a><span className="meta">Runs and their plans.</span></li>
+          <li><a href={href("integrations")}>Integrations</a><span className="meta">Connected apps and services.</span></li>
+          <li><a href={href("system")}>System</a><span className="meta">Health checks and the machine.</span></li>
+        </ul>
+      </Section>
     </>
   );
 }

@@ -35,7 +35,7 @@ function commentFor(language: string): RegExp | undefined {
 
 const COMMENT: Record<string, RegExp> = { python: /#[^\n]*/y, javascript: /\/\/[^\n]*|\/\*[\s\S]*?\*\//y, c: /\/\/[^\n]*|\/\*[\s\S]*?\*\//y, cpp: /\/\/[^\n]*|\/\*[\s\S]*?\*\//y };
 export const LANGUAGE_NAMES: Record<string, string> = { python: "Python", javascript: "JavaScript", c: "C", cpp: "C++" };
-const RUN_LINE: Record<string, string> = { python: "python3 main.py", javascript: "node main.js", c: "clang main.c && ./main", cpp: "clang++ main.cpp && ./main" };
+export const RUN_LINE: Record<string, string> = { python: "python3 main.py", javascript: "node main.js", c: "clang main.c && ./main", cpp: "clang++ main.cpp && ./main" };
 
 export function runnable(language: string): string | null {
   const low = language.trim().toLowerCase();
@@ -91,7 +91,7 @@ export function highlight(code: string, language: string): ReactNode[] {
   return out;
 }
 
-function TerminalBar({ label, children }: { label: string; children?: ReactNode }) {
+export function TerminalBar({ label, children }: { label: string; children?: ReactNode }) {
   return (
     <div className="term__bar">
       <span className="term__dots" aria-hidden="true"><i /><i /><i /></span>
@@ -215,6 +215,54 @@ export function CodeRunner({ language, code: start, stdin: startInput = "", task
         </div>
       )}
       {showSolution && solution && <figure className="term term--block"><TerminalBar label="A correct solution" /><pre className="term__code"><code>{highlight(solution, language)}</code></pre></figure>}
+    </div>
+  );
+}
+
+const PAIRS: Record<string, string> = { "(": ")", "[": "]", "{": "}", '"': '"', "'": "'" };
+const CLOSERS = new Set([")", "]", "}"]);
+
+/** What a key does in the code editor, the way other editors behave: brackets and quotes close themselves, a closer that is already
+ *  there is typed over, Enter keeps the line's indent (one level more after `{`, `(`, `[` or Python's `:`, and `{|}` opens onto its own
+ *  lines), and Backspace removes an empty pair or one indent level. Null: the key is left to the textarea. */
+export function editKey(code: string, start: number, end: number, key: string, language: string): { code: string; caret: number } | null {
+  const before = code.slice(0, start), after = code.slice(end), next = after[0] ?? "", prev = before[before.length - 1] ?? "";
+  const lineStart = before.lastIndexOf("\n") + 1, line = before.slice(lineStart), indent = /^[ \t]*/.exec(line)![0];
+  const put = (text: string, caret = text.length, cut = 0) => ({ code: before.slice(0, before.length - cut) + text + after, caret: start - cut + caret });
+  if (key in PAIRS) {
+    const quote = key === '"' || key === "'";
+    if (quote && next === key && start === end) return { code, caret: start + 1 };
+    if (start !== end) return { code: before + key + code.slice(start, end) + PAIRS[key] + after, caret: end + 2 };  // wraps the selection
+    if (quote && /[\w\\]/.test(prev)) return null;  // don't, it's, "\"": no pair
+    if (next && !/[\s)\]};,]/.test(next)) return null;  // just before a word: no pair
+    return put(key + PAIRS[key], 1);
+  }
+  if (CLOSERS.has(key) && start === end) {
+    if (next === key) return { code, caret: start + 1 };
+    if (key === "}" && line.length >= 4 && /^ +$/.test(line)) return put("}", 1, 4);  // a closing brace on its own line goes back one level
+    return null;
+  }
+  if (key === "Enter") {
+    const open = before.trimEnd().slice(-1);
+    const deeper = "([{".includes(open) && open !== "" || (language === "python" && open === ":");
+    const inner = indent + (deeper ? "    " : "");
+    if (start === end && open && PAIRS[open] === next && !before.slice(before.trimEnd().length).includes("\n"))
+      return put(`\n${inner}\n${indent}`, inner.length + 1);
+    return put(`\n${inner}`);
+  }
+  if (key === "Backspace" && start === end && start > 0) {
+    if (PAIRS[prev] && PAIRS[prev] === next) return { code: before.slice(0, -1) + after.slice(1), caret: start - 1 };
+    if (line.length >= 4 && /^ +$/.test(line)) return put("", 0, line.length % 4 || 4);
+  }
+  return null;
+}
+
+/** While XENIO thinks: what it is doing, in words, with the shape of an answer forming below (no spinner). */
+export function Thinking({ label }: { label: string }) {
+  return (
+    <div className="px-think" role="status" aria-label={label}>
+      <span className="px-think__label">{label}</span>
+      <span className="px-think__lines" aria-hidden="true"><i /><i /><i /></span>
     </div>
   );
 }

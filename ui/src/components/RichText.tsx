@@ -18,6 +18,31 @@ const PLAIN_FENCES = new Set(["", "text", "plain", "plaintext", "txt", "md", "ma
 const MATRIX_LABELS = new Set(["", "text", "plain", "plaintext", "txt", "matrix", "matrices", "grid", "table", "state", "bytes", "hex",
   "array", "data", "math", "output", "values", "block", "key", "aes", "des", "board", "layout"]);
 
+// Labels a model puts on a block of formulas (2026-12-09: chemical equations showed as a "text" terminal with a Copy button).
+const MATH_FENCES = new Set(["math", "latex", "tex", "katex", "chem", "chemistry", "equation", "equations", "formula", "formulas", "reaction", "reactions"]);
+const EQUATION_SIGN = /→|⟶|⇌|⇒|↔|->|<->|=|\\(?:rightarrow|to|longrightarrow|rightleftharpoons|xrightarrow)/;
+const CODE_LIKE = /[;{}]\s*$|^\s*(?:def|return|for|while|if|else|int|long|class|print|let|const|var|function|import|#include|public|private)\b|==|!=|\+\+|\(\s*\)/;
+
+/** Lines that are all equations, not code: chemistry and maths written in a plain fence. */
+export function isEquations(body: string): boolean {
+  const lines = body.split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.length > 0 && lines.length <= 12 && lines.every((l) => l.length <= 160 && EQUATION_SIGN.test(l) && !CODE_LIKE.test(l));
+}
+
+/** A chemical equation written with plain digits (CFCl3 -> CFCl2 + Cl): the digits after an element or a bracket are subscripts; a leading
+ *  coefficient (the 2 in 2O2) stays as it is. Only lines with an arrow and no "=" are taken for chemistry. */
+function chemistry(line: string): string {
+  if (!/→|⇌|⟶/.test(line) || line.includes("=")) return line;
+  return line.replace(/(?<=[A-Z][a-z]?|[)\]])(\d+)/g, (d: string, _x: string, at: number, all: string) => (/[_^{]/.test(all[at - 1] ?? "") ? d : `_{${d}}`));
+}
+
+function equationBlock(body: string, key: number): ReactNode {
+  const lines = body.split("\n").map((l) => l.trim()).filter(Boolean)
+    .map((l) => l.replace(/^\$\$|\$\$$|^\\\[|\\\]$/g, "").trim()).filter(Boolean)
+    .map((l) => chemistry(l.replace(/\\ce\{((?:[^{}]|\{[^{}]*\})*)\}/g, "$1").replace(/<->|<=>/g, "⇌").replace(/->/g, "→")));
+  return <div key={`b${key}`} className="rich__equations" role="math" aria-label={lines.join("; ")}>{lines.map((l, i) => <div key={i}>{formula(l, `e${i}`)}</div>)}</div>;
+}
+
 export function safeUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
@@ -146,6 +171,7 @@ export function RichText({ text, className }: { text: string; className?: string
       }
       const aligned = closed && (PLAIN_FENCES.has(language) || language === "table") ? alignedTable(body) : null;
       if (aligned) { blocks.push(tableBlock(aligned.head, aligned.rows, blocks.length)); continue; }
+      if (closed && (PLAIN_FENCES.has(language) || MATH_FENCES.has(language)) && isEquations(body)) { blocks.push(equationBlock(body, blocks.length)); continue; }
       const matrices = closed && MATRIX_LABELS.has(language) ? parseMatrices(body) : null;
       if (matrices) { blocks.push(<MatrixBlock key={`b${blocks.length}`} matrices={matrices} />); continue; }
       blocks.push(language === "mermaid"
@@ -153,6 +179,21 @@ export function RichText({ text, className }: { text: string; className?: string
         : language === "quiz"
           ? <QuizBlock key={`b${blocks.length}`} source={body} finished={closed} />
           : <CodeBlock key={`b${blocks.length}`} code={body} language={language} />);
+      continue;
+    }
+    // display maths on its own lines, the way many models write it: $$ ... $$ or \[ ... \] (2026-12-09: "every model has its own way")
+    const display = line.trim().startsWith("$$") ? "$$" : line.trim().startsWith("\\[") ? "\\]" : "";
+    if (display) {
+      const math: string[] = [line.trim().slice(2)];
+      let end = math[0]!.trimEnd().endsWith(display) && math[0]!.trim().length > display.length;
+      while (!end && i + 1 < lines.length) {
+        i += 1;
+        math.push(lines[i]!);
+        end = lines[i]!.trimEnd().endsWith(display);
+      }
+      i += 1;
+      const inner = math.join("\n").trim().replace(display === "$$" ? /\$\$\s*$/ : /\\\]\s*$/, "").trim();
+      if (inner) blocks.push(equationBlock(inner.replace(/\\\\\s*/g, "\n"), blocks.length));
       continue;
     }
     const heading = HEADING.exec(line);

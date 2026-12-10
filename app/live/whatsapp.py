@@ -25,11 +25,34 @@ SCRIPT = r"""JSON.stringify((function (cmd) {
   function same(a, b) { return clean(a).toLowerCase() === clean(b).toLowerCase(); }
   var main = document.querySelector('#main');
   var side = document.querySelector('#pane-side, #side');
+  /* measured 2026-12-09: the header's only [title] is the "Contact info" button now, and the name is a plain span[dir=auto];
+     a button's title is never taken for the name */
   function partnerOf() {
     var header = main && main.querySelector('header');
     if (!header) return '';
-    var named = header.querySelector('span[dir="auto"][title]') || header.querySelector('[title]') || header.querySelector('span[dir="auto"]');
-    return clean(named ? (named.getAttribute('title') || named.innerText) : '');
+    var titled = header.querySelector('span[dir="auto"][title]');
+    if (titled) return clean(titled.getAttribute('title') || titled.innerText);
+    var spans = Array.prototype.slice.call(header.querySelectorAll('span[dir="auto"]')).filter(function (s) { return clean(s.innerText); });
+    if (spans.length) return clean(spans[0].innerText);
+    var other = Array.prototype.find.call(header.querySelectorAll('[title]'), function (e) { return !e.closest('button, [role="button"]'); });
+    return clean(other ? other.getAttribute('title') : '');
+  }
+  /* who wrote a row: the classes when WhatsApp still has them; else the sender in its copy prefix ("[12:10, 09/12/2026] Name: "),
+     else which side of the chat its bubble sits on */
+  function rowsOf() {
+    var old = Array.prototype.slice.call(main.querySelectorAll('div.message-in, div.message-out'));
+    if (old.length) return old.map(function (r) { return {el: r, dir: r.classList.contains('message-out') ? 'out' : 'in'}; });
+    var partner = partnerOf().toLowerCase(), box = main.getBoundingClientRect(), centre = (box.left + box.right) / 2;
+    return Array.prototype.slice.call(main.querySelectorAll('[data-id]')).filter(function (r) { return !r.parentElement.closest('[data-id]'); })
+      .map(function (r) {
+        var pre = r.querySelector('[data-pre-plain-text]');
+        var m = pre && /\]\s*(.*?):\s*$/.exec(pre.getAttribute('data-pre-plain-text') || '');
+        if (m) return {el: r, dir: clean(m[1]).toLowerCase() === partner ? 'in' : 'out'};
+        var inner = Array.prototype.find.call(r.querySelectorAll('div'), function (d) { var b = d.getBoundingClientRect(); return b.width > 20 && b.width < box.width * 0.8; });
+        if (!inner) return null;
+        var b = inner.getBoundingClientRect();
+        return {el: r, dir: (b.left + b.right) / 2 > centre ? 'out' : 'in'};
+      }).filter(Boolean);
   }
   function box() { return main && (main.querySelector('footer div[contenteditable="true"][role="textbox"]') || main.querySelector('footer div[contenteditable="true"]')); }
   if (cmd.do === 'state') {
@@ -37,13 +60,13 @@ SCRIPT = r"""JSON.stringify((function (cmd) {
   }
   if (cmd.do === 'read') {
     if (!main) return {open: false, signed_in: !!side};
-    var rows = Array.prototype.slice.call(main.querySelectorAll('div.message-in, div.message-out'));
-    var messages = rows.slice(-(cmd.limit || 30)).map(function (r) {
+    var messages = rowsOf().slice(-(cmd.limit || 30)).map(function (row) {
+      var r = row.el;
       var copy = r.querySelector('[data-pre-plain-text]');
       var said = r.querySelector('span.selectable-text') || copy;
       var text = clean(said ? said.innerText : '');
       var holder = r.closest('[data-id]') || r;
-      return {dir: r.classList.contains('message-out') ? 'out' : 'in', text: text.slice(0, 2000),
+      return {dir: row.dir, text: text.slice(0, 2000),
               when: copy ? clean(copy.getAttribute('data-pre-plain-text')) : '', media: !text && !!r.querySelector('img, video, audio, [data-icon*="audio"], [data-icon*="ptt"]'),
               id: holder.getAttribute('data-id') || ''};
     });

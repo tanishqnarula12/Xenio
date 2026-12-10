@@ -631,6 +631,34 @@ describe("a quiz in the chat", () => {
 
   const render1 = (questions: unknown[]) => { keep(); return render(<QuizBlock source={source(questions)} finished />); };
 
+  it("a checked answer is kept in Learn, with the wrong idea behind a miss (2026-12-08)", async () => {
+    keep();
+    const api = new FakeApi();
+    api.changeLearning.mockResolvedValue({ ok: true, recorded: true, result: "not right", topic: "Binary search" } as never);
+    within_app(api, <QuizBlock source={source([one({ concept: "the midpoint" })])} finished />);
+    fireEvent.click(screen.getByRole("radio", { name: /Index 0/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    expect(api.changeLearning).toHaveBeenCalledTimes(1);
+    const sent = api.changeLearning.mock.calls[0]![0] as { options: string[]; right: number[]; picked: number[] };
+    expect(sent).toEqual(expect.objectContaining({ action: "quiz_answer", topic: "Binary search", concept: "the midpoint", question: "Which index is checked first?", hinted: false, wrong_idea: "Index 0 because" }));
+    expect([...sent.options].sort()).toEqual(["Index 0", "Index 4", "Index 5", "Index 9"]);  // shown shuffled; positions are in the order shown
+    expect(sent.right.map((n) => sent.options[n])).toEqual(["Index 4"]);
+    expect(sent.picked.map((n) => sent.options[n])).toEqual(["Index 0"]);
+    expect(await screen.findByText("Saved to Learn · Binary search: it comes back for review")).toBeInTheDocument();
+  });
+
+  it("when saving fails the quiz still works, and claims nothing", async () => {
+    keep();
+    const api = new FakeApi();
+    api.changeLearning.mockRejectedValue(new Error("down"));
+    within_app(api, <QuizBlock source={source([one()])} finished />);
+    fireEvent.click(screen.getByRole("radio", { name: /Index 4/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Check answer" }));
+    expect(await screen.findByText("That's right.")).toBeInTheDocument();
+    await Promise.resolve();
+    expect(screen.queryByText(/Saved to Learn/)).toBeNull();
+  });
+
   it("explaining the misses sends what you picked, not only the question (2026-12-08)", async () => {
     keep();
     const api = new FakeApi();

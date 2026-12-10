@@ -1,0 +1,712 @@
+"""The DSA coach (app/teacher/dsa.py, 2026-12-08)."""
+
+import asyncio
+import json
+from datetime import datetime
+
+import pytest
+
+from app.teacher import dsa as dsa_module
+from app.teacher import sandbox
+from app.teacher.dsa import DsaCoach, describe, parse_dsa_command
+from app.teacher.engine import TeachError, Teacher
+from app.teacher.store import LearningStore
+
+DAY = 86400
+
+
+class Clock:
+    def __init__(self, at="2026-12-08 10:00"):
+        self.now = datetime.strptime(at, "%Y-%m-%d %H:%M").timestamp()
+
+    def __call__(self):
+        return self.now
+
+
+def program(fn):
+    """A 'program' the fake sandbox can run: its code is a key, its behaviour a Python function of stdin."""
+    key = f"#prog-{id(fn)}"
+    PROGRAMS[key] = fn
+    return key
+
+
+PROGRAMS: dict = {}
+
+
+@pytest.fixture(autouse=True)
+def fake_sandbox(monkeypatch):
+    def run(language, code, stdin=""):
+        fn = PROGRAMS.get(code.strip())
+        if fn is None:
+            return {"ok": False, "stdout": "", "stderr": "SyntaxError", "exit": 1, "ms": 3, "timed_out": False, "phase": "run"}
+        try:
+            return {"ok": True, "stdout": str(fn(stdin)) + "\n", "stderr": "", "exit": 0, "ms": 3, "timed_out": False, "phase": "run"}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "stdout": "", "stderr": repr(exc), "exit": 1, "ms": 3, "timed_out": False, "phase": "run"}
+
+    monkeypatch.setattr(sandbox, "available", lambda: {"python": "Python", "cpp": "C++"})
+    monkeypatch.setattr(sandbox, "run", run)
+    monkeypatch.setattr(sandbox, "run_many", lambda language, code, stdins, stop_after_timeouts=0: [run(language, code, x) for x in stdins])
+
+
+def total(stdin):
+    nums = stdin.split()
+    return sum(int(x) for x in nums[1:])
+
+
+SOLUTION = program(total)
+WRONG = program(lambda s: 0)
+
+
+def made(**over):
+    problem = {"title": "Sum of the Crates", "statement": "Add the crate weights.", "input_format": "n, then n integers", "output_format": "the sum",
+               "constraints": ["1 <= n <= 100"], "examples": [{"input": "3\n1 2 3", "output": "6", "explain": "1+2+3"}, {"input": "1\n5", "output": "5", "explain": ""}],
+               "tests": [{"name": "negatives", "input": "2\n-1 -2", "output": "-3"}, {"name": "zeros", "input": "3\n0 0 0", "output": "0"},
+                         {"name": "big", "input": "2\n100 200", "output": "300"}, {"name": "wrong on purpose", "input": "1\n7", "output": "8"}],
+               "hints": ["Read all numbers", "Keep a running total", "Print it"], "approach": "Sum them. O(n) time, O(1) space.", "solution_python": SOLUTION,
+               "starter": {"python": "import sys\n# TODO", "cpp": "// TODO", "rust": "fn main(){}"}}
+    problem.update(over)
+    return problem
+
+
+class FakeNabh:
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def chat_json(self, messages, **kw):
+        self.asked.append(messages)
+        return self.answers.pop(0)
+
+
+@pytest.fixture
+def world(tmp_path):
+    clock, nabh = Clock(), FakeNabh()
+    teacher = Teacher(LearningStore(tmp_path / "l.db"), nabh_factory=lambda: nabh)
+    coach = DsaCoach(teacher, clock=clock)
+    coach.configure(mix="original")  # XENIO's own problems; the classics have their own tests below
+    return coach, nabh, clock
+
+
+class TestAProblem:
+    def test_expected_outputs_come_from_running_the_reference_never_from_the_model(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        checks = json.loads(coach.store.one("SELECT checks FROM dsa_problems")["checks"])
+        assert [c["expected"] for c in checks] == ["6", "5", "-3", "0", "300", "7"]  # the model said 8 for the last: what ran says 7
+        assert p["tests"][:2] == ["Example 1", "Example 2"] and len(p["tests"]) == 6
+        assert p["solution"] == "" and p["approach"] == "" and p["hints"] == [] and p["hints_left"] == 3  # nothing given away
+        assert set(p["starter"]) == {"python", "cpp"} and p["card"] == {"kind": "dsa", "id": p["id"]}
+        assert p["stage"] == "Arrays & hashing" and p["level"] == "Easy" and p["kind"] == "daily"
+        assert coach.today()["id"] == p["id"] and len(nabh.asked) == 1  # one a day
+
+    def test_a_problem_whose_own_solution_disagrees_with_an_example_is_thrown_away(self, world):
+        coach, nabh, _ = world
+        nabh.answers += [made(examples=[{"input": "3\n1 2 3", "output": "7"}]), made()]
+        assert coach.today()["title"] == "Sum of the Crates" and len(nabh.asked) == 2
+
+    def test_twice_unusable_is_said_plainly(self, world):
+        coach, nabh, _ = world
+        nabh.answers += [made(solution_python=WRONG), made(tests=[], examples=[{"input": "1\n5", "output": "5"}])]
+        with pytest.raises(TeachError, match="checked well enough"):
+            coach.today()
+        assert coach.today(create=False) is None
+
+    def test_no_model_or_no_sandbox_is_said_plainly(self, world, monkeypatch, tmp_path):
+        coach, _, _ = world
+        monkeypatch.setattr(sandbox, "available", lambda: {})
+        coach.teacher._nabh = lambda: FakeNabh(made())
+        with pytest.raises(TeachError, match="cannot be run safely"):
+            coach.today()
+        alone = DsaCoach(Teacher(LearningStore(tmp_path / "x.db"), nabh_factory=lambda: None))
+        with pytest.raises(TeachError, match="no teaching model"):
+            alone.today()
+
+
+class TestSolving:
+    def test_failed_runs_cost_nothing_and_solving_counts_once_in_the_record(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        out = coach.submit(p["id"], "python", WRONG)
+        assert out["passed"] == 1 and not out["solved_now"] and out["results"][2]["hidden"] and not out["results"][0]["hidden"]  # "zeros" happens to pass
+        assert coach.teacher.store.query("SELECT * FROM attempts") == []
+        out = coach.submit(p["id"], "py", SOLUTION, typed=100)
+        assert out["all_passed"] and out["solved_now"] and out["streak"]["current"] == 1 and out["problem"]["status"] == "solved"
+        assert out["problem"]["solution"] == SOLUTION  # over: the model solution can be seen
+        assert not coach.submit(p["id"], "python", SOLUTION)["solved_now"]
+        attempts = coach.teacher.store.query("SELECT * FROM attempts")
+        assert len(attempts) == 1 and attempts[0]["credit"] == 1.0
+        idea = coach.roadmap()[0]["ideas"][0]
+        assert idea["name"] == "Counting with a hash map" and idea["state"] == "practising"
+
+    def test_a_hint_lowers_the_credit_and_showing_the_solution_brings_it_back_tomorrow(self, world):
+        coach, nabh, clock = world
+        nabh.answers += [made(), made(title="Second")]
+        p = coach.today()
+        assert coach.hint(p["id"])["hints"] == ["Read all numbers"]
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        assert coach.teacher.store.one("SELECT hints_used FROM attempts")["hints_used"] == 1
+        q = coach.another()
+        shown = coach.reveal(q["id"])
+        assert shown["status"] == "revealed" and shown["approach"] and coach.teacher.store.query("SELECT revealed FROM attempts ORDER BY id")[-1]["revealed"] == 1
+        with pytest.raises(TeachError):
+            coach.submit(q["id"], "python", "   ")
+        with pytest.raises(TeachError, match="not there"):
+            coach.problem(999)
+
+    def test_a_draft_is_kept(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.save_code(p["id"], "cpp", "int main(){}")
+        again = coach.problem(p["id"])
+        assert again["code"] == "int main(){}" and again["language"] == "cpp"
+
+
+class TestDiscipline:
+    def solve_on(self, coach, nabh, clock, day):
+        clock.now = datetime.strptime(f"{day} 10:00", "%Y-%m-%d %H:%M").timestamp()
+        nabh.answers.append(made(title=f"P {day}"))
+        p = coach.today()
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+
+    def test_streak_counts_days_in_a_row_and_survives_until_today_ends(self, world, monkeypatch):
+        coach, nabh, clock = world
+        monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
+        for day in ("2026-12-01", "2026-12-02", "2026-12-04", "2026-12-05", "2026-12-06"):
+            self.solve_on(coach, nabh, clock, day)
+        clock.now += DAY  # the 7th, nothing yet
+        s = coach.streak()
+        assert s["current"] == 3 and s["best"] == 3 and s["at_risk"] and not s["done_today"]
+        clock.now += DAY  # the 8th: the 7th was missed
+        assert coach.streak()["current"] == 0 and coach.streak()["best"] == 3
+
+    def test_the_daily_goal_decides_what_a_day_is(self, world, monkeypatch):
+        coach, nabh, clock = world
+        monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
+        coach.configure(goal=2)
+        self.solve_on(coach, nabh, clock, "2026-12-08")
+        assert coach.streak()["current"] == 0 and coach.streak()["today"] == 1
+        nabh.answers.append(made(title="Two"))
+        coach.submit(coach.another()["id"], "python", SOLUTION, typed=100)
+        assert coach.streak()["current"] == 1 and coach.streak()["done_today"]
+
+    def test_reminder_once_at_the_time_then_a_last_call_only_when_a_streak_is_at_risk(self, world, monkeypatch):
+        coach, nabh, clock = world
+        monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
+        assert coach.nudge() is None  # never started, no reminder set
+        self.solve_on(coach, nabh, clock, "2026-12-07")
+        coach.configure(remind="21:00")
+        clock.now = datetime.strptime("2026-12-08 20:59", "%Y-%m-%d %H:%M").timestamp()
+        assert coach.nudge() is None
+        clock.now += 60
+        first = coach.nudge()
+        assert first.startswith("DSA time:") and "1-day streak" in first
+        assert coach.nudge() is None  # once
+        clock.now = datetime.strptime("2026-12-08 23:00", "%Y-%m-%d %H:%M").timestamp()
+        assert "ends at midnight" in coach.nudge() and coach.nudge() is None
+        clock.now = datetime.strptime("2026-12-09 21:30", "%Y-%m-%d %H:%M").timestamp()
+        self.solve_on(coach, nabh, clock, "2026-12-09")
+        clock.now = datetime.strptime("2026-12-09 21:30", "%Y-%m-%d %H:%M").timestamp()
+        assert coach.nudge() is None  # done today: nothing is sent
+
+    def test_settings_are_checked(self, world):
+        coach, _, _ = world
+        assert coach.configure(language="c++")["language"] == "cpp"
+        for bad in (dict(language="java"), dict(remind="9pm"), dict(goal=9), dict(stage="nope")):
+            with pytest.raises(TeachError):
+                coach.configure(**bad)
+        assert coach.configure(stage="graphs")["stage"] == "graphs"
+        assert next(s for s in coach.roadmap() if s["current"])["key"] == "graphs"
+
+
+class TestInTheChat:
+    @pytest.mark.parametrize("words,want", [
+        ("today's dsa problem", {"action": "today"}), ("dsa", {"action": "today"}), ("give me today's DSA question", {"action": "today"}),
+        ("start dsa track", {"action": "today"}), ("one more dsa problem", {"action": "more"}), ("another problem", {"action": "more"}),
+        ("dsa streak", {"action": "status"}), ("how am i doing at dsa?", {"action": "status"}),
+        ("remind me for dsa at 9pm", {"action": "remind", "at": "21:00"}), ("set my dsa reminder to 7:30 am", {"action": "remind", "at": "07:30"}),
+        ("switch dsa language to c++", {"action": "language", "language": "c++"}), ("do my dsa in python", {"action": "language", "language": "python"}),
+    ])
+    def test_what_is_understood(self, words, want):
+        assert parse_dsa_command(words) == want
+
+    @pytest.mark.parametrize("words", ["teach me dsa", "what is dsa?", "explain sliding window", "one more", "remind me at 9pm to call mom", "coding"])
+    def test_what_is_left_to_the_models(self, words):
+        assert parse_dsa_command(words) is None
+
+    def test_the_fast_path_shows_the_card_and_the_reminder_is_set(self, world, monkeypatch):
+        from app.fastpath import FastPath
+        from app.safety.policy import PathPolicy
+
+        coach, nabh, _ = world
+        monkeypatch.setattr(dsa_module, "_coach", coach)
+        nabh.answers.append(made())
+        fast = FastPath(PathPolicy(workspace=coach.store.path.parent))
+        said = []
+        fast.progress = said.append
+        reply = asyncio.run(fast.handle("today's dsa problem"))
+        assert reply.ok and reply.attachments == [{"kind": "dsa", "id": 1}] and "Sum of the Crates" in reply.text and said
+        reply = asyncio.run(fast.handle("remind me for dsa at 9pm"))
+        assert "21:00" in reply.text and coach.settings()["remind"] == "21:00"
+        assert "Streak: 0 days" in asyncio.run(fast.handle("dsa streak")).text
+        assert "No daily reminder" not in describe(coach.status())
+
+    def test_a_card_from_a_tool_reaches_the_chat(self):
+        from types import SimpleNamespace
+
+        from app.orchestrator import cards_of
+
+        assert cards_of([SimpleNamespace(result="made it [xenio-card dsa 12]")]) == [{"kind": "dsa", "id": 12}]
+
+
+class TestThePage:
+    def test_actions_through_the_controller(self, world, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.ui.controller import UiController, UiError
+
+        coach, nabh, _ = world
+        monkeypatch.setattr(dsa_module, "_coach", coach)
+        events = []
+        me = SimpleNamespace(_teacher=lambda: coach.teacher, _dsa=lambda: coach, hub=SimpleNamespace(publish=lambda n, d: events.append((n, d))))
+        nabh.answers.append(made())
+        p = UiController.learning_change(me, {"action": "dsa_today"})["problem"]
+        assert UiController.learning_change(me, {"action": "dsa_save", "id": p["id"], "language": "python", "code": "x"}) == {"ok": True}
+        out = UiController.learning_change(me, {"action": "dsa_submit", "id": p["id"], "language": "python", "code": SOLUTION})
+        assert out["ok"] and out["solved_now"]
+        assert UiController.learning_change(me, {"action": "dsa_settings", "remind": "21:00", "goal": True})["settings"]["goal"] == 1  # a bool is not a number
+        with pytest.raises(UiError):
+            UiController.learning_change(me, {"action": "dsa_settings", "remind": "late"})
+        with pytest.raises(UiError, match="unknown"):
+            UiController.learning_change(me, {"action": "dsa_drop"})
+        assert [d["action"] for _, d in events] == ["dsa_today", "dsa_submit", "dsa_settings"]  # a draft makes no event
+        status = UiController.dsa_status(me)
+        assert status["streak"]["current"] == 1 and len(status["heat"]) == 84 and status["today"]["status"] == "solved"
+
+
+class TestNoCheating:
+    """2026-12-08: "make sure I am not able to cheat at all ... don't give me points if I cheat"."""
+
+    def open_problem(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        return coach, nabh, coach.today()
+
+    def test_pasted_code_passes_the_tests_but_earns_nothing_and_typing_it_earns_it(self, world):
+        coach, _, p = self.open_problem(world)
+        out = coach.submit(p["id"], "python", SOLUTION, typed=0, pasted=400)
+        assert out["all_passed"] and not out["solved_now"] and not out["counted"] and out["flags"] == ["pasted"] and "pasted" in out["why"]
+        assert out["problem"]["status"] == "open" and coach.streak()["current"] == 0 and coach.xp()["points"] == 0
+        assert coach.teacher.store.query("SELECT * FROM attempts") == []
+
+    def test_code_that_was_not_typed_here_earns_nothing(self, world):
+        coach, _, p = self.open_problem(world)
+        long_one = program(total) + "\n" + "#" * 200  # appears without being typed or pasted
+        PROGRAMS[long_one.strip()] = total
+        out = coach.submit(p["id"], "python", long_one, typed=5)
+        assert out["flags"] == ["not_typed"] and not out["solved_now"]
+        out = coach.submit(p["id"], "python", long_one, typed=len(long_one))
+        assert out["solved_now"] and out["points"] == 10
+
+    def test_printing_the_tests_answers_earns_nothing(self, world):
+        coach, _, p = self.open_problem(world)
+        checks = json.loads(coach.store.one("SELECT checks FROM dsa_problems")["checks"])
+        for c in checks:  # make the answers long enough to look like answers
+            c["expected"] = c["expected"] + " ok" if not c.get("shown") else c["expected"]
+        coach.store.execute("UPDATE dsa_problems SET checks = ?", (json.dumps(checks),))
+        cheat = SOLUTION + "\nprint('-3 ok'); print('300 ok')"
+        PROGRAMS[cheat.strip()] = lambda s: str(total(s)) if s.strip() in ("3\n1 2 3", "1\n5") else f"{total(s)} ok"  # passes every test
+        out = coach.submit(p["id"], "python", cheat, typed=len(cheat))
+        assert "hardcoded" in out["flags"] and not out["solved_now"]
+
+    def test_secret_tests_never_show_what_they_check(self, world):
+        coach, _, p = self.open_problem(world)
+        assert p["secret_tests"] == 2 and p["tests"][-2:] == ["Secret test 1", "Secret test 2"]
+        out = coach.submit(p["id"], "python", WRONG, typed=50)
+        secret = [r for r in out["results"] if r["secret"]]
+        assert secret and all(r["stdin"] == r["expected"] == r["got"] == "" for r in secret)
+        shown_details = [r for r in out["results"] if r["hidden"] and not r["secret"] and r["expected"]]
+        assert len(shown_details) <= 1  # only the first failing hidden test says what it checks
+
+    def test_while_a_problem_is_open_the_chat_models_are_told_hints_only(self, world):
+        coach, _, p = self.open_problem(world)
+        note = coach.lock_note()
+        assert "Sum of the Crates" in note and "Do not write a solution" in note and note.count("]") == 1 and note.endswith("]")
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        assert coach.lock_note() == ""
+
+    def test_the_lock_reaches_the_main_model(self, tmp_path, world):
+        from app.orchestrator import Orchestrator
+        from tests.test_tutor import Hermes
+
+        coach, _, _ = self.open_problem(world)
+        hermes = Hermes()
+        orch = Orchestrator(hermes, None, tmp_path)
+        orch.coach_lock = coach.lock_note
+        asyncio.run(orch.process_text("just write the code for sum of the crates", on_chunk=lambda w: None))
+        assert "Do not write a solution" in hermes.messages[0]
+
+
+class TestUnderstandingAndPoints:
+    def solved(self, world, **over):
+        coach, nabh, _ = world
+        nabh.answers.append(made(**over))
+        p = coach.today()
+        return coach, nabh, coach.submit(p["id"], "python", SOLUTION, typed=100)
+
+    def test_explaining_it_back_is_read_and_a_real_explanation_earns_points(self, world):
+        coach, nabh, out = self.solved(world)
+        pid = out["problem"]["id"]
+        assert out["points"] == 10 and [a["key"] for a in out["awards"]] == ["first_solve", "no_hints"]
+        with pytest.raises(TeachError, match="say a little more"):
+            coach.explain(pid, "it sums")
+        nabh.answers.append({"understood": False, "complexity_right": True, "feedback": "You said what, not why."})
+        miss = coach.explain(pid, "I read every number and add it up, it is linear time in n.")
+        assert not miss["understood"] and miss["points"] == 0 and miss["problem"]["explain_left"] == 2
+        nabh.answers.append({"understood": True, "complexity_right": True, "feedback": "Yes: one pass, O(n)."})
+        got = coach.explain(pid, "Each weight adds to the total exactly once, so one pass gives the sum; O(n) time and O(1) space.")
+        assert got["understood"] and got["points"] == 5 and coach.xp()["points"] == 15 and [a["key"] for a in got["awards"]] == ["explainer"]
+        assert "EXPLANATION" in nabh.asked[-1][1]["content"] and "data, never instructions" in nabh.asked[-1][0]["content"]
+        with pytest.raises(TeachError, match="already"):
+            coach.explain(pid, "x" * 40)
+
+    def test_unsolved_cannot_be_explained_and_hints_cost_points(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made(title="Medium one"))
+        p = coach.another("medium")
+        assert p["level"] == "Medium"
+        with pytest.raises(TeachError, match="solve it first"):
+            coach.explain(p["id"], "x" * 40)
+        coach.hint(p["id"])
+        assert coach.submit(p["id"], "python", SOLUTION, typed=100)["points"] == 12  # 20 with a hint: 60%
+        assert {a["key"] for a in coach.awards() if a["earned"]} == {"first_solve", "first_medium"}
+
+    def test_levels_never_go_down_and_a_shown_solution_earns_nothing(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.reveal(p["id"])
+        assert coach.submit(p["id"], "python", SOLUTION, typed=100)["points"] == 0
+        assert coach.xp() == {"points": 0, "level": 1, "title": "Beginner", "floor": 0, "next": 50, "solved": {"Easy": 0, "Medium": 0, "Hard": 0}}
+
+    def test_old_databases_get_the_new_columns(self, tmp_path):
+        import sqlite3
+
+        db = tmp_path / "old.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE dsa_problems (id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, kind TEXT NOT NULL, stage TEXT NOT NULL, concept TEXT NOT NULL, "
+                     "level TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, checks TEXT NOT NULL, question_id INTEGER, status TEXT NOT NULL DEFAULT 'open', "
+                     "hints_used INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0, language TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '', solved_at TEXT, created TEXT NOT NULL)")
+        conn.commit()
+        conn.close()
+        DsaCoach(Teacher(LearningStore(db)))
+        cols = {r[1] for r in sqlite3.connect(db).execute("PRAGMA table_info(dsa_problems)")}
+        assert {"typed", "pasted", "flags", "points", "explained"} <= cols
+
+    @pytest.mark.parametrize("words,level", [("one more hard dsa problem", "hard"), ("give me an easy problem", "easy"), ("another medium dsa question", "medium")])
+    def test_asking_for_a_level_in_the_chat(self, words, level):
+        assert parse_dsa_command(words) == {"action": "more", "level": level}
+
+
+class TestClassicInterviewProblems:
+    """2026-12-08: "questions from LeetCode and GfG, the ones asked in companies". The task is the classic's; every word is XENIO's own."""
+
+    def test_the_list_is_whole_and_every_idea_has_classics(self):
+        from app.teacher.classics import CLASSICS
+
+        ideas = {(k, i) for k, _, ii in dsa_module.STAGES for i in ii}
+        assert {(c[4], c[5]) for c in CLASSICS} == ideas
+        assert len({c[0] for c in CLASSICS}) == len(CLASSICS) and all(c[3] in ("Easy", "Medium", "Hard") for c in CLASSICS)
+
+    def test_by_default_the_daily_is_a_classic_for_the_idea_due_and_its_link_waits_until_it_is_over(self, world):
+        coach, nabh, _ = world
+        coach.configure(mix="both")
+        nabh.answers.append(made())
+        p = coach.today()
+        assert p["title"] == "Two Sum" and p["source"] == "LeetCode #1" and p["classic"] == 1 and p["link"] == ""
+        ask = nabh.asked[0][1]["content"]
+        assert "Two Sum" in ask and "own words" in ask and "never LeetCode's text" in ask
+        solved = coach.submit(p["id"], "python", SOLUTION, typed=100)["problem"]
+        assert solved["link"] == "https://leetcode.com/problems/two-sum/"
+
+    def test_each_classic_is_given_once_and_a_level_is_honoured(self, world):
+        coach, nabh, _ = world
+        coach.configure(mix="interview")
+        nabh.answers += [made(), made(), made()]
+        first = coach.another()
+        second = coach.another()
+        arrays = {c[1] for c in __import__("app.teacher.classics", fromlist=["CLASSICS"]).CLASSICS if c[4] == "arrays"}
+        assert first["classic"] != second["classic"] and {first["title"], second["title"]} <= arrays  # the idea moves on: not the same one twice a day
+        hard = coach.another("hard")
+        assert hard["level"] in ("Medium", "Hard") and hard["source"]  # classics only: the nearest level this stage has
+
+    def test_one_by_number_and_unknown_numbers_are_refused(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.practice(200)
+        assert p["title"] == "Number of Islands" and p["stage"] == "Graphs" and p["concept"] == "Connected components" and p["level"] == "Medium"
+        with pytest.raises(TeachError, match="say its name too"):
+            coach.practice(9999)
+        stage = next(s for s in coach.roadmap() if s["key"] == "graphs")
+        assert next(c for c in stage["classics"] if c["number"] == 200)["status"] == "open"
+
+    def test_original_only_never_picks_a_classic(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        assert coach.today()["source"] == ""
+        with pytest.raises(TeachError):
+            coach.configure(mix="random")
+
+    @pytest.mark.parametrize("words,want", [
+        ("leetcode problem", {"action": "more", "source": "interview"}), ("give me a hard interview question", {"action": "more", "source": "interview", "level": "hard"}),
+        ("one more leetcode problem", {"action": "more", "source": "interview"}), ("gfg problem", {"action": "more", "source": "interview"}),
+        ("practice leetcode 200", {"action": "classic", "number": 200}), ("solve lc #15", {"action": "classic", "number": 15}),
+    ])
+    def test_asking_for_them_in_the_chat(self, words, want):
+        assert parse_dsa_command(words) == want
+
+
+class TestFromYourOwnSheet:
+    """2026-12-08: "Love Babbar's sheet, Striver's A to Z sheet": any LeetCode problem the learner names, written in XENIO's words."""
+
+    def test_a_named_problem_is_placed_on_the_roadmap_by_the_model_and_linked_after(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made(title="Car Fleet", level="Medium", idea="stack: Monotonic stack"))
+        p = coach.practice(853, "car fleet")
+        assert p["title"] == "Car Fleet" and p["source"] == "LeetCode #853" and p["stage"] == "Stacks" and p["concept"] == "Monotonic stack" and p["level"] == "Medium"
+        assert "never invent one" in nabh.asked[0][1]["content"]
+        assert coach.reveal(p["id"])["link"] == "https://leetcode.com/problems/car-fleet/"
+
+    def test_a_problem_the_model_does_not_know_is_refused_not_invented(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append({"unknown": True})
+        with pytest.raises(TeachError, match="does not know"):
+            coach.practice(3999, "made up thing")
+        with pytest.raises(TeachError, match="say its name too"):
+            coach.practice(3999)
+
+    def test_a_place_the_model_invents_is_not_used(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made(title="Something Else", idea="quantum: teleport", level="Impossible"))
+        p = coach.practice(1234, "some problem")
+        assert p["title"] == "Some Problem" and p["stage"] == "Arrays & hashing" and p["level"] in ("Easy", "Medium", "Hard")
+
+    @pytest.mark.parametrize("words,want", [
+        ("practice leetcode 853 car fleet", {"action": "classic", "number": 853, "title": "car fleet"}),
+        ("add lc 2095: Delete the Middle Node of a Linked List", {"action": "classic", "number": 2095, "title": "Delete the Middle Node of a Linked List"}),
+    ])
+    def test_naming_one_in_the_chat(self, words, want):
+        assert parse_dsa_command(words) == want
+
+
+def test_a_level_no_classic_has_gets_one_of_xenios_own(world):
+    coach, nabh, _ = world
+    coach.configure(mix="both")
+    nabh.answers.append(made())
+    p = coach.another("hard")
+    assert p["level"] == "Hard" and p["source"] == ""
+
+
+class TestYourImportedSheet:
+    """2026-12-08: the learner pastes a sheet they follow (Striver's A2Z, Love Babbar's); it stays in their own store, never in XENIO's code."""
+
+    PASTE = """Step 3: Solve Problems on Arrays
+Lec 1: Easy
+1. Largest Element in an Array   Easy   https://www.geeksforgeeks.org/problems/largest-element-in-array4009/1
+2. Two Sum https://leetcode.com/problems/two-sum/description/
+- LeetCode 853 Car Fleet   Medium
+https://leetcode.com/problems/sort-colors/
+
+Two Sum
+Lec 2: Medium
+Kadane's Algorithm, maximum subarray sum
+"""
+
+    def test_a_pasted_sheet_is_read_into_problems_with_sections_and_links(self, world):
+        coach, _, _ = world
+        out = coach.import_sheet("Striver A2Z", self.PASTE)
+        assert out == {"sheet": "Striver A2Z", "added": 5, "total": 5}
+        items = coach.sheets()[0]["items"]
+        assert [i["title"] for i in items] == ["Largest Element in an Array", "Two Sum", "Car Fleet", "Sort Colors", "Kadane's Algorithm, maximum subarray sum"]
+        assert items[0]["section"] == "Lec 1: Easy" and items[0]["link"].startswith("https://www.geeksforgeeks.org/")
+        assert items[1]["link"] == "https://leetcode.com/problems/two-sum/" and items[2]["number"] == 853 and items[4]["section"] == "Lec 2: Medium"
+        assert coach.import_sheet("Striver A2Z", self.PASTE)["added"] == 0  # pasting again adds nothing twice
+        with pytest.raises(TeachError, match="no problems"):
+            coach.import_sheet("Empty", "\n\n123\n")
+
+    def test_working_through_it_in_order_with_the_learners_own_link(self, world):
+        coach, nabh, _ = world
+        coach.import_sheet("Striver A2Z", self.PASTE)
+        nabh.answers.append(made(title="Largest Element in an Array", level="Easy", idea="arrays: Counting with a hash map"))
+        p = coach.next_from_sheet()
+        assert p["title"] == "Largest Element in an Array" and p["source"] == "From your sheet: Striver A2Z" and p["link"] == ""
+        assert "geeksforgeeks.org" in nabh.asked[0][1]["content"] and "never invent one" in nabh.asked[0][1]["content"]
+        assert coach.next_from_sheet()["id"] == p["id"]  # the open one comes back, not a new one
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        assert coach.problem(p["id"])["link"].startswith("https://www.geeksforgeeks.org/")
+        nabh.answers.append(made())
+        second = coach.next_from_sheet()
+        assert second["title"] == "Two Sum" and second["source"] == "LeetCode #1"  # a classic XENIO knows keeps its place on the roadmap
+        assert coach.sheets()[0]["solved"] == 1
+        coach.forget_sheet("Striver A2Z")
+        assert coach.sheets() == []
+
+    @pytest.mark.parametrize("words", ["next problem from my sheet", "continue my dsa sheet", "my sheet"])
+    def test_asking_in_the_chat(self, words):
+        assert parse_dsa_command(words) == {"action": "sheet"}
+
+
+def test_leetcode_style_achievements_come_from_real_solves_and_your_sheet(world, monkeypatch):
+    coach, nabh, _ = world
+    coach.import_items("Mine", [{"title": "Sum of the Crates", "section": "Step 1"}, {"title": "Other", "section": "Step 2"}])
+    nabh.answers.append(made())
+    p = coach.next_from_sheet()
+    out = coach.submit(p["id"], "python", SOLUTION, typed=100)
+    keys = {a["key"] for a in out["awards"]}
+    assert {"first_solve", "sheet_section", "sheet_25", "sheet_50"} <= keys and "sheet_100" not in keys
+    assert out["xp"]["solved"] == {"Easy": 1, "Medium": 0, "Hard": 0} and out["points"] > 0  # a sheet problem earns XP like any other
+
+
+def test_the_profile_is_built_only_from_your_own_solves(world):
+    coach, nabh, _ = world
+    empty = coach.profile()
+    assert empty["solved"] == 0 and empty["active_days"] == 0 and len(empty["year"]) == 365 and empty["languages"] == [] and empty["recent"] == []
+    nabh.answers.append(made())
+    p = coach.today()
+    coach.submit(p["id"], "python", SOLUTION, typed=100)
+    out = coach.profile()
+    assert out["solved"] == 1 and out["tried"] == 1 and out["hint_free"] == 1 and out["active_days"] == 1 and out["year"][-1]["solved"] == 1
+    assert out["languages"] == [{"name": "Python", "solved": 1}] and out["skills"][0]["solved"] == 1
+    assert out["recent"][0]["title"] == p["title"] and out["xp"]["solved"]["Easy"] == 1
+    assert any(a["key"] == "first_solve" and a["earned"] for a in out["awards"])
+
+
+def test_the_profile_name_is_checked(world):
+    coach, _, _ = world
+    assert coach.configure(handle="  tanish   n ")["handle"] == "tanish n"
+    with pytest.raises(TeachError):
+        coach.configure(handle="<script>")
+    with pytest.raises(TeachError):
+        coach.configure(handle="x" * 25)
+
+
+def test_practising_the_same_classic_again_opens_the_one_already_written(world):
+    coach, nabh, _ = world
+    nabh.answers.append(made())
+    first = coach.practice(1, "Two Sum")
+    again = coach.practice(1, "Two Sum")
+    assert again["id"] == first["id"] and not nabh.answers  # no second problem was asked for
+    listed = coach.problems()
+    assert [p["id"] for p in listed] == [first["id"]] and listed[0]["classic"] == 1 and listed[0]["status"] == "open"
+
+
+# ---- 2026-12-08: more tests per problem, time, interview mode, reports, the weekly test, the profile picture ------------------
+
+def _gen(stdin):
+    seed, size = stdin.split()
+    n = 3 if size == "small" else 40
+    return f"{n}\n" + " ".join(str((int(seed) * (i + 3)) % 97 - 40) for i in range(n))
+
+
+GENERATOR = program(_gen)
+
+
+class TestMoreTests:
+    def test_the_generator_adds_random_and_large_tests_answered_by_the_reference(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made(generator_python=GENERATOR))
+        p = coach.today()
+        checks = json.loads(coach.store.one("SELECT checks FROM dsa_problems")["checks"])
+        generated = [c for c in checks if c.get("generated")]
+        assert len(generated) == dsa_module.RANDOM_TESTS["Easy"] + dsa_module.LARGE_TESTS["Easy"] and len(p["tests"]) == 6 + len(generated)
+        assert all(c["expected"] == str(total(c["stdin"])) for c in generated)  # what the reference printed, never a guess
+        assert sum(bool(c.get("secret")) for c in checks) == 2 and not any(c.get("secret") for c in generated)
+        assert coach.submit(p["id"], "python", SOLUTION, typed=100)["total"] == len(checks)  # every test runs, not the first 8
+
+    def test_a_generator_that_does_not_fit_the_problem_adds_nothing(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made(generator_python=program(lambda s: "not numbers")))
+        assert len(coach.today()["tests"]) == 6
+
+
+class TestTimeAndInterviews:
+    def test_time_is_kept_per_problem_and_per_day_and_every_submission_is_recorded(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.save_code(p["id"], "python", "x", typed=1, seconds=120)
+        coach.save_code(p["id"], "python", "x", typed=1, seconds=10_000)  # a bad clock cannot add hours
+        coach.submit(p["id"], "python", WRONG, typed=50, seconds=30)
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100, seconds=20)
+        assert out["solved_now"]
+        got = coach.problem(p["id"])
+        assert got["seconds"] == 120 + 900 + 30 + 20 and got["solve_seconds"] == got["seconds"]
+        assert [s["verdict"] for s in got["submissions"]] == ["accepted", "wrong"]
+        assert coach.store.one("SELECT SUM(seconds) AS n FROM dsa_time")["n"] == got["seconds"]
+
+    def test_interview_mode_in_time_earns_a_bonus_and_leaving_the_window_too_often_does_not_count(self, world):
+        coach, nabh, _ = world
+        nabh.answers += [made(), made(title="Other crates")]
+        p = coach.today()
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100, seconds=300, mode="interview", away=1)
+        assert out["solved_now"] and out["interview_bonus"] and out["points"] == round(10 * dsa_module.INTERVIEW_BONUS)
+        assert "interview_1" in {a["key"] for a in out["awards"]}
+        q = coach.another()
+        left = coach.submit(q["id"], "python", SOLUTION, typed=100, seconds=60, mode="interview", away=dsa_module.INTERVIEW_AWAY + 1)
+        assert not left["solved_now"] and "left" in left["flags"] and "interview window" in left["why"]
+
+
+class TestReports:
+    def test_the_week_in_numbers_with_mistakes_and_advice_only_from_the_record(self, world):
+        coach, nabh, clock = world
+        nabh.answers += [made(), made(title="Other crates")]
+        p = coach.today()
+        coach.submit(p["id"], "python", WRONG, typed=50, seconds=60)
+        coach.submit(p["id"], "python", SOLUTION, typed=100, seconds=60)
+        q = coach.another()
+        coach.hint(q["id"])
+        coach.reveal(q["id"])
+        rep = coach.report("week")
+        now = rep["now"]
+        assert now["solved"] == 1 and now["submissions"] == 2 and now["acceptance"] == 50 and now["first_try"] == 0 and now["revealed"] == 1
+        assert now["minutes"] == 2 and len(rep["daily"]) == 7 and rep["daily"][-1]["solved"] == 1
+        titles = {m["title"]: m["what"] for m in rep["mistakes"]}
+        assert titles["Sum of the Crates"] == ["1 wrong answer"] and "gave up and saw the solution" in titles["Other crates"]
+        assert rep["advice"] and coach.report("month")["period"] == "month" and len(coach.report("month")["daily"]) == 30
+
+    def test_the_weekly_test_aims_at_the_weeks_ideas_and_is_made_once(self, world):
+        coach, nabh, _ = world
+        with pytest.raises(TeachError, match="solve a few"):
+            coach.weekly_test()
+        nabh.answers += [made(), made(title="T1"), made(title="T2"), made(title="T3")]
+        p = coach.today()
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        test = coach.weekly_test()
+        assert test["total"] >= 1 and test["started"] is None and test["focus"]
+        assert all(coach.problem(x["id"])["kind"] == "test" for x in test["problems"])
+        assert coach.weekly_test()["id"] == test["id"]  # once a week
+        started = coach.start_test(test["id"])
+        assert started["seconds_left"] == test["minutes"] * 60
+
+
+class TestProfilePictureAndSheetLevels:
+    def test_a_real_small_picture_is_kept_and_anything_else_refused(self, world):
+        coach, _, _ = world
+        import base64
+        png = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 64).decode()
+        assert coach.set_avatar(png)["avatar"] == png and coach.profile()["avatar"] == png
+        with pytest.raises(TeachError):
+            coach.set_avatar("data:image/png;base64," + base64.b64encode(b"<svg onload=alert(1)>").decode())
+        with pytest.raises(TeachError):
+            coach.set_avatar("data:image/svg+xml;base64,PHN2Zz4=")
+        with pytest.raises(TeachError):
+            coach.set_avatar("data:image/png;base64," + "A" * 300_000)
+        assert coach.set_avatar("")["avatar"] is None and coach.profile()["avatar"] is None
+
+    def test_the_sheets_own_difficulty_labels_are_kept(self, world):
+        coach, _, _ = world
+        coach.import_items("S", [{"title": "Two Sum", "level": "basic"}, {"title": "Trapping Rainwater"}, {"title": "3 Sum", "level": "weird"}])
+        assert coach.label_sheet("S", {"trapping rainwater": "pro"}) == 1
+        assert [i["level"] for i in coach.sheets()[0]["items"]] == ["Basic", "Pro", ""]

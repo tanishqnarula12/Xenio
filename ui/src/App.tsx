@@ -18,6 +18,7 @@ const SchedulesPage = lazy(() => import("./pages/Schedules").then((m) => ({ defa
 const ToolsPage = lazy(() => import("./pages/Tools").then((m) => ({ default: m.ToolsPage })));
 const MemoryPage = lazy(() => import("./pages/Memory").then((m) => ({ default: m.MemoryPage })));
 const LearnPage = lazy(() => import("./pages/Learn").then((m) => ({ default: m.LearnPage })));
+const PracticePage = lazy(() => import("./teach/Practice").then((m) => ({ default: m.PracticePage })));
 const ProfilePage = lazy(() => import("./pages/Profile").then((m) => ({ default: m.ProfilePage })));
 const ActivityPage = lazy(() => import("./pages/Activity").then((m) => ({ default: m.ActivityPage })));
 const ApprovalsPage = lazy(() => import("./pages/Approvals").then((m) => ({ default: m.ApprovalsPage })));
@@ -38,6 +39,7 @@ function Page({ route }: { route: Route }) {
     case "tools": return <ToolsPage />;
     case "memory": return <MemoryPage />;
     case "learn": return <LearnPage param={route.param} />;
+    case "practice": return <PracticePage param={route.param} />;
     case "profile": return <ProfilePage />;
     case "activity": return <ActivityPage />;
     case "approvals": return <ApprovalsPage />;

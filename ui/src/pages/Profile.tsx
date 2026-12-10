@@ -5,6 +5,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button, Empty, ErrorNote, IconButton, Loaded, PageHeader, Section } from "../components/ui";
 import { useApp } from "../state/context";
 import { useResource } from "../state/useResource";
+import { CodingProfile } from "../profile/CodingProfile";
 
 const FIELD_STATUS: Record<string, string> = {
   filled: "Filled and checked", not_filled: "Could not be entered", ask: "XENIO needs your answer", empty: "Left empty",
@@ -192,7 +193,9 @@ export function ProfilePage() {
   const profile = useResource((s) => app.api.profile(s), ["profile"], []);
   return (
     <>
-      <PageHeader title="Profile" intro="Details XENIO can put into forms for you. You decide what is here; every entry can be corrected or deleted." />
+      <h1 className="sr-only">Profile</h1>
+      <CodingProfile />
+      <PageHeader title="Details for forms" intro="Details XENIO can put into forms for you. You decide what is here; every entry can be corrected or deleted." />
       <Loaded resource={profile} what="your profile">
         {(data) => (
           <>

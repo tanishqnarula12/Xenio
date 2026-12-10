@@ -8,7 +8,7 @@ import { CodeBlock } from "./code";
 // so it is instant and costs nothing. Everything in it is shown as text: a quiz is a model's words.
 
 export interface QuizOption { text: string; why: string; right: boolean }
-export interface QuizQuestion { level: string; question: string; code: string; options: QuizOption[]; multi: boolean; hint: string; explain: string }
+export interface QuizQuestion { level: string; question: string; code: string; options: QuizOption[]; multi: boolean; hint: string; explain: string; concept: string }
 export interface Quiz { id: string; title: string; questions: QuizQuestion[] }
 interface Progress { index: number; picked: number[][]; checked: boolean[]; hinted: boolean[]; finished: boolean }
 
@@ -72,7 +72,7 @@ export function parseQuiz(source: string): Quiz | null {
     cleaned.forEach((o, i) => { if (o.marked) rightOnes.add(i); });
     if (!question || cleaned.length < 2 || !rightOnes.size || rightOnes.size === cleaned.length) continue;
     const options = cleaned.map((o, i) => ({ text: o.text, why: o.why, right: rightOnes.has(i) }));
-    questions.push({ level: words(raw.level), question, code: words(raw.code), options: mixed(options, question), multi: Boolean(raw.multi) || rightOnes.size > 1, hint: words(raw.hint), explain: words(raw.explain) });
+    questions.push({ level: words(raw.level), question, code: words(raw.code), options: mixed(options, question), multi: Boolean(raw.multi) || rightOnes.size > 1, hint: words(raw.hint), explain: words(raw.explain), concept: words(raw.concept).slice(0, 80) });
   }
   if (!questions.length) return null;
   return { id: String(hashOf(source)), title: words(root.title), questions };
@@ -144,6 +144,8 @@ function Results({ quiz, progress, onRetry, onRetryMissed }: { quiz: Quiz; progr
 }
 
 export function QuizCard({ quiz }: { quiz: Quiz }) {
+  const ctx = useOptionalApp();
+  const [saved, setSaved] = useState<Record<number, string>>({});
   const count = quiz.questions.length;
   const [progress, setProgress] = useState<Progress>(() => remembered(quiz.id, count));
   const card = useRef<HTMLDivElement>(null);
@@ -158,7 +160,19 @@ export function QuizCard({ quiz }: { quiz: Quiz }) {
 
   const change = (patch: (p: Progress) => Progress) => setProgress((p) => patch({ ...p, picked: [...p.picked], checked: [...p.checked], hinted: [...p.hinted] }));
   const pick = (at: number) => { if (!checked) change((p) => { const now = p.picked[index] ?? []; p.picked[index] = q.multi ? (now.includes(at) ? now.filter((n) => n !== at) : [...now, at]) : [at]; return p; }); };
-  const check = () => { if (picked.length && !checked) change((p) => { p.checked[index] = true; return p; }); };
+  // a checked answer is a real answer: it goes into the learning record, so weak ideas come back for review (2026-12-08)
+  const record = () => {
+    if (!ctx) return;
+    const at = index;
+    const wrong = picked.map((n) => q.options[n]).find((o) => o && !o.right);
+    ctx.app.api.changeLearning({ action: "quiz_answer", topic: quiz.title || "Quizzes", concept: q.concept || quiz.title || "", question: q.question,
+      options: q.options.map((o) => o.text), right: rightOnes(q), picked, hinted: Boolean(progress.hinted[at]), wrong_idea: wrong?.why ?? "" })
+      .then((out) => {
+        const result = out as { recorded?: boolean; topic?: string };
+        if (result.recorded) setSaved((s) => ({ ...s, [at]: result.topic ?? "" }));
+      }, () => undefined);  // the quiz works without it
+  };
+  const check = () => { if (picked.length && !checked) { change((p) => { p.checked[index] = true; return p; }); record(); } };
   const go = () => change((p) => (index + 1 >= count ? { ...p, finished: true } : { ...p, index: index + 1 }));
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (progress.finished || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -212,6 +226,7 @@ export function QuizCard({ quiz }: { quiz: Quiz }) {
         <div className={`quiz__verdict ${right ? "is-right" : "is-wrong"}`} role="status">
           <p className="quiz__verdict-line">{right ? "That's right." : "Not quite."}</p>
           {q.explain && <p><Inline text={q.explain} /></p>}
+          {saved[index] !== undefined && <p className="quiz__saved">Saved to Learn{saved[index] ? ` · ${saved[index]}` : ""}{right ? "" : ": it comes back for review"}</p>}
         </div>
       )}
       <div className="quiz__actions">

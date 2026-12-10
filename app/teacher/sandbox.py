@@ -107,19 +107,27 @@ def available() -> dict:
     return {name: LANGUAGES[name] for name, there in (("python", _python()), ("javascript", _node()), ("c", _clang(False)), ("cpp", _clang(True))) if there}
 
 
-def _limits() -> None:
+# clang on macOS has no <bits/stdc++.h> (it is GCC's): judge sites have it and learners write it, so each C++ run gets one
+STDCXX = "\n".join(f"#include <{h}>" for h in (
+    "algorithm", "array", "bitset", "cassert", "cctype", "cfloat", "chrono", "cinttypes", "climits", "cmath", "complex", "cstddef", "cstdint", "cstdio",
+    "cstdlib", "cstring", "deque", "fstream", "functional", "iomanip", "ios", "iostream", "istream", "iterator", "limits", "list", "map", "memory",
+    "numeric", "optional", "ostream", "queue", "random", "ratio", "regex", "set", "sstream", "stack", "stdexcept", "string", "string_view", "tuple",
+    "type_traits", "unordered_map", "unordered_set", "utility", "valarray", "variant", "vector")) + "\n"
+
+
+def _limits(cpu: int = CPU_SECONDS) -> None:
     import resource
 
-    resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
     resource.setrlimit(resource.RLIMIT_FSIZE, (10_000_000, 10_000_000))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.setsid()
 
 
-def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float) -> dict:
+def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float, cpu: int = CPU_SECONDS) -> dict:
     started = time.monotonic()
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": work, "TMPDIR": work, "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
-    process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work), *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=_limits)
+    process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work), *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=functools.partial(_limits, cpu))
     try:
         out, err = process.communicate(stdin.encode("utf-8"), timeout=timeout)
         timed_out = False
@@ -137,37 +145,62 @@ def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float) -> dict:
 
 def run(language: str, code: str, stdin: str = "") -> dict:
     """{"ok", "stdout", "stderr", "exit", "timed_out", "ms", "phase"}. A program that fails is an ordinary result, not an exception."""
+    return run_many(language, code, [stdin])[0]
+
+
+def run_many(language: str, code: str, stdins: list[str], stop_after_timeouts: int = 0, *, files: dict[str, str] | None = None, flags: tuple = (),
+             cpu: int = CPU_SECONDS, wall: float = WALL_SECONDS, max_input: int = MAX_INPUT, max_output: int = MAX_OUTPUT) -> list[dict]:
+    """The same program on several inputs: built once (C, C++), then run on each, each in the sandbox. With stop_after_timeouts, once that
+    many runs have hit the time limit the rest are not run (a judge stops too); their results say so. A failed build is one result.
+    The judge (app/teacher/judge.py) adds files beside the source, compiler flags, and its own limits: all tests in one run need more."""
     name = language_of(language)
     if name is None:
         raise CodeError(f"XENIO can run {', '.join(LANGUAGES.values())}, not {language}")
     if name not in available():
         raise CodeError(f"{LANGUAGES[name]} cannot run on this Mac: it is not installed, or the sandbox is missing")
-    if len(code) > MAX_CODE or len(stdin) > MAX_INPUT:
+    if len(code) > MAX_CODE + 60_000 * bool(files is not None) or any(len(s) > max_input for s in stdins):
         raise CodeError("that is too long to run")
     with tempfile.TemporaryDirectory(prefix="xenio-run-") as raw:
         work = os.path.realpath(raw)
         source = Path(work) / {"python": "main.py", "javascript": "main.js", "c": "main.c", "cpp": "main.cpp"}[name]
         source.write_text(code, encoding="utf-8")
+        extra = dict(files or {})
+        if name == "cpp":
+            extra.setdefault("bits/stdc++.h", STDCXX)
+        for rel, text in extra.items():
+            target = (Path(work) / rel).resolve()
+            if not str(target).startswith(work + os.sep):
+                raise CodeError("a file the judge adds must stay in the run's folder")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
         built = None
         if name in ("c", "cpp"):
-            argv = [_clang(name == "cpp"), *_sdk(), *(["-std=c++17"] if name == "cpp" else []), "-O1", "-o", "main", source.name]
+            argv = [_clang(name == "cpp"), *_sdk(), *(["-std=c++17", "-I."] if name == "cpp" else []), "-O1", *flags, "-o", "main", source.name]
             built = _sandboxed(argv, work, "", COMPILE_SECONDS)
             if built["exit"] != 0:
-                return _result({**built, "stderr": built["stderr"] or "the compiler stopped"}, "compile")
+                return [_result({**built, "stderr": built["stderr"] or "the compiler stopped"}, "compile", max_output)]
             argv = ["./main"]
         elif name == "python":
             argv = [_python(), "-I", "-S", source.name]
         else:
             argv = [_node(), source.name]
-        done = _sandboxed(argv, work, stdin, WALL_SECONDS)
-        if built:
-            done["compile_ms"] = built["ms"]
-        return _result(done, "run")
+        results, timeouts = [], 0
+        for stdin in stdins:
+            if stop_after_timeouts and timeouts >= stop_after_timeouts:
+                results.append({"ok": False, "stdout": "", "stderr": "not run: the judge stopped after the time limit was hit", "exit": -1,
+                                "timed_out": False, "ms": 0, "phase": "skipped"})
+                continue
+            done = _sandboxed(argv, work, stdin, wall, cpu)
+            if built:
+                done["compile_ms"] = built["ms"]
+            timeouts += bool(done["timed_out"])
+            results.append(_result(done, "run", max_output))
+        return results
 
 
-def _result(done: dict, phase: str) -> dict:
+def _result(done: dict, phase: str, limit: int = MAX_OUTPUT) -> dict:
     def clip(text: str) -> str:
-        return text if len(text) <= MAX_OUTPUT else text[:MAX_OUTPUT] + "\n… (output cut)"
+        return text if len(text) <= limit else text[:limit] + "\n… (output cut)"
     return {**done, "phase": phase, "stdout": clip(done["stdout"]), "stderr": clip(done["stderr"]), "ok": done["exit"] == 0 and not done["timed_out"]}
 
 
@@ -177,14 +210,13 @@ def same_output(expected: str, actual: str) -> bool:
     return norm(expected) == norm(actual)
 
 
-def check(language: str, code: str, checks: list[dict]) -> dict:
-    """An exercise: the learner's code against its test inputs, read from what really ran."""
+def check(language: str, code: str, checks: list[dict], limit: int = 8, stop_after_timeouts: int = 0) -> dict:
+    """An exercise: the learner's code against its test inputs (the first `limit` of them), read from what really ran."""
+    items = checks[:limit]
+    outs = run_many(language, code, [str(item.get("stdin") or "") for item in items], stop_after_timeouts) if items else []
     results, passed = [], 0
-    for item in checks[:8]:
-        out = run(language, code, str(item.get("stdin") or ""))
+    for item, out in zip(items, outs):
         ok = out["ok"] and same_output(item.get("expected") or "", out["stdout"])
         passed += ok
         results.append({"name": item.get("name") or "", "stdin": item.get("stdin") or "", "expected": item.get("expected") or "", "got": out["stdout"][:2000], "error": out["stderr"][:1200] if not out["ok"] else "", "timed_out": out["timed_out"], "passed": bool(ok)})
-        if out.get("phase") == "compile":
-            break
-    return {"passed": passed, "total": len(checks[:8]), "results": results, "all_passed": passed == len(checks[:8]) and bool(checks)}
+    return {"passed": passed, "total": len(items), "results": results, "all_passed": passed == len(items) and bool(items)}

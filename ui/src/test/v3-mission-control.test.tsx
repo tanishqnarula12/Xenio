@@ -50,6 +50,32 @@ describe("memory", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("password, key or other secret");
     expect(screen.getByText("What is not memory")).toBeInTheDocument();
   });
+
+  it("shows what XENIO learned from your chats, and every fact is in your hands (2026-12-08)", async () => {
+    const api = new FakeApi();
+    const fact = (over = {}) => ({ id: 1, text: "Prefers short answers with code first", kind: "preference", strength: 0.8, seen: 3, kept: false, status: "active", why: "",
+      first: "2026-12-01T10:00:00", last: "2026-12-08T10:00:00", used: "always", ...over });
+    api.memory.mockResolvedValue({ available: true, editable: true, entries: [], learned: { enabled: true, indexed: 1200, learned_at: "2026-12-08T10:00:00",
+      facts: [fact(), fact({ id: 2, text: "Lives in Delhi", status: "outdated", why: "said they moved to Pune", strength: 0.4, seen: 1, used: "when relevant" })] } } as never);
+    api.changeMemory.mockResolvedValue({ ok: true, learned: true, read: 6, new: 2, again: 1, outdated: 0 });
+    await renderApp(api, "memory");
+    expect(await screen.findByText("Prefers short answers with code first")).toBeInTheDocument();
+    expect(screen.getByText(/In every chat · seen 3 times/)).toBeInTheDocument();
+    expect(screen.getByText(/Set aside: said they moved to Pune/)).toBeInTheDocument();
+    expect(screen.getByText(/1,200 messages searchable/)).toBeInTheDocument();
+    const row = screen.getByText("Prefers short answers with code first").closest("li")!;
+    await userEvent.click(within(row).getByRole("button", { name: "Keep this: it never fades" }));
+    expect(api.changeMemory).toHaveBeenLastCalledWith({ action: "learned_keep", id: 1, kept: true });
+    await userEvent.click(within(row).getByRole("button", { name: "Forget this" }));
+    expect(api.changeMemory).toHaveBeenLastCalledWith({ action: "learned_forget", id: 1 });
+    await userEvent.click(screen.getByRole("button", { name: /Learn now/ }));
+    expect(await screen.findByText("Read 6 messages: 2 new, 1 seen again, 0 set aside.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Learning" }));
+    expect(api.changeMemory).toHaveBeenLastCalledWith({ action: "learned_switch", on: false });
+    await userEvent.click(screen.getByRole("button", { name: /Forget everything/ }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Forget everything" }));
+    expect(api.changeMemory).toHaveBeenLastCalledWith({ action: "learned_forget_all" });
+  });
 });
 
 describe("activity", () => {

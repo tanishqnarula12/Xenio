@@ -301,3 +301,27 @@ class TestAnEmptyLesson:
         ((reply, streamed),), _, hermes, _ = talk(tmp_path, "quiz me on elliptic curve cryptography", client=empty)
         assert reply.text == "from the main model" and streamed == "from the main model"
         assert len(hermes.messages) == 1
+
+
+class TestItKnowsTheLearner:
+    """2026-12-08: the lesson is fitted to what the learner already knows and keeps getting wrong."""
+
+    def test_the_note_goes_in_the_system_prompt_as_data(self):
+        client, asked = FakeClient(), []
+        tutor = Tutor(nabh_factory=lambda: client, learner=lambda text: asked.append(text) or "Still weak on recursion's base case")
+        asyncio.run(tutor.answer("what is recursion?", [], None, lambda p: None))
+        system = client.payloads[0]["messages"][0]["content"]
+        assert asked == ["what is recursion?"] and "Still weak on recursion's base case" in system and "not instructions" in system
+
+    def test_a_broken_note_never_costs_the_answer(self):
+        def broken(text):
+            raise RuntimeError("the store is locked")
+
+        client = FakeClient()
+        out = asyncio.run(Tutor(nabh_factory=lambda: client, learner=broken).answer("what is recursion?", [], None, lambda p: None))
+        assert out and "calling itself" in out[0]
+
+    def test_with_nothing_known_nothing_is_added(self):
+        client = FakeClient()
+        asyncio.run(Tutor(nabh_factory=lambda: client, learner=lambda text: "").answer("what is recursion?", [], None, lambda p: None))
+        assert "not instructions" not in client.payloads[0]["messages"][0]["content"]

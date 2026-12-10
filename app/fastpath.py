@@ -180,6 +180,11 @@ class FastPath:
             return personal
         if parse_form_command(text):
             return await self._form(text)
+        from app.teacher.dsa import parse_dsa_command
+
+        dsa = parse_dsa_command(text)
+        if dsa is not None:
+            return await self._dsa(dsa)
         lesson = parse_teach_command(text)
         if lesson is not None:
             return await self._teach(lesson, text)
@@ -348,6 +353,56 @@ class FastPath:
         event(log, "FAST_PATH", steps=1, ok=True, ms=ms, action="teach", diagrams=len(made.get("diagrams") or []))
         note = f"[XENIO wrote a lesson itself just now, shown as a card: {made.get('title')}.]"
         return FastReply(line, True, [ToolActivity("fast-0", "fast: write a lesson", "fast", "completed")], note, ms, [made["card"]])
+
+    async def _dsa(self, command: dict) -> FastReply | None:
+        """The DSA coach in the chat (app/teacher/dsa.py): today's problem as a card to code in, another one, the streak, the reminder,
+        the language. Writing a new problem takes a few seconds; everything else is instant. If it cannot be done, the reply says why."""
+        from app.teacher.dsa import coach, describe
+        from app.teacher.engine import TeachError
+
+        started = time.monotonic()
+        action = command["action"]
+        if action in ("today", "more", "classic", "sheet") and self.progress is not None:
+            current = await asyncio.to_thread(lambda: coach().today(create=False)) if action == "today" else None
+            if current is None:  # a new problem is being written: say so at once
+                self.progress("Picking your problem and checking its tests…\n\n")
+
+        def run() -> tuple[str, list[dict]]:
+            dsa = coach()
+            if action == "remind":
+                dsa.configure(remind=command["at"], start=True)
+                return f"Done: I'll remind you about DSA every day at {command['at']}, unless you've already solved that day's problem.", []
+            if action == "language":
+                settings = dsa.configure(language=command["language"])
+                return f"Your DSA problems now start in {settings['languages'].get(settings['language'], settings['language'])}.", []
+            if action == "status":
+                return describe(dsa.status()), []
+            if action == "sheet":
+                problem = dsa.next_from_sheet()
+            elif action == "classic":
+                problem = dsa.practice(command["number"], command.get("title", ""))
+            else:
+                problem = dsa.today() if action == "today" else dsa.another(command.get("level"), command.get("source"))
+            streak = dsa.streak()
+            if problem["status"] == "solved" and action == "today":
+                line = f"Today's problem is done: **{problem['title']}**. Streak: {streak['current']} days. Say \"one more DSA problem\" for an extra."
+            else:
+                origin = f" · {problem['source']}, in XENIO's own words" if problem.get("source") else ""
+                line = (f"**{problem['title']}** · {problem['level']} · {problem['stage']}: {problem['concept']}{origin}. Write your code in the card and press Submit: "
+                        f"it runs against {len(problem['tests'])} tests on your Mac." + (f" Streak: {streak['current']} days." if streak["current"] else ""))
+            return line, [problem["card"]]
+
+        try:
+            line, cards = await asyncio.to_thread(run)
+        except TeachError as exc:
+            return FastReply(f"I couldn't do that: {exc}.", True, [], "", int((time.monotonic() - started) * 1000))
+        except Exception as exc:  # noqa: BLE001 - the main model can still help, and say why
+            event(log, "FAST_PATH_DEFERRED", reason=str(exc)[:80])
+            return None
+        ms = int((time.monotonic() - started) * 1000)
+        event(log, "FAST_PATH", steps=1, ok=True, ms=ms, action=f"dsa_{action}")
+        note = f"[XENIO's DSA coach did this itself just now: {action}{' (shown as a card the user codes in)' if cards else ''}.]"
+        return FastReply(line, True, [ToolActivity("fast-0", f"fast: DSA {action}", "fast", "completed")], note, ms, cards)
 
     @property
     def images(self):

@@ -358,6 +358,33 @@ def test_a_desktop_app_is_read_by_where_its_messages_sit():
     assert typed[0]["text"] == "6 baje?" and typed[-1]["keys"] == "enter"
 
 
+def test_whatsapp_for_mac_is_read_from_its_own_message_labels():
+    # 2026-12-09: the Mac app has no header text; every message says who wrote it ("Received from", "Sent to"). The message
+    # words here are made up; the shape is the one measured.
+    from types import SimpleNamespace
+
+    window = SimpleNamespace(hwnd=7, title="\u200eWhatsApp", process="\u200eWhatsApp", minimized=False)
+    kids = [
+        {"role": "AXStaticText", "text": "", "name": "\u200emessage, kal free ho?, 12:08 PM, \u200eReceived from Geetansh Sir", "rect": [622, 77, 277, 33]},
+        {"role": "AXStaticText", "text": "", "name": "\u200eYour message, haan, 5 baje, 12:16 PM, \u200eSent to Geetansh Sir, \u200eDelivered", "rect": [1094, 194, 340, 33]},
+        {"role": "AXStaticText", "text": "", "name": "\u200eSticker, 12:21 PM, \u200eReceived from Geetansh Sir", "rect": [622, 583, 138, 174]},
+        {"role": "AXTextArea", "text": "", "rect": [675, 826, 710, 21]},
+    ]
+    tree = {"role": "AXWindow", "kids": kids}
+    desktop = SimpleNamespace(windows=SimpleNamespace(list_windows=lambda: [window]), uia=SimpleNamespace(snapshot=lambda wid, **k: (tree, 4, True, 1)),
+                              gui=lambda args, session="": None)
+    chat = AppChat(desktop, "WhatsApp", "WhatsApp")
+    assert chat.attach("Geetansh Sir") == "Geetansh Sir"
+    lines = chat.read()["messages"]
+    assert [(m["dir"], m["text"], m["media"]) for m in lines] == [("in", "kal free ho?", False), ("out", "haan, 5 baje", False), ("in", "", True)]
+    assert len({m["id"] for m in lines}) == 3
+    kids[0]["name"] = "\u200emessage, hi, 12:30 PM, \u200eReceived from Riya"
+    kids[1]["name"] = "\u200eYour message, yo, 12:31 PM, \u200eSent to Riya, \u200eRead"
+    kids[2]["name"] = "\u200eSticker, 12:32 PM, \u200eReceived from Riya"
+    with pytest.raises(DesktopError, match="no longer Geetansh Sir's"):
+        chat.read()
+
+
 def test_the_right_adapter_for_each_place():
     from app.live.whatsapp import WhatsAppWeb
 

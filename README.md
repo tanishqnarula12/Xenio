@@ -32,8 +32,8 @@
 ## Watch it work
 
 <p align="center">
-  <a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-demo.mp4"><img src="docs/media/xenio-demo-preview.gif" alt="The two-minute demo, sped up: home, chat, the War Room, skills, memory, the profile vault and settings" width="85%"></a><br>
-  <sub>The two-minute demo, sped up four times. <b><a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-demo.mp4">▶ Watch it at full speed (MP4, 23 MB)</a></b>: home, chat, the War Room, skills, memory, the profile vault and settings. Personal details in it are blurred.</sub>
+  <a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-launch-film.mp4"><img src="docs/media/xenio-launch-film-preview.gif" alt="The XENIO launch film, sped up: the voice orb listening, speaking and acting, approvals, what it can do, the War Room building and testing an app, XENIO Code fixing a bug, and the DSA coach teaching and judging" width="45%"></a><br>
+  <sub>The launch film, sped up three times. <b><a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-launch-film.mp4">▶ Watch it with sound (MP4, 81 s, 36 MB)</a></b>: the voice orb, approvals, what it can do, the War Room, XENIO Code and the DSA coach. Every result on screen comes from a real run.</sub>
 </p>
 
 ## The idea

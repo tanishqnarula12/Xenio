@@ -512,6 +512,86 @@ class Teacher:
                     due.append({"topic": topic["name"], "concept": concept["name"], "state": concept["state"], "due": concept["due"]})
         return {"due": sorted(due, key=lambda d: d["due"])[:20]}
 
+    # ---- quiz cards in the chat (2026-12-08: "make sure it reinforces"): real answers, recorded like any other -------------
+
+    def _topic_quietly(self, name: str) -> dict:
+        """The subject by name, made if new, without making it the active lesson."""
+        name = " ".join(str(name or "").split())[:120] or "General"
+        found = self.topic(name)
+        if found is None:
+            now = now_iso()
+            self.store.execute("INSERT INTO topics (name, goal, level, mode, language, created, last_active) VALUES (?,?,?,?,?,?,?)", (name, "", "", DEFAULT_MODE, "", now, now))
+            found = self.topic(name)
+        return found
+
+    def record_quiz(self, topic: str, concept: str, question: str, options: list[str], right: list[int], picked: list[int], hinted: bool = False, wrong_idea: str = "") -> dict:
+        """One question of a quiz card, checked by the learner in the chat. Marked here, against the card's own answer: right
+        only when exactly the right options were picked. A hint lowers the credit (as anywhere), and the card never shows the
+        answer before they commit, so nothing counts as seen first. The same check arriving twice is kept once."""
+        question = " ".join(str(question or "").split())[:1000]
+        options = [" ".join(str(o).split())[:300] for o in (options or [])][:8]
+        right = sorted({int(i) for i in right or [] if 0 <= int(i) < len(options)})
+        picked = sorted({int(i) for i in picked or [] if 0 <= int(i) < len(options)})
+        if not question or len(options) < 2 or not right or not picked:
+            raise TeachError("a quiz answer needs the question, its options, the right ones and what was picked")
+        found = self._topic_quietly(topic)
+        concept_id = self._concept(found["id"], " ".join(str(concept or "").split())[:120] or found["name"])["id"]
+        row = self.store.one("SELECT * FROM questions WHERE topic_id = ? AND question = ? AND kind = 'quiz'", (found["id"], question))
+        if row is None:
+            qid, _ = self.store.execute("INSERT INTO questions (topic_id, concept_id, kind, question, options, answer, state, created) VALUES (?,?,?,?,?,?,?,?)",
+                                        (found["id"], concept_id, "quiz", question, json.dumps(options, ensure_ascii=False), json.dumps(right), "answered", now_iso()))
+            row = self.store.one("SELECT * FROM questions WHERE id = ?", (qid,))
+        recent = self.store.one("SELECT at FROM attempts WHERE question_id = ? ORDER BY id DESC LIMIT 1", (row["id"],))
+        if recent and (datetime.now() - _when(recent["at"])).total_seconds() < 5:
+            return {"recorded": False, "duplicate": True}
+        credit = 1.0 if picked == right else 0.0
+        said = "; ".join(options[i] for i in picked)
+        self.store.execute("INSERT INTO attempts (question_id, topic_id, concept_id, answer, credit, graded_by, feedback, misconception, hints_used, revealed, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                           (row["id"], found["id"], row["concept_id"] or concept_id, said[:1000], credit, "XENIO, against the quiz card's answer", "",
+                            (" ".join(str(wrong_idea or "").split())[:200] if credit < 1 else ""), 1 if hinted else 0, 0, now_iso()))
+        self.store.execute("UPDATE topics SET last_active = ? WHERE id = ?", (now_iso(), found["id"]))
+        concept_row = next((c for c in self.concepts(found["id"]) if c["id"] == (row["concept_id"] or concept_id)), None)
+        return {"recorded": True, "result": "right" if credit else "not right", "topic": found["name"],
+                "concept": {k: concept_row[k] for k in ("name", "state", "score", "attempts", "due")} if concept_row else None}
+
+    def learner_brief(self, text: str = "", limit: int = 900) -> str:
+        """What the record says about this learner, for the teacher to pitch a lesson (never recited to them): the subjects
+        the question touches (or the latest), what is still weak, the wrong ideas that keep coming back, and what is due."""
+        words = set(re.findall(r"[a-z0-9]{3,}", (text or "").lower()))
+        topics = self.store.query("SELECT * FROM topics ORDER BY last_active DESC LIMIT 30")
+        if not topics:
+            return ""
+        def touches(t: dict) -> int:
+            names = " ".join([t["name"], *(c["name"] for c in self.store.query("SELECT name FROM concepts WHERE topic_id = ?", (t["id"],)))]).lower()
+            return sum(1 for w in words if w in names)
+        ranked = sorted(topics, key=lambda t: -touches(t))
+        chosen = [t for t in ranked if touches(t)][:2] or topics[:2]
+        parts: list[str] = []
+        for t in chosen:
+            concepts = self.concepts(t["id"])
+            if not concepts:
+                continue
+            known = [c["name"] for c in concepts if c["state"] == "demonstrated"][:6]
+            weak = [c["name"] for c in concepts if c["state"] in ("needs_practice", "practising")][:6]
+            line = f"{t['name']}:"
+            if known:
+                line += " has shown they know " + ", ".join(known) + "."
+            if weak:
+                line += " Still weak on " + ", ".join(weak) + "."
+            wrong = [m["misconception"] for m in self._mistakes(t["id"])[:3]]
+            if wrong:
+                line += " Wrong ideas they have had: " + "; ".join(wrong) + "."
+            if t["level"]:
+                line += f" Level: {t['level']}."
+            parts.append(line)
+        due = self.review_due()["due"]
+        if due:
+            parts.append(f"Due for review: {', '.join(d['concept'] for d in due[:4])}.")
+        style = self.store.pref("style")
+        if style:
+            parts.append(f"How they like to be taught: {style}.")
+        return " ".join(parts)[:limit]
+
     def mistakes(self, name: str = "") -> dict:
         topic = self._require(name)
         return {"topic": topic["name"], "mistakes": self._mistakes(topic["id"])[:20]}

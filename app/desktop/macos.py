@@ -1169,6 +1169,39 @@ class AX:
         return {"found": bool(results), "scanned": seen, "complete": not queue,
                 "elements": [dict(info, score=round(score, 2)) for score, info in results[:limit]]}
 
+    def chat_snapshot(self, wid: int, max_nodes: int = 2500, budget: float = 0.9) -> dict:
+        """One window's texts and text boxes with where they are (x, y, width, height), breadth-first and time-capped: what a chat
+        app shows (app.live.chats.AppChat). Read only."""
+        pid, root = self._find_window(wid)
+        self._enhance(pid)
+        queue, seen, nodes = [root], 0, []
+        deadline = time.monotonic() + budget
+        try:
+            while queue and seen < max_nodes and time.monotonic() < deadline:
+                el = queue.pop(0)
+                seen += 1
+                f = self.get_many(el, self._names, _NODE_ATTRS, keep_elements=True)
+                children = f.pop("AXChildren", None) or []
+                self.L.release(el)
+                role = str(f.get("AXRole") or "")
+                if role in ("AXStaticText", "AXTextArea", "AXTextField", "AXHeading", "AXCell", "AXGroup"):
+                    pos, size = f.get("AXPosition") or (0, 0), f.get("AXSize") or (0, 0)
+                    value = f.get("AXValue")
+                    text = value if isinstance(value, str) else ""
+                    name = str(f.get("AXTitle") or f.get("AXDescription") or "")
+                    if size[0] > 0 and size[1] > 0 and (text or name or role in ("AXTextArea", "AXTextField")):
+                        nodes.append({"role": role, "text": text[:4000], "name": name[:400], "focused": bool(f.get("AXFocused")),
+                                      "rect": [int(pos[0]), int(pos[1]), int(size[0]), int(size[1])]})
+                for child in children:
+                    if child and len(queue) < max_nodes:
+                        queue.append(child)
+                    else:
+                        self.L.release(child)
+        finally:
+            for el in queue:
+                self.L.release(el)
+        return {"tree": {"role": "AXWindow", "kids": nodes}, "count": seen, "complete": not queue, "pid": pid}
+
     def _parents(self, el, depth: int = 3) -> list[str]:
         names, current = [], self.L.cf.CFRetain(el)
         try:
@@ -1937,6 +1970,8 @@ def _handle(ax: AX, cmd: str, a: dict):
         return ax.background_fill(int(a["id"]), str(a.get("name") or ""), str(a.get("text") or ""))
     if cmd == "background_read":
         return ax.background_read(int(a["id"]), str(a.get("name") or ""))
+    if cmd == "chat_snapshot":
+        return ax.chat_snapshot(int(a["id"]), int(a.get("max_nodes") or 2500), float(a.get("budget") or 0.9))
     if cmd == "find":
         return ax.find(int(a["id"]), str(a.get("query") or ""), int(a.get("limit") or 8), int(a.get("max_nodes") or 2500),
                        float(a.get("budget") or 2.5))

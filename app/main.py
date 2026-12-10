@@ -104,10 +104,10 @@ def build_orchestrator(settings: Settings, gate: PermissionGate) -> Orchestrator
             sync_nabh_key(settings.hermes.nabh.api_key.reveal())
         except Exception:  # noqa: BLE001 - the chat still works on its main model
             log.warning("The Nabh key could not be put in the Keychain for Hermes")
-    from app.teacher.tutor import Tutor
+    from app.teacher.tutor import Tutor, learner_note
 
     orchestrator = Orchestrator(hermes, gate, paths, sources_file=settings.data_dir / "sources.jsonl",
-                                fast_path=build_fast_path(settings, paths), tutor=Tutor())
+                                fast_path=build_fast_path(settings, paths), tutor=Tutor(learner=learner_note))
     orchestrator.gateway_restarted = restarted  # the UI records it in Activity
     orchestrator.stop_dir = settings.data_dir  # a stop (Ctrl+C, the UI's stop) also ends XENIO's typing at once
     return orchestrator
@@ -359,6 +359,19 @@ def _show_running_window() -> None:
         subprocess.run(["/usr/bin/open", str(APP_BUNDLE)], check=False, timeout=10)
 
 
+def _learned_memory(settings: Settings):
+    """The memory XENIO learns from the user's chats (app/memory/learned.py), on this Mac. None when it cannot be opened: XENIO works without it."""
+    from app.memory.learned import LearnedMemory, set_shared
+
+    try:
+        learned = LearnedMemory(settings.data_dir / "learned.db", settings.data_dir / "chats.db")
+    except Exception:  # noqa: BLE001
+        logging.getLogger("xenio").exception("The learned memory could not be opened")
+        return None
+    set_shared(learned)
+    return learned
+
+
 async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     """XENIO's interface in the browser: the same orchestrator, gate, engineering team and scheduler as the other
     modes; the browser answers the PermissionGate's questions (app/ui)."""
@@ -396,6 +409,11 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     if args.new_session:
         _forget_session(settings)
     orchestrator = build_orchestrator(settings, gate)
+    learned = _learned_memory(settings)
+    orchestrator.memory = learned  # what XENIO learns about the user from their chats, before each answer
+    from app.teacher.dsa import coach as dsa_coach
+
+    orchestrator.coach_lock = lambda: dsa_coach().lock_note()  # while a DSA problem is open: hints, never its solution
     notifications, proactive = build_proactive(settings, orchestrator.hermes)
     team_notes = _UiNotifications(notifications, hub.publish)
     engineering = build_engineering(settings, gate, orchestrator.paths, team_notes)
@@ -462,6 +480,14 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
         except (NotImplementedError, RuntimeError):  # Windows: Ctrl+C arrives as KeyboardInterrupt
             pass
     background = [asyncio.ensure_future(ctl.start()), asyncio.ensure_future(ctl.watch())]
+    if learned is not None:
+        from app.integrations import nabh as nabh_module
+        from app.memory.learned import keep_learning
+
+        background.append(asyncio.ensure_future(keep_learning(learned, nabh_module.client)))
+    from app.teacher.dsa import keep_coaching
+
+    background.append(asyncio.ensure_future(keep_coaching(ctl.deliver_notifications)))  # today's DSA problem ready, and the reminders
     if proactive is not None:
         background.append(asyncio.ensure_future(proactive.run_forever(deliver=ctl.deliver_notifications)))
     if not args.ui_no_voice:

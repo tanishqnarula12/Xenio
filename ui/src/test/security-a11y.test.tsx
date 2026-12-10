@@ -70,7 +70,10 @@ describe("accessibility", () => {
     await renderApp(new FakeApi(), "warroom");
     const nav = screen.getByRole("navigation", { name: "Mission Control" });
     expect(screen.getByRole("link", { name: "War Room" })).toHaveAttribute("aria-current", "page");
-    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(17); // wordmark + 16 pages (Agents moved into the War Room; Meetings added)
+    // wordmark + 10 everyday pages (DSA has its own) + Profile and Settings at the bottom (2026-12-08: the rest open from Settings > More)
+    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(13);
+    expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull(); // shown only while something waits
+    expect(nav.querySelector(".sidebar-foot a[href='#/settings']")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Meetings" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
     expect(nav.querySelector(".wordmark svg")).not.toBeNull(); // XENIO's X

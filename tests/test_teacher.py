@@ -1108,3 +1108,68 @@ class TestALessonHasATimeLimit:
         assert took < 2.0
         pack = t.lesson(made["lesson"])["pack"]
         assert "activities" in pack["missing"] and pack["sections"]
+
+
+class TestQuizCardsCount:
+    """2026-12-08: "make sure it reinforces": a quiz card checked in the chat is a real answer, kept like any other."""
+
+    OPTIONS = ["12 points", "11 points", "13 points", "6 points"]
+
+    def make(self, tmp_path):
+        return Teacher(LearningStore(tmp_path / "l.db"), nabh_factory=lambda: None)
+
+    def test_a_wrong_pick_is_kept_with_its_wrong_idea_and_the_subject_is_not_made_active(self, tmp_path):
+        t = self.make(tmp_path)
+        out = t.record_quiz("Elliptic Curve Cryptography", "point counting", "How many points on y² = x³ + 7 mod 11?", self.OPTIONS, [0], [1],
+                            wrong_idea="Forgets the point at infinity")
+        assert out["recorded"] and out["result"] == "not right" and out["concept"]["name"] == "point counting"
+        assert out["concept"]["state"] == "needs_practice"
+        assert t.store.pref("active_topic") == ""  # a quiz in the chat starts no lesson
+        assert t.mistakes("Elliptic Curve Cryptography")["mistakes"][0]["misconception"] == "Forgets the point at infinity"
+        assert t.review_due()["due"] == []  # wrong: back tomorrow, not now
+
+    def test_right_without_help_counts_more_than_with_a_hint_and_a_double_check_is_kept_once(self, tmp_path):
+        t = self.make(tmp_path)
+        assert t.record_quiz("ECC", "point counting", "Q1?", self.OPTIONS, [0], [0])["result"] == "right"
+        assert t.record_quiz("ECC", "point counting", "Q1?", self.OPTIONS, [0], [0]) == {"recorded": False, "duplicate": True}
+        t.record_quiz("ECC", "point counting", "Q2?", self.OPTIONS, [0], [0], hinted=True)
+        concept = t.concepts(t.topic("ECC")["id"])[0]
+        assert concept["attempts"] == 2 and concept["right_alone"] == 1  # the hinted one is not "alone"
+
+    def test_multi_answer_must_be_exact(self, tmp_path):
+        t = self.make(tmp_path)
+        assert t.record_quiz("ECC", "", "Which hold?", self.OPTIONS, [0, 2], [0])["result"] == "not right"
+        assert t.record_quiz("ECC", "", "Which also hold?", self.OPTIONS, [0, 2], [2, 0])["result"] == "right"
+
+    @pytest.mark.parametrize("bad", [dict(question=""), dict(options=["one"]), dict(right=[]), dict(picked=[]), dict(picked=[9])])
+    def test_what_is_not_a_real_answer_is_refused(self, tmp_path, bad):
+        args = dict(topic="ECC", concept="", question="Q?", options=self.OPTIONS, right=[0], picked=[1]) | bad
+        with pytest.raises(TeachError):
+            self.make(tmp_path).record_quiz(**args)
+
+
+class TestTheLearnerBrief:
+    def test_says_what_is_weak_and_the_wrong_ideas_for_what_the_question_touches(self, tmp_path):
+        t = Teacher(LearningStore(tmp_path / "l.db"), nabh_factory=lambda: None)
+        assert t.learner_brief("anything") == ""
+        t.record_quiz("Sliding window", "shrinking the window", "When does it shrink?", ["a", "b", "c", "d"], [0], [2], wrong_idea="Shrinks on every step")
+        t.record_quiz("Graphs", "BFS order", "Which first?", ["a", "b", "c", "d"], [0], [0])
+        brief = t.learner_brief("teach me sliding window again")
+        assert brief.startswith("Sliding window:") and "Still weak on shrinking the window" in brief and "Shrinks on every step" in brief
+        assert len(t.learner_brief("x" * 50, limit=60)) <= 60
+
+
+class TestTheChatQuizThroughTheController:
+    def test_a_checked_card_is_recorded_and_odd_values_are_dropped(self, tmp_path):
+        from types import SimpleNamespace
+
+        from app.ui.controller import UiController, UiError
+
+        t, events = Teacher(LearningStore(tmp_path / "l.db"), nabh_factory=lambda: None), []
+        me = SimpleNamespace(_teacher=lambda: t, hub=SimpleNamespace(publish=lambda name, data: events.append((name, data))))
+        out = UiController.learning_change(me, {"action": "quiz_answer", "topic": "Binary search", "concept": "midpoint", "question": "Which first?",
+                                                "options": ["4", "0", "9", "5"], "right": [0, True, "1"], "picked": [0], "hinted": "yes"})
+        assert out["ok"] and out["result"] == "right" and out["concept"]["attempts"] == 1
+        assert events == [("learning.changed", {"action": "quiz_answer"})]  # no question or answer in the event
+        with pytest.raises(UiError, match="quiz answer needs"):
+            UiController.learning_change(me, {"action": "quiz_answer", "topic": "x", "question": "q", "options": ["a", "b"], "right": [0], "picked": []})

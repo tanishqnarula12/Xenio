@@ -1,11 +1,13 @@
 import { gsap } from "gsap";
-import { Activity, Bot, CalendarClock, CheckSquare, Cpu, Database, GitBranch, GraduationCap, Home, Maximize2, MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PlugZap, Settings, ShieldCheck, UserRound, Wrench, X, type LucideIcon, Swords, Video } from "lucide-react";
+import { Activity, Bot, Code2, CalendarClock, CheckSquare, Cpu, Database, GitBranch, GraduationCap, Home, Maximize2, MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PlugZap, Settings, ShieldCheck, UserRound, Wrench, X, type LucideIcon, Swords, Video } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION, useReducedMotion } from "../motion/motion";
 import { Orb } from "../orb/Orb";
 import { useApp, useAppState } from "../state/context";
 import { setLayout, useLayout } from "../state/layout";
-import { href, PAGES, type PageId } from "../state/router";
+import { BOTTOM_PAGES, href, PAGES, type PageId } from "../state/router";
+import { initials } from "../profile/CodingProfile";
+import { useResource } from "../state/useResource";
 import { XenioMark } from "./XenioMark";
 import { Composer, PendingApprovals, Transcript } from "./Conversation";
 import { IconButton, Status, Time } from "./ui";
@@ -13,7 +15,7 @@ import { useOrbState } from "./useOrbState";
 
 const ICONS: Record<PageId, LucideIcon> = {
   home: Home, chat: MessagesSquare, warroom: Swords, meetings: Video, agents: Bot, orchestration: GitBranch, tasks: CheckSquare, schedules: CalendarClock, tools: Wrench,
-  memory: Database, learn: GraduationCap, profile: UserRound, activity: Activity, approvals: ShieldCheck, integrations: PlugZap, system: Cpu, settings: Settings,
+  memory: Database, learn: GraduationCap, practice: Code2, profile: UserRound, activity: Activity, approvals: ShieldCheck, integrations: PlugZap, system: Cpu, settings: Settings,
 };
 
 function ConnectionStatus() {
@@ -63,7 +65,7 @@ function Sidebar({ page, rail }: { page: PageId; rail: boolean }) {
         <span className="wordmark__full" aria-hidden={rail}>{name.toUpperCase()}</span>
       </a>
       <ul>
-        {PAGES.filter((p) => !("hidden" in p)).map((p) => {
+        {PAGES.filter((p) => (!("hidden" in p) || (p.id === "approvals" && approvals > 0) || p.id === page) && !(BOTTOM_PAGES as readonly string[]).includes(p.id)).map((p) => {
           const Icon = ICONS[p.id];
           const current = p.id === page;
           return (
@@ -80,7 +82,34 @@ function Sidebar({ page, rail }: { page: PageId; rail: boolean }) {
           );
         })}
       </ul>
+      <SidebarFooter page={page} rail={rail} />
     </nav>
+  );
+}
+
+/** Profile and Settings at the bottom, as the big chat apps do: who you are (name, DSA level) and the gear. */
+function SidebarFooter({ page, rail }: { page: PageId; rail: boolean }) {
+  const { app } = useApp();
+  const profile = useResource((s) => app.api.dsaProfile(s), ["learning"], []);
+  const name = profile.data?.handle || "Your profile";
+  const level = profile.data ? `Lv ${profile.data.xp.level} · ${profile.data.xp.title}` : "Profile";
+  return (
+    <div className="sidebar-foot">
+      <a href={href("profile")} className={`me-chip ${page === "profile" ? "me-chip--current" : ""}`} aria-current={page === "profile" ? "page" : undefined}
+        title={rail ? `${name} · ${level}` : undefined} aria-label="Profile">
+        <span className="me-chip__avatar" aria-hidden="true">
+          {profile.data?.avatar ? <img src={profile.data.avatar} alt="" /> : profile.data?.handle ? initials(profile.data.handle) : <UserRound size={16} />}
+        </span>
+        <span className="me-chip__text">
+          <strong>{name}</strong>
+          <span>{level}</span>
+        </span>
+      </a>
+      <a href={href("settings")} className={`icon-btn sidebar-foot__gear ${page === "settings" ? "is-current" : ""}`} aria-label="Settings" title="Settings"
+        aria-current={page === "settings" ? "page" : undefined}>
+        <Settings size={17} aria-hidden="true" />
+      </a>
+    </div>
   );
 }
 
@@ -215,9 +244,9 @@ export function Shell({ page, children }: { page: PageId; children: ReactNode })
       <div className="main-col">
         <TopBar page={page} onMenu={() => setNavOpen((o) => !o)} />
         <StaleBanner />
-        <main id="main" className={`content ${page === "home" || page === "chat" ? "content--home" : ""}`} tabIndex={-1}>{children}</main>
+        <main id="main" className={`content ${page === "home" || page === "chat" ? "content--home" : page === "practice" ? "content--wide" : ""}`} tabIndex={-1}>{children}</main>
       </div>
-      {page !== "home" && page !== "chat" && <FloatingAssistant />}
+      {page !== "home" && page !== "chat" && page !== "practice" && <FloatingAssistant />}
       <Notices />
     </div>
   );

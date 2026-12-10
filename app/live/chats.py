@@ -17,6 +17,7 @@ When a page cannot be read with confidence the adapter says so and Phantom Mode 
 from __future__ import annotations
 
 import random
+import re
 import time
 
 from app.desktop.service import DesktopError
@@ -233,6 +234,29 @@ class WebChat:
             raise DesktopError(str(sent.get("error") or "the message was not sent"))
 
 
+# measured 2026-12-09 (WhatsApp for Mac): each message is one accessibility label, "message, <text>, 12:08 PM, Received from Name"
+# or "Your message, <text>, 12:16 PM, Sent to Name, Delivered"; stickers and photos have no "message," part
+_LABEL = re.compile(r"^(?:(?P<mine>your message)|message),\s*(?P<text>.*),\s*(?P<time>\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?),\s*"
+                    r"(?P<way>received from|sent to)\s+(?P<who>.+?)(?:,\s*(?:delivered|read|sent|seen|pending|played))*\s*$", re.IGNORECASE)
+_MEDIA = re.compile(r"^(?P<text>.*?),\s*(?P<time>\d{1,2}[:.]\d{2}(?:\s*[ap]\.?m\.?)?),\s*(?P<way>received from|sent to)\s+(?P<who>.+?)"
+                    r"(?:,\s*(?:delivered|read|sent|seen|pending|played))*\s*$", re.IGNORECASE)
+
+
+def _label(node: dict) -> dict | None:
+    """One message read from a chat app's accessibility label: {dir, text, time, who, media}; None when it is not one."""
+    raw = " ".join(str(node.get("text") or node.get("name") or "").translate(_INVISIBLE).split())
+    m = _LABEL.match(raw)
+    media = False
+    if not m:
+        m = _MEDIA.match(raw)
+        media = bool(m)
+    if not m:
+        return None
+    way = m.group("way").lower()
+    return {"dir": "in" if way.startswith("received") else "out", "text": "" if media else m.group("text").strip(), "time": m.group("time"),
+            "who": m.group("who").strip(), "media": media}
+
+
 class AppChat:
     """The open chat in a desktop app, read through the Accessibility API (its texts and where they are on the screen).
     ``desktop`` is app/desktop/service.DesktopService."""
@@ -297,18 +321,24 @@ class AppChat:
                 return texts, box2
         return texts, box
 
+    @staticmethod
+    def _labelled(texts: list[dict]) -> str:
+        """Whose chat it is, from its messages' own labels ("Received from Name", "Sent to Name"): one name, or "" when unclear."""
+        names = {m["who"] for m in (_label(n) for n in texts) if m}
+        return next(iter(names)) if len(names) == 1 else ""
+
     def attach(self, who: str) -> str:
         self.window = self._find_window()
         texts, box = self._nodes()
         if box is None:
             raise DesktopError(f"open the chat{f' with {who}' if who else ''} in {self.app}, so its message box shows, then ask again", "NOT_FOUND")
         if not who:
-            self.partner = self._header(texts, box) or "the open chat"
-            self.header = self.partner
+            self.partner = self._header(texts, box) or self._labelled(texts) or "the open chat"
+            self.header = self._header(texts, box)
             return self.partner
-        if not mentions(self._header(texts, box), who):
+        if not mentions(self._header(texts, box), who) and not mentions(self._labelled(texts), who):
             texts, box = self._open_from_list(who, texts, box)
-        if not mentions(self._header(texts, box), who) and not mentions(self.window.title, who):
+        if not mentions(self._header(texts, box), who) and not mentions(self._labelled(texts), who) and not mentions(self.window.title, who):
             raise DesktopError(f"the chat open in {self.app} does not look like {who}'s: open theirs, then ask again", "NOT_FOUND")
         self.partner = who
         self.header = self._header(texts, box)
@@ -320,6 +350,20 @@ class AppChat:
             raise DesktopError(f"{self.app}'s message box is gone: the chat was closed")
         if getattr(self, "header", "") and self._header(texts, box) not in ("", self.header):
             raise DesktopError(f"another chat is open in {self.app} now: no longer {self.partner}'s", "WRONG_CHAT")
+        if self.partner and self.partner != "the open chat":
+            labelled = self._labelled(texts)
+            if labelled and not mentions(labelled, self.partner):
+                raise DesktopError(f"another chat is open in {self.app} now: no longer {self.partner}'s", "WRONG_CHAT")
+        parsed = [(n, _label(n)) for n in sorted(texts, key=lambda n: n["rect"][1])]
+        if any(m for _, m in parsed):  # the app says who wrote each message: trusted over where it sits on the screen
+            lines, counts = [], {}
+            for _n, m in parsed:
+                if not m:
+                    continue
+                key = f"{m['dir']}:{m['time']}:{m['text']}"
+                counts[key] = counts.get(key, 0) + 1
+                lines.append({"dir": m["dir"], "text": m["text"][:2000], "media": m["media"], "when": m["time"], "id": f"{key}:{counts[key]}"})
+            return {"messages": lines[-limit:], "draft": " ".join(str(box.get("text") or "").split()), "typing": False}
         bx, by, bw, _bh = box["rect"]
         left, right, mid = bx - 120, bx + bw + 120, bx + bw / 2
         lines, counts = [], {}

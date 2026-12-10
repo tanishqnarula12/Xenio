@@ -458,6 +458,16 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.learning_topic(int(hit.group(1))))
             if method == "GET" and (hit := m(r"/learning/lessons/(\d{1,9})", route)):
                 return self._json(200, ctl.lesson(int(hit.group(1))))
+            if method == "GET" and route == "/learning/dsa":
+                return self._json(200, ctl.dsa_status())
+            if method == "GET" and (hit := m(r"/learning/dsa/report/(week|month)", route)):
+                return self._json(200, ctl.dsa_report(hit.group(1)))
+            if method == "GET" and route == "/learning/dsa/problems":
+                return self._json(200, ctl.dsa_problems())
+            if method == "GET" and route == "/learning/dsa/profile":
+                return self._json(200, ctl.dsa_profile())
+            if method == "GET" and (hit := m(r"/learning/dsa/(\d{1,9})", route)):
+                return self._json(200, ctl.dsa_problem(int(hit.group(1))))
             if method == "GET" and route == "/context":
                 return self._json(200, ctl.context_brief(q("q")[:200]))
             if method == "GET" and route == "/activity":
