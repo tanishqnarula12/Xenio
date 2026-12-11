@@ -1,9 +1,9 @@
 import {
-  ArrowLeft, Award, BarChart3, Braces, Briefcase, Code2, History, Maximize2, Minimize2, ShieldAlert, Timer, Brain, Check, ChevronLeft, ChevronRight, CircleDashed, Clock, ExternalLink, Eye, FileText, Flame, Lightbulb, ListChecks, Lock,
-  Gauge, Map as MapIcon, MessageSquareCode, Play, RotateCcw, Search, Send, Shuffle, Sparkles, Undo2, WandSparkles, X, Zap,
+  ArrowLeft, Award, BarChart3, Braces, Briefcase, Bug, CalendarClock, Footprints, Code2, History, Maximize2, Minimize2, ShieldAlert, Timer, Brain, Check, ChevronLeft, ChevronRight, CircleDashed, Clock, ExternalLink, Eye, FileText, Flame, Lightbulb, ListChecks, Lock,
+  Gauge, Map as MapIcon, MessageSquareCode, Play, RotateCcw, Search, Send, Shuffle, Sparkles, Swords, Target, TriangleAlert, Undo2, WandSparkles, X, Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { DsaListItem, DsaProblem, DsaStatus } from "../api/types";
+import type { DsaComplexity, DsaInterviewResult, DsaListItem, DsaProblem, DsaStatus } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useReveal } from "../components/Reveal";
 import { RichText } from "../components/RichText";
@@ -14,9 +14,15 @@ import { useResource } from "../state/useResource";
 import { highlight, LANGUAGE_NAMES, RUN_LINE, Thinking } from "./code";
 import { TeachSolve } from "./TeachSolve";
 import { Ring } from "../profile/CodingProfile";
-import { exampleCases, FILE_EXT, KIND_WORDS, useDsaSession, type DsaSession } from "./Dsa";
+import { exampleCases, FILE_EXT, KIND_WORDS, PASTE_MAX, useDsaSession, type DsaSession } from "./Dsa";
+import { ExplainBack } from "./ExplainBack";
 import { DsaReports } from "./DsaReports";
 import { DsaRoadmap } from "./DsaRoadmap";
+import { ContestPage } from "./Contest";
+import { Interviewer, MockScorecard, microphoneReady } from "./Interviewer";
+import { unlockAudio } from "../voice/audio";
+import { MistakeJournal, ResolveList, WeekPlan } from "./DsaJournal";
+import { StepThrough } from "./StepThrough";
 
 /**
  * The DSA practice screen (2026-12-08: "not like a proper coding environment … not at all leetcode level").
@@ -136,6 +142,10 @@ function ProblemList() {
   const earned = data.awards.filter((x) => x.earned);
   const roadmap = current === "roadmap";
   const reports = current === "reports";
+  const resolves = current === "resolve";
+  const journal = current === "mistakes";
+  const week = current === "week";
+  const queueUp = (items: { title: string; problem: number | null }[]) => saveQueue(items);
 
   return (
     <div className={`px-home ${focus ? "px-home--focus" : ""}`}>
@@ -156,18 +166,31 @@ function ProblemList() {
         </div>
       </header>
 
-      <div className="px-tabs" role="tablist" aria-label="Problem lists">
-        {tabs.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={t.id === current} className={`px-tab ${t.id === current ? "is-on" : ""}`}
-            onClick={() => { setTab(t.id); setSection(""); }}>{t.name} <span className="tabular">{t.count}</span></button>
-        ))}
-        <span className="px-tabs__gap" aria-hidden="true" />
-        <button type="button" role="tab" aria-selected={reports} className={`px-tab ${reports ? "is-on" : ""}`} onClick={() => setTab("reports")}>
-          <BarChart3 size={13} aria-hidden="true" /> Reports</button>
-        <button type="button" role="tab" aria-selected={roadmap} className={`px-tab ${roadmap ? "is-on" : ""}`} onClick={() => setTab("roadmap")}>
-          <MapIcon size={13} aria-hidden="true" /> Roadmap & settings</button>
+      <div className="px-tabs">
+        <div className="px-tabs__lists" role="tablist" aria-label="Problem lists">
+          {tabs.map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={t.id === current} className={`px-tab ${t.id === current ? "is-on" : ""}`}
+              onClick={() => { setTab(t.id); setSection(""); }}>{t.name}{t.count !== "" && t.count != null ? <span className="px-tab__n tabular">{t.count}</span> : null}</button>
+          ))}
+        </div>
+        <div className="px-tools" role="tablist" aria-label="Your practice tools">
+          {([
+            ["week", week, Target, "Weekly plan", ""],
+            ["resolve", resolves, CalendarClock, "Re-solve", data.due_resolves ? `${data.due_resolves} due` : ""],
+            ["mistakes", journal, Bug, "Mistakes", ""],
+            ["reports", reports, BarChart3, "Reports", ""],
+            ["roadmap", roadmap, MapIcon, "Roadmap & settings", ""],
+          ] as const).map(([id, on, Icon, label, due]) => (
+            <button key={id} type="button" role="tab" aria-selected={on} aria-label={due ? `${label}, ${due}` : label} title={label}
+              className={`px-tool ${on ? "is-on" : ""}`} onClick={() => setTab(id)}>
+              <Icon size={15} aria-hidden="true" /><span className="px-tool__label">{label}</span>
+              {due ? <span className="px-due tabular" aria-hidden="true">{data.due_resolves}</span> : null}
+            </button>
+          ))}
+        </div>
+        <a className="px-contest" href={href("practice", "contest")}><Swords size={14} aria-hidden="true" /> Contest</a>
       </div>
-      {reports ? <DsaReports /> : roadmap ? <DsaRoadmap data={data} busy={busy} change={change} /> : current === "teach" ? <TeachSolve start={start} open={go} onFocus={setFocus} /> : <>
+      {week ? <WeekPlan go={go} /> : resolves ? <ResolveList go={go} queue={queueUp} /> : journal ? <MistakeJournal go={go} queue={queueUp} /> : reports ? <DsaReports /> : roadmap ? <DsaRoadmap data={data} busy={busy} change={change} /> : current === "teach" ? <TeachSolve start={start} open={go} onFocus={setFocus} /> : <>
 
       <div className="px-filters">
         <label className="px-search"><Search size={14} aria-hidden="true" /><span className="sr-only">Search problems</span>
@@ -276,6 +299,8 @@ function ProblemList() {
 
 // ---- the workspace ---------------------------------------------------------------------------------------------------
 
+const CONSOLE_BIG = 40;  // the editor's share (%) at or under which the console counts as big
+
 function useDrag(initial: number, min: number, max: number, axis: "x" | "y") {
   const [value, setValue] = useState(initial);
   const box = useRef<HTMLDivElement>(null);
@@ -293,7 +318,7 @@ function useDrag(initial: number, min: number, max: number, axis: "x" | "y") {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  return { value, box, onPointerDown };
+  return { value, set: setValue, box, onPointerDown };
 }
 
 function Description({ s }: { s: DsaSession }) {
@@ -509,19 +534,41 @@ function Ask({ s }: { s: DsaSession }) {
   );
 }
 
-/** Your complexity against the expected one: the same, or which is higher (only when both are plain to compare). */
-function ComplexityVerdict({ a }: { a: { time: string; space: string; expected: { time: string; space: string } | null } }) {
+/** Your complexity against the expected one (ranked, not compared as text: O(n log n) is slower than O(n)). Slower than expected comes
+ *  back as a re-solve tomorrow, to be written at the expected complexity. */
+function ComplexityVerdict({ a }: { a: DsaComplexity }) {
   if (!a.expected) return null;
   const norm = (x: string) => x.replace(/\s+/g, "").toLowerCase();
-  const same = norm(a.time) === norm(a.expected.time) && norm(a.space) === norm(a.expected.space);
-  return same ? <span className="px-cx is-ok"><Check size={12} aria-hidden="true" /> Matches the expected Time {a.expected.time} · Space {a.expected.space}</span>
-    : <span className="px-cx">Expected Time {a.expected.time} · Space {a.expected.space}: ask XENIO how to get there</span>;
+  const v = a.verdict ?? (norm(a.time) === norm(a.expected.time) ? "same" : "unknown");  // an older XENIO sent no verdict
+  if (v === "slower") {
+    return (
+      <span className="px-cx is-slow"><TriangleAlert size={12} aria-hidden="true" /> Accepted, but slower than the expected Time {a.expected.time}
+        {a.optimise_due ? <>: it comes back as a re-solve tomorrow, to write it in {a.expected.time}</> : null}</span>
+    );
+  }
+  if (v === "faster") return <span className="px-cx is-ok"><Check size={12} aria-hidden="true" /> Faster than the expected Time {a.expected.time}</span>;
+  if (v === "same") {
+    return <span className="px-cx is-ok"><Check size={12} aria-hidden="true" /> Matches the expected Time {a.expected.time}
+      {a.space_verdict === "slower" ? ` (space ${a.space} is more than the expected ${a.expected.space})` : ""}</span>;
+  }
+  return <span className="px-cx">Expected Time {a.expected.time} · Space {a.expected.space}</span>;
 }
 
 const VERDICT_WORDS = { accepted: "Accepted", wrong: "Wrong Answer", time: "Time Limit Exceeded", error: "Runtime Error", compile: "Compile Error" } as const;
 
 /** The LeetCode-style console: editable testcases (one value per parameter), Run beside the expected answers, and the judge's verdict. */
-function FnConsole({ s, tab, setTab }: { s: DsaSession; tab: "case" | "result"; setTab: (t: "case" | "result") => void }) {
+/** the console's own size (2026-12-11: "its so small"): taller, or back, without dragging the divider */
+interface Size { big: boolean; toggle: () => void }
+function ConsoleSize({ size }: { size: Size }) {
+  return (
+    <button type="button" className="px-icon px-console__size" onClick={size.toggle} aria-label={size.big ? "Make the console smaller" : "Make the console bigger"}
+      title={size.big ? "Smaller console" : "Bigger console"} aria-pressed={size.big}>
+      {size.big ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+    </button>
+  );
+}
+
+function FnConsole({ s, tab, setTab, size }: { s: DsaSession; tab: "case" | "result"; setTab: (t: "case" | "result") => void; size?: Size }) {
   const p = s.problem;
   const params = p.signature?.params ?? [];
   const [at, setAt] = useState(0);
@@ -544,6 +591,7 @@ function FnConsole({ s, tab, setTab }: { s: DsaSession; tab: "case" | "result"; 
       <div className="px-console__tabs" role="tablist" aria-label="Console">
         <button type="button" role="tab" aria-selected={tab === "case"} className={tab === "case" ? "is-on" : ""} onClick={() => setTab("case")}><ListChecks size={14} aria-hidden="true" /> Testcase</button>
         <button type="button" role="tab" aria-selected={tab === "result"} className={tab === "result" ? "is-on" : ""} onClick={() => setTab("result")}><Play size={13} aria-hidden="true" /> Test result</button>
+        {size && <ConsoleSize size={size} />}
       </div>
       <div className="px-console__body">
         {tab === "case" ? (
@@ -643,14 +691,7 @@ function Explain({ s }: { s: DsaSession }) {
   return (
     <>
       {p.explained !== 1 && p.explain_left > 0 && (
-        <form className="px-explain" onSubmit={s.explain} aria-label="Explain your solution">
-          <p><Brain size={15} aria-hidden="true" /> <strong>Explain it back</strong> <span className="meta">· +5 XP when it shows you understand</span></p>
-          <label className="sr-only" htmlFor={`px-why-${p.id}`}>Your explanation</label>
-          <textarea id={`px-why-${p.id}`} rows={3} value={s.explanation} onChange={(e) => s.setExplanation(e.target.value)}
-            onPaste={(e) => { if (e.clipboardData.getData("text").length > 20) { e.preventDefault(); s.setPasteNote(true); } }}
-            placeholder="In your own words: the key idea, why it is right, and how fast it is." />
-          <button type="submit" className="btn btn--secondary" disabled={s.busy !== null || s.explanation.trim().length < 30}>{s.busy === "submit" ? "Reading…" : "Check my understanding"}</button>
-        </form>
+        <ExplainBack id={`px-why-${p.id}`} busy={s.busy !== null} onText={s.setExplanation} onSubmit={s.explain} onPasteBlocked={() => s.setPasteNote(true)} pasteMax={PASTE_MAX} />
       )}
       {(s.explained || p.feedback) && (
         <p className={`px-feedback ${p.explained === 1 ? "is-ok" : ""}`} role="status">
@@ -662,8 +703,8 @@ function Explain({ s }: { s: DsaSession }) {
   );
 }
 
-function Console({ s, tab, setTab }: { s: DsaSession; tab: "case" | "result"; setTab: (t: "case" | "result") => void }) {
-  if (s.functionStyle) return <FnConsole s={s} tab={tab} setTab={setTab} />;
+function Console({ s, tab, setTab, size }: { s: DsaSession; tab: "case" | "result"; setTab: (t: "case" | "result") => void; size?: Size }) {
+  if (s.functionStyle) return <FnConsole s={s} tab={tab} setTab={setTab} size={size} />;
   const p = s.problem;
   const examples = p.examples;
   const which = examples.findIndex((ex) => ex.input === s.input);
@@ -676,6 +717,7 @@ function Console({ s, tab, setTab }: { s: DsaSession; tab: "case" | "result"; se
       <div className="px-console__tabs" role="tablist" aria-label="Console">
         <button type="button" role="tab" aria-selected={tab === "case"} className={tab === "case" ? "is-on" : ""} onClick={() => setTab("case")}><ListChecks size={14} aria-hidden="true" /> Testcase</button>
         <button type="button" role="tab" aria-selected={tab === "result"} className={tab === "result" ? "is-on" : ""} onClick={() => setTab("result")}><Play size={13} aria-hidden="true" /> Test result</button>
+        {size && <ConsoleSize size={size} />}
       </div>
       <div className="px-console__body">
         {tab === "case" ? (
@@ -774,10 +816,10 @@ const TIMERS = [0, 15, 20, 30, 45, 60];
 /** how the judge builds and runs each language (app/teacher/judge.py) */
 const JUDGE_LINE: Record<string, string> = { python: "Python 3 · class Solution", cpp: "C++17 · clang -O2 · AddressSanitizer", javascript: "Node.js · function" };
 
-function Workspace({ first }: { first: DsaProblem }) {
+function Workspace({ first, contest = false }: { first: DsaProblem; contest?: boolean }) {
   const { app } = useApp();
   const s = useDsaSession(first);
-  const [left, setLeft] = useState<"desc" | "hints" | "solution" | "subs" | "ask">("desc");
+  const [left, setLeft] = useState<"desc" | "hints" | "solution" | "subs" | "ask" | "steps">("desc");
   const [tab, setTab] = useState<"case" | "result">("case");
   const cols = useDrag(44, 26, 70, "x");
   const rows = useDrag(64, 30, 85, "y");
@@ -788,19 +830,41 @@ function Workspace({ first }: { first: DsaProblem }) {
   const [timer, setTimer] = useState(0);          // minutes of the countdown, 0 = off
   const [timerFrom, setTimerFrom] = useState(0);  // the elapsed second it was started at
   const [showClock, setShowClock] = useState(true);
-  // interview mode: full screen, a countdown by level, no hints or solution, and leaving the window is counted
+  // STRICT interview mode (2026-12-11: "disable everything, no going anywhere ... make sure it gets terminated if we back"). Only the
+  // question, the editor, Run and Submit, over the whole window and in full screen. Leaving full screen, this window or this page (another
+  // tab or app, Back, a reload, a link) ends the round at once, unjudged. XENIO keeps the round and refuses hints, the solution, Ask,
+  // fixes and the visualizer while it runs, so nothing can be reached another way either.
   const [interview, setInterview] = useState(false);
-  const [asking, setAsking] = useState(first.kind === "test" && first.status === "open");
-  const [away, setAway] = useState(0);
-  const [ivFrom, setIvFrom] = useState(0);
+  const live = useRef(false);  // the round is on (a ref: the listeners and the unmount see it at once)
+  const [asking, setAsking] = useState(first.kind === "test" && first.status === "open" && !first.interview);
+  const [ivBase, setIvBase] = useState<{ elapsed: number; at: number } | null>(null);
+  const [ivResult, setIvResult] = useState<DsaInterviewResult | null>(null);
+  const [ended, setEnded] = useState<{ why: string; seconds: number } | null>(null);
+  const [ending, setEnding] = useState(false);
+  const [withMock, setWithMock] = useState(false);  // the rules dialog's choice: a talking mock interviewer
+  const [mockRound, setMockRound] = useState(false);  // this round has one (its scorecard shows when it ends)
+  const [judgedAt, setJudgedAt] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const quiet = useRef(0);  // until then, full screen coming or going is XENIO's own doing or macOS animating it: not leaving
   const [full, setFull] = useState(false);
   const [moving, setMoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const limit = (p.interview_minutes ?? 35) * 60;
-  const ivLeft = interview ? limit - (s.elapsed - ivFrom) : null;
+  // a re-solve: written again from a blank editor, nothing of the old solve in sight
+  const resolving = Boolean(p.resolve?.active);
+  const locked = interview || contest;  // a contest locks it the same way (its page runs the clock and the rules)
+  const guarded = locked || resolving;
+  const [givingUp, setGivingUp] = useState(false);
+  const [rsNote, setRsNote] = useState<string | null>(null);
+  const limit = p.interview?.limit ?? (p.interview_minutes ?? 35) * 60;
+  const ivLeft = interview && ivBase ? limit - (ivBase.elapsed + Math.floor((now - ivBase.at) / 1000)) : null;
   const countdown = timer ? timer * 60 - (s.elapsed - timerFrom) : null;
+  const pane = locked ? "desc" : guarded && (left === "hints" || left === "solution" || left === "ask") ? "desc" : left;
 
   useEffect(() => { if (s.busy === "run" || s.busy === "submit") setTab("result"); }, [s.busy]);
+  useEffect(() => { if (s.checked) setJudgedAt((n) => n + 1); }, [s.checked]);
+  // a verdict (runtime, complexity, XP, explain it back) needs room: the console grows to it once; the button or the divider puts it back
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (s.checked) rows.set((v) => Math.min(v, 34)); }, [s.checked]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !(e.target instanceof HTMLTextAreaElement && e.target.getAttribute("aria-label") === "Your code")) {
@@ -812,37 +876,165 @@ function Workspace({ first }: { first: DsaProblem }) {
     return () => window.removeEventListener("keydown", onKey);
   });
   useEffect(() => {
+    if (!interview) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [interview]);
+
+  const leaveFull = () => {
+    if (document.fullscreenElement) { quiet.current = Date.now() + 2500; void document.exitFullscreen().catch(() => undefined); }
+    setFull(false);
+  };
+  const session = useRef(s);
+  session.current = s;  // the latest session, without making terminate (and the listeners below) new on every render
+  /** the round is over, unjudged: told to XENIO first, then said on screen. Once only. */
+  const terminate = useCallback((reason: "window" | "fullscreen" | "page" | "ended", wait = true) => {
+    if (!live.current) return;
+    live.current = false;
+    const call = app.api.changeLearning({ action: "dsa_interview", id: p.id, op: "terminate", reason }) as unknown as Promise<{ problem: DsaProblem }>;
+    if (!wait) {  // the page is going away: the next one this problem opens says why
+      try { sessionStorage.setItem("xenio-iv-left", String(p.id)); } catch { /* storage off: XENIO still has the record */ }
+      void call.catch(() => undefined);
+      return;
+    }
+    setInterview(false); setIvBase(null);
+    if (document.fullscreenElement) { quiet.current = Date.now() + 2500; void document.exitFullscreen().catch(() => undefined); }
+    setFull(false);
+    const words = { window: "you left the interview window", fullscreen: "you left full screen", page: "you left the interview page", ended: "you ended the interview" };
+    setEnded({ why: words[reason], seconds: 0 });
+    call.then((out) => { session.current.adopt(out.problem); if (out.problem.interview_ended) setEnded({ why: out.problem.interview_ended.why, seconds: out.problem.interview_ended.seconds }); })
+      .catch((e: Error) => setError(e.message));
+  }, [app, p.id]);
+  // a round still on when this page opened was left: a reload, Back, or another page in between. It ends here.
+  useEffect(() => {
+    let left: string | null = null;
+    try { left = sessionStorage.getItem("xenio-iv-left"); sessionStorage.removeItem("xenio-iv-left"); } catch { /* storage off */ }
+    if (first.interview) { live.current = true; terminate("page"); return; }
+    // ended as the last page went away (a reload, Back, a link): said here, once
+    if (left === String(first.id) && first.interview_ended) setEnded({ why: first.interview_ended.why, seconds: first.interview_ended.seconds });
+  }, []);  // eslint-disable-line react-hooks/exhaustive-deps -- once, for the round this page found
+  // and leaving this page now (a link, Back, closing it) ends it too
+  useEffect(() => () => terminate("page", false), [terminate]);
+  useEffect(() => {
+    if (!interview) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };  // a reload or close asks first: it ends the round
+    const gone = () => terminate("page", false);  // the page really is going (fires before it is hidden, so it is not "the window")
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", gone);
+    return () => { window.removeEventListener("beforeunload", warn); window.removeEventListener("pagehide", gone); };
+  }, [interview, terminate]);
+  useEffect(() => {
     const onFull = () => {
       const on = document.fullscreenElement === root.current;
-      setFull(on);
-      if (!on && interview && open) setAway((n) => n + 1);  // leaving full screen during an interview counts as leaving
+      setFull(on || live.current);
+      const ours = Date.now() < quiet.current;
+      quiet.current = Date.now() + 2500;  // the blur and focus macOS fires while it animates full screen are not leaving
+      if (!on && live.current && !ours) terminate("fullscreen");
     };
     document.addEventListener("fullscreenchange", onFull);
     return () => document.removeEventListener("fullscreenchange", onFull);
-  }, [interview, open]);
+  }, [terminate]);
   useEffect(() => {
-    if (!interview || !open) return;
-    const onHide = () => { if (document.visibilityState === "hidden") setAway((n) => n + 1); };
-    let blurredAt = 0;
-    const onBlur = () => { blurredAt = Date.now(); };
-    const onFocus = () => { if (blurredAt && Date.now() - blurredAt > 1500 && document.visibilityState === "visible") setAway((n) => n + 1); blurredAt = 0; };
-    document.addEventListener("visibilitychange", onHide);
+    if (!interview) return;
+    // another tab (the page hidden) ends it at once; another app in front (a blur, the page still showing) when it lasts 1.5 s
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onVisible = () => { if (document.visibilityState === "hidden" && Date.now() >= quiet.current) terminate("window"); };
+    const onBlur = () => { clearTimeout(timer); timer = setTimeout(() => { if (!document.hasFocus() && Date.now() >= quiet.current) terminate("window"); }, 1500); };
+    const onFocus = () => clearTimeout(timer);
+    document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
-    return () => { document.removeEventListener("visibilitychange", onHide); window.removeEventListener("blur", onBlur); window.removeEventListener("focus", onFocus); };
-  }, [interview, open]);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("blur", onBlur); window.removeEventListener("focus", onFocus); };
+  }, [interview, terminate]);
 
-  const toggleFull = async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await root.current?.requestFullscreen?.();
-    } catch { setFull((f) => !f); }  // no Fullscreen API here: fill the window instead
+  useEffect(() => {
+    if (!interview) return;
+    // no way out but Submit or End interview (2026-12-11: "make sure escape isnt possible"):
+    // - Escape, Back and reload keys do nothing on this page;
+    // - in full screen, Chrome's Keyboard Lock keeps Escape too (where a browser has no Keyboard Lock, leaving full screen ends the round);
+    // - the Back button stays here: a guard entry in the history is put back each time it is used.
+    const keys = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (e.key === "Escape" || (mod && ["[", "]", "r", "R", "l", "L"].includes(e.key)) || (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) || e.key === "F5" || e.key === "BrowserBack") {
+        e.preventDefault(); e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", keys, true);
+    const lock = (navigator as Navigator & { keyboard?: { lock?: (k?: string[]) => Promise<void>; unlock?: () => void } }).keyboard;
+    void lock?.lock?.(["Escape"]).catch(() => undefined);
+    history.pushState({ xenioInterview: true }, "", window.location.href);
+    const stay = () => history.pushState({ xenioInterview: true }, "", window.location.href);
+    window.addEventListener("popstate", stay);
+    return () => { window.removeEventListener("keydown", keys, true); window.removeEventListener("popstate", stay); lock?.unlock?.(); };
+  }, [interview]);
+
+  /** full screen if this page may have it, else the workspace fills the window (an app's web view often has no Fullscreen API) */
+  const enterFull = () => {
+    const el = root.current;
+    if (el && typeof el.requestFullscreen === "function" && document.fullscreenEnabled !== false) {
+      quiet.current = Date.now() + 2500;  // only real full screen animates (and blurs the window while it does)
+      el.requestFullscreen().catch(() => setFull(true));
+    } else setFull(true);
   };
+  const toggleFull = () => { if (document.fullscreenElement || full) leaveFull(); else enterFull(); };
   const startInterview = async () => {
-    setAsking(false); setInterview(true); setIvFrom(s.elapsed); setAway(0); setLeft("desc");
-    try { if (!document.fullscreenElement) await root.current?.requestFullscreen?.(); } catch { setFull(true); }
+    setAsking(false); setLeft("desc"); setIvResult(null); setEnded(null); setError(null);
+    if (withMock) void unlockAudio();  // inside the click: the interviewer's voice may play later
+    // REAL full screen first, or no round (2026-12-11: "make sure im in full screen mode only"): asked for at once, while the click
+    // still counts as the learner's own; the window merely filled is not full screen
+    const el = root.current;
+    if (!document.fullscreenElement) {
+      quiet.current = Date.now() + 2500;  // full screen animating in (and blurring the window while it does) is not leaving
+      const ok = el && typeof el.requestFullscreen === "function" && document.fullscreenEnabled !== false
+        ? await el.requestFullscreen().then(() => true, () => false) : false;
+      if (!ok || !document.fullscreenElement) {
+        setFull(false);
+        setError("An interview round runs in full screen only, and full screen could not be turned on here. In the XENIO app, restart it after "
+          + "this update; in a browser, allow full screen for this page. Then start the round again.");
+        return;
+      }
+      quiet.current = Date.now() + 2500;
+    }
+    try {
+      const out = await app.api.changeLearning({ action: "dsa_interview", id: p.id, op: "start" }) as unknown as { problem: DsaProblem };
+      s.adopt(out.problem);
+      const iv = out.problem.interview;
+      setIvBase({ elapsed: iv?.elapsed ?? 0, at: Date.now() }); setNow(Date.now());
+      live.current = true; setInterview(true); setFull(true); setMockRound(withMock);
+    } catch (e) { setError((e as Error).message); leaveFull(); }
   };
-  const doSubmit = () => s.submit(interview ? { mode: "interview", away } : {});
+  const endInterview = () => { setEnding(false); terminate("ended"); };
+  // the round ends when every test passes: how it went, out of full screen
+  const judgedNow = s.checked;
+  useEffect(() => {
+    if (judgedNow?.interview && judgedNow.all_passed) {
+      live.current = false;
+      setIvResult(judgedNow.interview); setInterview(false); setIvBase(null);
+      if (document.fullscreenElement) { quiet.current = Date.now() + 2500; void document.exitFullscreen().catch(() => undefined); }
+      setFull(false);
+    }
+    const r = judgedNow?.resolved;
+    if (r && r.result !== "failed") {
+      setRsNote(r.result === "passed" ? (r.mastered ? "Re-solved from memory, for the last time: this one is yours." : `Re-solved from memory. It comes back in ${r.days} day${r.days === 1 ? "" : "s"} (${r.stage} of ${r.total} done).`)
+        : r.result === "passed_after_fail" ? "Passed, after a miss: it comes back tomorrow, to make it stick." : null);
+    }
+  }, [judgedNow]);
+  const doSubmit = () => s.submit(interview ? { mode: "interview" } : {});
+  const startResolve = async () => {
+    setError(null); setRsNote(null);
+    try {
+      const out = await app.api.changeLearning({ action: "dsa_resolve_start", id: p.id }) as unknown as { problem: DsaProblem };
+      s.adopt(out.problem, true); setLeft("desc");
+    } catch (e) { setError((e as Error).message); }
+  };
+  const giveUp = async () => {
+    setGivingUp(false); setError(null);
+    try {
+      const out = await app.api.changeLearning({ action: "dsa_resolve_end", id: p.id }) as unknown as { problem: DsaProblem };
+      s.adopt(out.problem, true);
+      setRsNote("Given up: your old solution is back in the editor, and the problem comes back tomorrow.");
+    } catch (e) { setError((e as Error).message); }
+  };
 
   // Previous and Next: through the list this problem was opened from
   const queue = readQueue();
@@ -861,12 +1053,12 @@ function Workspace({ first }: { first: DsaProblem }) {
   };
 
   return (
-    <div className={`px-ws ${full ? "is-full" : ""} ${interview ? "is-interview" : ""}`} ref={root}>
+    <div className={`px-ws ${full || locked ? "is-full" : ""} ${locked ? "is-interview" : ""}`} ref={root}>
       <div className="px-ws__bar">
         <div className="px-ws__nav">
-          <a className="px-ws__back" href={href("practice")} title="Problem list"><ListChecks size={15} aria-hidden="true" /> <span className="px-hide-sm">Problems</span></a>
-          <button type="button" className="px-icon" disabled={!prev || moving !== null || interview} onClick={() => void move(prev)} aria-label="Previous problem" title={prev ? `Previous: ${prev.title}` : "No previous problem in this list"}><ChevronLeft size={16} aria-hidden="true" /></button>
-          <button type="button" className="px-icon" disabled={!next || moving !== null || interview} onClick={() => void move(next)} aria-label="Next problem" title={next ? `Next: ${next.title}` : "No next problem in this list"}><ChevronRight size={16} aria-hidden="true" /></button>
+          {!locked && <a className="px-ws__back" href={href("practice")} title="Problem list"><ListChecks size={15} aria-hidden="true" /> <span className="px-hide-sm">Problems</span></a>}
+          {!locked && <><button type="button" className="px-icon" disabled={!prev || moving !== null} onClick={() => void move(prev)} aria-label="Previous problem" title={prev ? `Previous: ${prev.title}` : "No previous problem in this list"}><ChevronLeft size={16} aria-hidden="true" /></button>
+          <button type="button" className="px-icon" disabled={!next || moving !== null} onClick={() => void move(next)} aria-label="Next problem" title={next ? `Next: ${next.title}` : "No next problem in this list"}><ChevronRight size={16} aria-hidden="true" /></button></>}
           <span className="px-ws__name">{p.title}</span>
         </div>
         <div className="px-ws__run">
@@ -878,7 +1070,7 @@ function Workspace({ first }: { first: DsaProblem }) {
           </button>
         </div>
         <div className="px-ws__tools">
-          {interview ? (
+          {contest ? null : interview ? (
             <span className={`px-clock px-clock--iv ${ivLeft !== null && ivLeft <= 0 ? "is-over" : ivLeft !== null && ivLeft < 300 ? "is-low" : ""}`} role="timer" aria-label="Interview time left">
               <Timer size={14} aria-hidden="true" /> {ivLeft !== null && ivLeft > 0 ? clock(ivLeft) : "Time's up"}
             </span>
@@ -896,35 +1088,58 @@ function Workspace({ first }: { first: DsaProblem }) {
                 onChange={(e) => { setTimer(Number(e.target.value)); setTimerFrom(s.elapsed); setShowClock(true); }}>
                 {TIMERS.map((m) => <option key={m} value={m}>{m ? `${m} min timer` : "No timer"}</option>)}
               </select>
-              {open && <button type="button" className="px-btn px-btn--iv" onClick={() => setAsking(true)} title="Interview mode: timed, full screen, no hints"><Briefcase size={14} aria-hidden="true" /> <span className="px-hide-sm">Interview</span></button>}
+              {p.status === "solved" && !resolving && (
+                <button type="button" className="px-btn px-btn--iv" onClick={() => void startResolve()} title="Write it again from a blank editor: no hints, no solution">
+                  <RotateCcw size={14} aria-hidden="true" /> <span className="px-hide-sm">Re-solve{p.resolve?.is_due ? " (due)" : ""}</span></button>
+              )}
+              {(open || resolving) && <button type="button" className="px-btn px-btn--iv" onClick={() => setAsking(true)} title="Interview mode: timed, full screen, no hints"><Briefcase size={14} aria-hidden="true" /> <span className="px-hide-sm">Interview</span></button>}
             </>
           )}
-          <button type="button" className="px-icon" onClick={() => void toggleFull()} aria-label={full ? "Leave full screen" : "Full screen"} title={full ? "Leave full screen" : "Full screen"}>
-            {full ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
-          </button>
+          {!locked && (
+            <button type="button" className="px-icon" onClick={toggleFull} aria-label={full ? "Leave full screen" : "Full screen"} title={full ? "Leave full screen" : "Full screen"}>
+              {full ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+            </button>
+          )}
         </div>
       </div>
-      {interview && open && (
-        <p className={`px-iv-bar ${away > 2 ? "is-bad" : away ? "is-warn" : ""}`} role="status">
-          <ShieldAlert size={14} aria-hidden="true" /> Interview mode · no hints, no solution, no chat ·
-          {away === 0 ? " stay in this window" : ` left the window ${away} time${away === 1 ? "" : "s"}${away > 2 ? ": this solve will not count" : " (more than 2 and the solve does not count)"}`}
-          {ivLeft !== null && ivLeft <= 0 && " · time is up: a solve still counts, without the interview bonus"}
-        </p>
+      {interview && (
+        <div className="px-iv-bar is-bad" role="status">
+          <ShieldAlert size={14} aria-hidden="true" />
+          <span>Strict interview · only the question, your code, Run and Submit · leaving full screen, this window or this page ends the round
+            {ivLeft !== null && ivLeft <= 0 && " · time is up: finish it anyway, it just is not in time"}</span>
+          <span className="px-iv-bar__gap" />
+          <button type="button" className="px-iv-bar__btn" onClick={() => setEnding(true)}>End interview</button>
+        </div>
+      )}
+      {interview && mockRound && <Interviewer problemId={p.id} code={s.code} verdict={s.checked?.verdict ?? null} judgedAt={judgedAt} left={ivLeft} limit={(p.interview_minutes ?? 35) * 60} />}
+      {resolving && p.resolve && (
+        <div className="px-iv-bar px-rs-bar" role="status">
+          <RotateCcw size={14} aria-hidden="true" />
+          <span>Re-solve {Math.min(p.resolve.stage + 1, p.resolve.total)} of {p.resolve.total}, from memory · hints, solution and Ask are off ·
+            {p.resolve.failed ? ` ${p.resolve.failed} miss${p.resolve.failed === 1 ? "" : "es"} so far: passing now brings it back tomorrow` : " pass it first try and it moves to the next gap"}</span>
+          <span className="px-iv-bar__gap" />
+          <button type="button" className="px-iv-bar__btn" onClick={() => setGivingUp(true)}>Give up</button>
+        </div>
+      )}
+      {rsNote && !resolving && (
+        <div className="px-iv-bar px-rs-bar" role="status"><CalendarClock size={14} aria-hidden="true" /><span>{rsNote}</span><span className="px-iv-bar__gap" />
+          <button type="button" className="px-iv-bar__btn" onClick={() => setRsNote(null)} aria-label="Dismiss"><X size={13} aria-hidden="true" /></button></div>
       )}
 
       <div className="px-ws__split" ref={cols.box} style={{ gridTemplateColumns: `${cols.value}% 6px minmax(0, 1fr)` }}>
         <section className="px-pane" aria-label="The problem">
           <div className="px-pane__tabs" role="tablist" aria-label="About the problem">
-            <button type="button" role="tab" aria-selected={left === "desc"} className={left === "desc" ? "is-on" : ""} onClick={() => setLeft("desc")}><FileText size={14} aria-hidden="true" /> Description</button>
-            {!interview && <button type="button" role="tab" aria-selected={left === "hints"} className={left === "hints" ? "is-on" : ""} onClick={() => setLeft("hints")}><Lightbulb size={14} aria-hidden="true" /> Hints{p.hints.length ? ` · ${p.hints.length}` : ""}</button>}
-            {!interview && <button type="button" role="tab" aria-selected={left === "solution"} className={left === "solution" ? "is-on" : ""} onClick={() => setLeft("solution")}>{s.over ? <Eye size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />} Solution</button>}
-            <button type="button" role="tab" aria-selected={left === "subs"} className={left === "subs" ? "is-on" : ""} onClick={() => setLeft("subs")}><History size={14} aria-hidden="true" /> Submissions{p.submissions?.length ? ` · ${p.submissions.length}` : ""}</button>
-            {!interview && <button type="button" role="tab" aria-selected={left === "ask"} className={`px-tab--ask ${left === "ask" ? "is-on" : ""}`} onClick={() => setLeft("ask")}><Sparkles size={14} aria-hidden="true" /> Ask XENIO</button>}
+            <button type="button" role="tab" aria-selected={pane === "desc"} className={pane === "desc" ? "is-on" : ""} onClick={() => setLeft("desc")}><FileText size={14} aria-hidden="true" /> Description</button>
+            {!guarded && <button type="button" role="tab" aria-selected={left === "hints"} className={left === "hints" ? "is-on" : ""} onClick={() => setLeft("hints")}><Lightbulb size={14} aria-hidden="true" /> Hints{p.hints.length ? ` · ${p.hints.length}` : ""}</button>}
+            {!guarded && <button type="button" role="tab" aria-selected={left === "solution"} className={left === "solution" ? "is-on" : ""} onClick={() => setLeft("solution")}>{s.over ? <Eye size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />} Solution</button>}
+            {!locked && <button type="button" role="tab" aria-selected={left === "subs"} className={left === "subs" ? "is-on" : ""} onClick={() => setLeft("subs")}><History size={14} aria-hidden="true" /> Submissions{p.submissions?.length ? ` · ${p.submissions.length}` : ""}</button>}
+            {!locked && s.functionStyle && <button type="button" role="tab" aria-selected={pane === "steps"} className={pane === "steps" ? "is-on" : ""} onClick={() => setLeft("steps")} title="Watch your code run, line by line (Python)"><Footprints size={14} aria-hidden="true" /> Visualize</button>}
+            {!guarded && <button type="button" role="tab" aria-selected={left === "ask"} className={`px-tab--ask ${left === "ask" ? "is-on" : ""}`} onClick={() => setLeft("ask")}><Sparkles size={14} aria-hidden="true" /> Ask XENIO</button>}
           </div>
           <div className="px-pane__body">
-            {left === "desc" || (left === "ask" && interview) ? <><Description s={s} />{!s.checked && <Explain s={s} />}</> : left === "hints" ? <Hints s={s} />
-              : left === "solution" ? <Solution s={s} walk={() => { setLeft("ask"); void s.ask("Break this problem down for me step by step, and compare it with my code."); }} />
-              : left === "ask" ? <Ask s={s} /> : <Submissions s={s} />}
+            {pane === "desc" ? <><Description s={s} />{!s.checked && !resolving && !locked && <Explain s={s} />}</> : pane === "hints" ? <Hints s={s} />
+              : pane === "solution" ? <Solution s={s} walk={() => { setLeft("ask"); void s.ask("Break this problem down for me step by step, and compare it with my code."); }} />
+              : pane === "ask" ? <Ask s={s} /> : pane === "steps" ? <StepThrough s={s} /> : <Submissions s={s} />}
           </div>
         </section>
         <div className="px-gutter px-gutter--x" role="separator" aria-orientation="vertical" aria-label="Resize" onPointerDown={cols.onPointerDown} />
@@ -937,11 +1152,11 @@ function Workspace({ first }: { first: DsaProblem }) {
                 {Object.entries(p.languages).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
               <span className="meta px-code__name">main.{FILE_EXT[s.language] ?? "txt"}</span>
-              {!interview && s.functionStyle && <button type="button" className="px-fixbtn" disabled={s.busy !== null || !s.code.trim()} onClick={() => { setLeft("ask"); void s.fixCode(); }}
+              {!guarded && s.functionStyle && <button type="button" className="px-fixbtn" disabled={s.busy !== null || !s.code.trim()} onClick={() => { setLeft("ask"); void s.fixCode(); }}
                 title="XENIO fixes small mistakes (typos, brackets, off-by-one) and writes the fix into your code"><WandSparkles size={13} aria-hidden="true" /> Fix small mistakes</button>}
-              {s.functionStyle && <button type="button" className="px-icon" disabled={s.busy !== null || !s.code.trim()} onClick={() => void s.formatCode()}
+              {s.functionStyle && !locked && <button type="button" className="px-icon" disabled={s.busy !== null || !s.code.trim()} onClick={() => void s.formatCode()}
                 title="Format my code neatly (no model, nothing is run)" aria-label="Format my code"><Braces size={14} aria-hidden="true" /></button>}
-              {s.canUndo && <button type="button" className="px-icon" onClick={s.undoFix} title="Undo XENIO's fix" aria-label="Undo XENIO's fix"><Undo2 size={14} aria-hidden="true" /></button>}
+              {s.canUndo && !locked && <button type="button" className="px-icon" onClick={s.undoFix} title="Undo XENIO's fix" aria-label="Undo XENIO's fix"><Undo2 size={14} aria-hidden="true" /></button>}
               <button type="button" className="px-icon" onClick={s.reset} title="Back to the starter code" aria-label="Reset the code"><RotateCcw size={14} aria-hidden="true" /></button>
             </div>
             <div className="term px-editor">
@@ -960,7 +1175,7 @@ function Workspace({ first }: { first: DsaProblem }) {
             </p>
           </section>
           <div className="px-gutter px-gutter--y" role="separator" aria-orientation="horizontal" aria-label="Resize" onPointerDown={rows.onPointerDown} />
-          <section className="px-pane" aria-label="Console"><Console s={s} tab={tab} setTab={setTab} /></section>
+          <section className="px-pane" aria-label="Console"><Console s={s} tab={tab} setTab={setTab} size={{ big: rows.value <= CONSOLE_BIG, toggle: () => rows.set(rows.value <= CONSOLE_BIG ? 64 : 34) }} /></section>
         </div>
       </div>
       {(s.error || error) && <div className="px-toast"><ErrorNote message={(s.error || error)!} /></div>}
@@ -971,16 +1186,57 @@ function Workspace({ first }: { first: DsaProblem }) {
             <h2 id="px-iv-h" className="dialog__title"><Briefcase size={18} aria-hidden="true" /> {p.kind === "test" ? "Weekly test: interview rules" : "Interview mode"}</h2>
             <ul className="px-iv-rules">
               <li><Timer size={14} aria-hidden="true" /> {p.interview_minutes ?? 35} minutes for a {p.level} problem, like a real round.</li>
-              <li><Maximize2 size={14} aria-hidden="true" /> Full screen. Leaving it, or this window, is counted: more than twice and the solve does not count.</li>
-              <li><Lock size={14} aria-hidden="true" /> Hints and the solution are hidden. Going to chat means leaving this page, which counts.</li>
-              <li><Sparkles size={14} aria-hidden="true" /> Solved in time without leaving: ×1.25 XP and the Interview passed achievement.</li>
+              <li><Lock size={14} aria-hidden="true" /> Only the question, your code, Run and Submit. No hints, solution, chat, visualizer, other problems or going back.</li>
+              <li><ShieldAlert size={14} aria-hidden="true" /> Strict: leaving full screen, switching to another tab or app, or leaving this page (Back, reload, a link) ends the round at once. It does not count.</li>
+              <li><Clock size={14} aria-hidden="true" /> The clock starts now, whatever time you spent on it before. Esc and Back do nothing; End interview stops it yourself.</li>
+              <li><Sparkles size={14} aria-hidden="true" /> {!open ? "Already solved: a practice round, timed and judged, no XP." : p.hints.length ? "Solved in time: the Interview passed achievement. You used a hint on this problem, so no ×1.25 bonus." : "Solved in time: ×1.25 XP and the Interview passed achievement."}</li>
             </ul>
+            <label className="choice px-iv-mock"><input type="checkbox" checked={withMock} onChange={(e) => {
+              const on = e.target.checked;
+              setWithMock(on);
+              if (on) void microphoneReady().then((why) => { if (why) { setWithMock(false); setError(why); } });
+            }} /> With a talking interviewer: XENIO asks you to explain your approach out loud, asks follow-ups (never the answer), and gives you a scorecard at the end</label>
             <div className="dialog__actions">
               <button type="button" className="btn btn--secondary" onClick={() => setAsking(false)}>{p.kind === "test" ? "Practise normally" : "Cancel"}</button>
               <button type="button" className="btn btn--primary" autoFocus onClick={() => void startInterview()}>Start the interview</button>
             </div>
           </div>
         </div>
+      )}
+      {ivResult && (
+        <div className="scrim" onClick={() => setIvResult(null)}>
+          <div className="dialog px-iv-dialog" role="dialog" aria-modal="true" aria-labelledby="px-ivr-h" onClick={(e) => e.stopPropagation()}>
+            <h2 id="px-ivr-h" className="dialog__title"><Briefcase size={18} aria-hidden="true" />
+              {!ivResult.passed ? " Solved, but the round does not count" : ivResult.in_time ? " Interview passed" : " Solved, over the time"}</h2>
+            <ul className="px-iv-rules">
+              <li><Timer size={14} aria-hidden="true" /> {clock(ivResult.seconds)} of {clock(ivResult.limit)}{ivResult.seconds <= ivResult.limit ? " · in time" : " · over time"}</li>
+              <li><ShieldAlert size={14} aria-hidden="true" /> Stayed in the round to the end</li>
+              {ivResult.hinted && <li><Lightbulb size={14} aria-hidden="true" /> A hint was used on this problem: no interview pass</li>}
+              <li><Sparkles size={14} aria-hidden="true" /> {judgedNow?.flags.length ? `Not counted: ${judgedNow.why}.` : judgedNow?.solved_now ? `${judgedNow.points} XP${judgedNow.interview_bonus ? ", with the ×1.25 interview bonus" : ""}.` : "Solved before: a practice round, no XP."}</li>
+            </ul>
+            {mockRound && <MockScorecard problemId={p.id} />}
+            <div className="dialog__actions"><button type="button" className="btn btn--primary" autoFocus onClick={() => { setIvResult(null); setMockRound(false); }}>Done</button></div>
+          </div>
+        </div>
+      )}
+      {ending && (
+        <ConfirmDialog title="End the interview?" confirmLabel="End it" onCancel={() => setEnding(false)} onConfirm={endInterview}
+          body="The round stops here and does not count. Your code stays, and you can keep practising or start a new round." />
+      )}
+      {ended && (
+        <div className="scrim" onClick={() => setEnded(null)}>
+          <div className="dialog px-iv-dialog" role="dialog" aria-modal="true" aria-labelledby="px-ive-h" onClick={(e) => e.stopPropagation()}>
+            <h2 id="px-ive-h" className="dialog__title"><ShieldAlert size={18} aria-hidden="true" /> Interview terminated</h2>
+            <p>The round ended because {ended.why}{ended.seconds ? `, after ${clock(ended.seconds)}` : ""}. It does not count.</p>
+            <p className="meta">Your code is kept. Keep practising, or start a new round: it has to be done in one sitting, in full screen.</p>
+            {mockRound && <MockScorecard problemId={p.id} />}
+            <div className="dialog__actions"><button type="button" className="btn btn--primary" autoFocus onClick={() => { setEnded(null); setMockRound(false); }}>OK</button></div>
+          </div>
+        </div>
+      )}
+      {givingUp && (
+        <ConfirmDialog title="Give up this re-solve?" confirmLabel="Give up" onCancel={() => setGivingUp(false)} onConfirm={() => void giveUp()}
+          body="Your old solution comes back into the editor, and the problem comes back tomorrow to try again." />
       )}
       {s.confirming && (
         <ConfirmDialog title="Show the solution?" confirmLabel="Show it" onCancel={() => s.setConfirming(false)}
@@ -1006,7 +1262,24 @@ function OneProblem({ id }: { id: number }) {
   return <Workspace key={problem.id} first={problem} />;
 }
 
+/** One problem of a contest: the workspace locked like an interview round (the contest page runs the clock and the rules). */
+export function ContestProblem({ id }: { id: number }) {
+  const { app } = useApp();
+  const [problem, setProblem] = useState<DsaProblem | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setProblem(null); setError(null);
+    app.api.dsaProblem(id).then((p) => { if (live) setProblem(p); }, (e: Error) => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [app, id]);
+  if (error) return <ErrorNote message={error} />;
+  if (!problem) return <Loading what="the problem" />;
+  return <Workspace key={problem.id} first={problem} contest />;
+}
+
 export function PracticePage({ param }: { param: string | null }) {
+  if (param === "contest") return <ContestPage />;
   const id = param && /^\d{1,9}$/.test(param) ? Number(param) : null;
   return id ? <OneProblem id={id} /> : <ProblemList />;
 }

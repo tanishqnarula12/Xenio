@@ -62,6 +62,10 @@ log = logging.getLogger("xenio.voice")
 
 MSG_STT_FAILED = "Sorry, I didn't catch that."
 MSG_NO_VOICE_FOR_LANGUAGE = "I can't speak German with my voice, so my answer is on your screen."
+MSG_NOT_OWNER = "Access denied. That isn't my owner's voice."  # the owner asked for these words (2026-12-11)
+MSG_ACCESS_DENIED = "Access denied."  # a stranger heard without the wake word: short, then the conversation ends
+MSG_TOO_SHORT_TO_TELL = "Say that a little longer, so I can tell it's you."
+MSG_VOICE_UNCHECKED = "I couldn't check your voice just now, so please type that instead."
 
 # Appended to spoken requests so Hermes answers like a voice assistant, not a document.
 VOICE_CONTEXT = (
@@ -121,6 +125,7 @@ class VoiceAssistant:
         # A meeting is being captured (app/meetings): "Xenio, ..." is the meeting's private command, transcribed with
         # the meeting, and nothing is spoken out loud on its own (on speakers the microphone would carry it into the call)
         self.meeting_hold = False
+        self.voice_id = None  # Voice ID (app/voice/voiceid.py): when on, only the owner's voice is acted on
         self.out = out
         self._read_line = read_line  # push-to-talk: async callable(prompt) -> str | None
         self._state = State.IDLE
@@ -138,6 +143,11 @@ class VoiceAssistant:
         self._last_speech_s = 0.0  # seconds of speech the voice detector heard in the last recording
         self._recent_levels: collections.deque[float] = collections.deque(maxlen=20)
         self._idle_frames: collections.deque[np.ndarray] = collections.deque(maxlen=6)
+        # Voice ID (2026-12-11): the wake phrase itself is the owner's voice too. The last 1.6 s before the detector fires
+        # hold "Hey XENIO"; they are checked together with the request, so a short request ("what's up") can still be told.
+        self._wake_tail: collections.deque[np.ndarray] = collections.deque(maxlen=20)
+        self._pending_wake: tuple[np.ndarray, float] | None = None  # (audio, seconds of speech), until a request uses it
+        self._denied_follow_up = False  # the last refusal was a stranger heard without the wake word
         self._vocabulary: collections.deque[str] = collections.deque(maxlen=12)  # recent file/folder names
         self._threshold: float | None = settings.voice.speech_threshold
         # Barge-in: a recorder started the instant the user interrupted, the echo-aware talk-over
@@ -220,6 +230,7 @@ class VoiceAssistant:
         if self._state is State.IDLE:
             self._track_level(rms(frame))
             self._idle_frames.append(frame)
+            self._wake_tail.append(frame)
             if self._wake is not None and not self.meeting_hold and self._wake.process(frame):
                 # Capture from the very next frame: words said right after the wake phrase count.
                 if self.settings.voice.speech_threshold is None:
@@ -232,10 +243,23 @@ class VoiceAssistant:
                 # The detector fires ~0.3 s after the phrase ends; the command may already have begun.
                 self._wake_recorder.seed(list(self._idle_frames)[-4:])
                 self._idle_frames.clear()
+                self._keep_wake_phrase()
                 self._wake_event.set()
         elif self._state in (State.THINKING, State.SPEAKING) and self.settings.voice.barge_in and not self.interrupted:
             self._busy_frames.append(frame)
             self._listen_for_interrupt(frame)
+
+    def _keep_wake_phrase(self) -> None:
+        """The wake phrase's own audio, for Voice ID: the frames before the last four (those are seeded into the
+        recording already), with how many of them were speech (louder than the speech threshold's half)."""
+        frames = list(self._wake_tail)[:-4]
+        self._wake_tail.clear()
+        if not frames:
+            self._pending_wake = None
+            return
+        floor = max(self._noise_floor * 2.0, (self._threshold or 100.0) * 0.5)
+        speech = sum(len(f) for f in frames if rms(f) >= floor) / SAMPLE_RATE
+        self._pending_wake = (np.concatenate(frames), speech)
 
     def _warm_up(self) -> None:
         """Speech recognition is needed in a second, the voice a few seconds later: connect to both now."""
@@ -464,13 +488,22 @@ class VoiceAssistant:
         ``follow_up``: heard without the wake word, so sounds that are not words are ignored silently."""
         self.interrupted = False
         self.set_state(State.TRANSCRIBING)
+        wake = self._pending_wake  # "Hey XENIO" just before: checked together with these words
+        whose = self.check_voice(audio, lead=wake)  # alongside speech recognition: about 0.4 s, mostly hidden behind it
         try:
             heard = await self.transcribe_utterance(audio)
         except STTError as exc:
+            if whose is not None:
+                whose.cancel()
             event(log, "STT failed", logging.ERROR, error=str(exc))
             self.set_state(State.SPEAKING)
             await self.say(MSG_STT_FAILED)
             return True
+        only_wake = any(ch.isalnum() for ch in heard) and not strip_wake_words(heard, self.settings.name)
+        if not only_wake:
+            self._pending_wake = None  # used: a later request is checked on its own words
+        if whose is not None and not await self._owner_said(whose, heard, follow_up, only_wake=only_wake):
+            return not self._denied_follow_up  # a stranger without the wake word: denied, and XENIO stops listening
         seconds = len(audio) / SAMPLE_RATE
         if follow_up and self._last_speech_s > 0 and too_many_words(heard, self._last_speech_s):
             # Without the wake word a recording has to sound like the words: measured, 0.72 s of quiet sound
@@ -484,6 +517,49 @@ class VoiceAssistant:
                 await self._say_quick(MSG_STT_FAILED)
             return True
         return await self.handle_heard(heard, follow_up=follow_up)
+
+    def check_voice(self, audio: np.ndarray, lead: tuple[np.ndarray, float] | None = None) -> asyncio.Future | None:
+        """Voice ID's check of a recording, started now (None while Voice ID is off). ``lead``: the wake phrase said just
+        before (audio, seconds of speech), checked as one clip with the request: the same speaker, more voice to tell by."""
+        vid = self.voice_id
+        if vid is None or not vid.active or audio is None:
+            return None
+        seconds = self._speech_seconds(audio)
+        if lead is not None:
+            audio, seconds = np.concatenate([lead[0], audio]), seconds + lead[1]
+        return asyncio.ensure_future(vid.check(encode_wav(audio, SAMPLE_RATE), seconds))
+
+    def _speech_seconds(self, audio: np.ndarray) -> float:
+        """How much of the recording was speech (the recorder measured it), else its length."""
+        whole = len(audio) / SAMPLE_RATE
+        return min(whole, self._last_speech_s) if self._last_speech_s > 0 else whole
+
+    async def _owner_said(self, whose: asyncio.Future, heard: str, follow_up: bool, only_wake: bool = False) -> bool:
+        """Voice ID: act only on the owner's voice. "Stop" and "thanks, that's all" are harmless and often short, so a
+        recording too short to tell may still close the conversation; nothing else is done for a voice not checked.
+        ``only_wake``: just "Hey XENIO", which does nothing by itself: XENIO keeps listening unless the voice is clearly
+        someone else's, and the request that follows is checked together with it."""
+        verdict = await whose
+        self._denied_follow_up = False
+        if verdict.kind == "you":
+            return True
+        if only_wake and verdict.kind != "not_you":
+            return True
+        if verdict.kind == "unsure" and classify_utterance(heard, self.settings.name, after_question=self._asked) == "closer":
+            return True
+        event(log, "Voice ID refused a request", verdict=verdict.kind, score=verdict.as_dict()["score"], follow_up=follow_up,
+              chars=len(heard))
+        notify = getattr(self, "voice_refused", None)
+        if notify is not None:
+            notify(verdict)
+        if follow_up and verdict.kind == "not_you":
+            self.set_state(State.SPEAKING)  # someone else talking to XENIO: told so, briefly, and the conversation ends
+            await self._say_quick(MSG_ACCESS_DENIED)
+            self._denied_follow_up = True
+            return False
+        self.set_state(State.SPEAKING)
+        await self._say_quick({"not_you": MSG_NOT_OWNER, "unsure": MSG_TOO_SHORT_TO_TELL}.get(verdict.kind, MSG_VOICE_UNCHECKED))
+        return False
 
     def _strict_language(self, on: bool) -> None:
         """Follow-ups drop a transcript in a language nobody here speaks (see ``OpenAICompatibleSTT.strict_language``)."""

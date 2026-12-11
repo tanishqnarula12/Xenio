@@ -145,7 +145,7 @@ def test_in_a_meeting_the_voice_engine_never_answers_out_loud_by_itself():
     from app.voice.assistant import State, VoiceAssistant
 
     fired = []
-    fake = SimpleNamespace(_recorder=None, _state=State.IDLE, meeting_hold=True, _idle_frames=[], _recent_levels=[],
+    fake = SimpleNamespace(_recorder=None, _state=State.IDLE, meeting_hold=True, _idle_frames=[], _recent_levels=[], _wake_tail=[],
                            _track_level=lambda level: None, _wake=SimpleNamespace(process=lambda f: fired.append(1) or True))
     VoiceAssistant.feed_frame(fake, np.zeros(160, dtype=np.int16))
     assert fired == []  # the wake word is the meeting's private command now, not a spoken conversation

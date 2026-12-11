@@ -167,7 +167,7 @@ export interface Message {
   /** what the reply offers to do next: buttons under the newest one */
   next?: string[];
   /** cards made in this turn: a lesson, a picture */
-  attachments?: { kind: "lesson" | "image" | "dsa"; id: number | string }[];
+  attachments?: { kind: "lesson" | "image" | "dsa" | "brief"; id: number | string }[];
   /** files the user added to this message */
   files?: { id: string; name: string; size: number; kind: string }[];
   at: string;
@@ -496,7 +496,7 @@ export interface LearningOverview {
   topics: { id: number; name: string; goal: string; level: string; mode: string; last_active: string; demonstrated: number; concepts: number; due: number; active: boolean }[];
   modes: Record<string, string>; default_mode: string; writer: boolean; style: string; due: { topic: string; concept: string; state: string; due: string }[]; can_run?: Record<string, string>;
 }
-export interface CodeRun { ok: boolean; stdout: string; stderr: string; exit: number; timed_out: boolean; ms: number; phase: string }
+export interface CodeRun { ok: boolean; stdout: string; stderr: string; exit: number; timed_out: boolean; ms: number; phase: string; note?: string }
 export interface ExerciseResult { passed: number; total: number; all_passed: boolean; results: { name: string; stdin: string; expected: string; got: string; error: string; timed_out: boolean; passed: boolean }[] }
 
 export interface ProfileEntry {
@@ -784,6 +784,43 @@ export interface DsaProblem {
   mode?: string;
   interview_minutes?: number;
   submissions?: DsaSubmission[];
+  /** an interview round under way, kept by XENIO (a reload keeps the clock and the times the window was left) */
+  interview?: DsaInterview | null;
+  /** the last round, when it was ended early (strict: leaving the window, full screen or the page ends it) */
+  interview_ended?: { result: "terminated"; reason: "window" | "fullscreen" | "page" | "ended"; why: string; seconds: number; at: string } | null;
+  /** the accepted code's complexity against the expected one; "slower" brings it back as a re-solve */
+  cx?: { time: string; space: string; expected: { time: string; space: string } | null; verdict: DsaCxVerdict; space_verdict: DsaCxVerdict; at: string } | null;
+  /** a solved problem's re-solve schedule (1, 3, 7, 21 days); active: being written again from a blank editor */
+  resolve?: DsaResolveInfo | null;
+}
+
+export interface DsaInterview { started: string; elapsed: number; limit: number; away: number; away_limit: number }
+export interface DsaInterviewResult { passed: boolean; in_time: boolean; seconds: number; limit: number; away: number; hinted: boolean; away_limit: number }
+export interface DsaResolveInfo { stage: number; total: number; due: string; is_due: boolean; active: boolean; failed: number; done: boolean; last: string | null; passes: number; misses: number; gap: number }
+export interface DsaResolved { result: "passed" | "passed_after_fail" | "failed" | "gave_up"; stage?: number; total?: number; due?: string | null; mastered?: boolean; days?: number | null }
+export interface DsaResolveItem { id: number; title: string; level: string; concept: string; stage: number; total: number; due: string; late: number; active: boolean; failed: number; last: string | null; passes: number; misses: number;
+  optimise?: boolean; expected?: string }  // optimise: accepted, but slower than expected: back to be solved at `expected`
+export interface DsaResolves { due: DsaResolveItem[]; upcoming: DsaResolveItem[]; mastered: number; days: number[] }
+/** the mistake journal: every failed submission, its failing test and its bug type (sorted by plain rules, no model) */
+export interface DsaMistakeKind { kind: string; label: string; tip: string; count: number; month: number; before: number; problems: number }
+export interface DsaMistake {
+  id: number; problem_id: number; title: string; level: string; concept: string; at: string; verdict: DsaSubmission["verdict"]; kind: string; label: string; language: string;
+  test: string; input: string; expected: string; got: string; error: string; secret: boolean; passed: number; total: number; resolve: boolean;
+}
+export interface DsaJournal { total: number; kinds: DsaMistakeKind[]; entries: DsaMistake[] }
+export interface DsaDrill { kind: string; label: string; tip: string; patterns: string[]; problems: { id: number; title: string; level: string; status: string; concept: string; why: string }[] }
+/** the step-through visualizer: the learner's own Python, traced line by line in the sandbox */
+export type DsaTraceValue =
+  | { kind: "num"; value: number | string } | { kind: "bool"; value: boolean } | { kind: "none"; value: null } | { kind: "str"; value: string; length: number }
+  | { kind: "list"; value: unknown[]; length: number; type: string } | { kind: "set"; value: unknown[]; length: number }
+  | { kind: "dict"; value: [unknown, unknown][]; length: number; type: string } | { kind: "linked"; value: unknown[]; cycle: boolean }
+  | { kind: "tree"; value: unknown[] } | { kind: "other"; value: string };
+export interface DsaTraceFrame { call: number; fn: string; line: number; vars: Record<string, DsaTraceValue> | null }
+export interface DsaTraceStep { line: number; event: "call" | "line" | "return" | "exception" | "error"; call: number | null; stack: DsaTraceFrame[]; out: number; ret?: DsaTraceValue; error?: string }
+export interface DsaTraceCall { id: number; parent: number | null; fn: string; args: Record<string, DsaTraceValue>; start: number; ret?: DsaTraceValue; done?: number }
+export interface DsaTrace {
+  steps: DsaTraceStep[]; calls: DsaTraceCall[]; cut: boolean; stdout: string; result: DsaTraceValue | null; error: string;
+  input: string[]; expected: unknown; params: string[]; function: string;
 }
 
 export interface DsaSubmission { at: string; language: string; passed: number; total: number; verdict: "accepted" | "wrong" | "time" | "error" | "compile"; counted: number; mode: string }
@@ -815,7 +852,9 @@ export interface DsaPathStep {
 export interface DsaPath { steps: DsaPathStep[]; current: number; done: number; total: number; /** the coach's language (the learner's choice) */ language?: string }
 
 /** the time and space complexity of your code, beside what the problem expects */
-export interface DsaComplexity { time: string; space: string; why: string; expected: { time: string; space: string } | null; problem: DsaProblem }
+export type DsaCxVerdict = "same" | "slower" | "faster" | "unknown";
+export interface DsaComplexity { time: string; space: string; why: string; expected: { time: string; space: string } | null; problem: DsaProblem;
+  verdict?: DsaCxVerdict; space_verdict?: DsaCxVerdict; optimise_due?: string }
 
 /** XENIO's small fix, written into the editor (with what changed and how it does on the examples) */
 export interface DsaFixResult {
@@ -856,6 +895,8 @@ export interface DsaStatus {
   recent: { id: number; day: string; title: string; level: string; status: string; concept: string }[];
   solved: number;
   due_reviews: number;
+  /** solved problems due to be written again from memory */
+  due_resolves?: number;
 }
 
 export interface DsaListItem { id: number; day: string; kind: DsaProblem["kind"]; title: string; level: string; status: DsaProblem["status"]; stage: string; concept: string; source: string; classic: number; points: number }
@@ -908,6 +949,10 @@ export interface DsaSubmitResult {
   /** false when every test passed but the work was not the learner's own (flags, why) */
   counted: boolean; flags: string[]; why: string; points: number; awards: DsaAward[]; xp: DsaXp;
   interview_bonus?: boolean;
+  /** an interview submission: how the round went (passed, in time, away) */
+  interview?: DsaInterviewResult | null;
+  /** a re-solve submission: passed (next gap), passed after failing (back tomorrow), failed (keep going) */
+  resolved?: DsaResolved | null;
   verdict?: DsaSubmission["verdict"];
   compile_error?: string;
   /** milliseconds the whole run took (all the tests, one process), and the time limit in seconds */
@@ -916,3 +961,72 @@ export interface DsaSubmitResult {
 }
 
 export interface DsaExplainResult { ok: boolean; understood: boolean; complexity_right: boolean; feedback: string; points: number; awards: DsaAward[]; xp: DsaXp; problem: DsaProblem }
+
+// Voice ID (app/voice/voiceid.py): XENIO acts only on its owner's voice
+export type VoiceIdOp = "status" | "sample" | "finish" | "restart" | "test" | "on" | "off" | "forget";
+export interface VoiceIdVerdict { kind: "you" | "not_you" | "unsure" | "error" | "off"; score: number | null; why: string }
+export interface VoiceIdStatus {
+  enrolled: boolean; enabled: boolean; threshold: number; enrolled_at: string; configured: boolean;
+  samples: number; needed: number; phrases: string[]; min_seconds: number;
+  agree?: number[]; seconds?: number; test?: VoiceIdVerdict;
+}
+
+// Backups to Google Drive (app/backup.py): sealed on the Mac with the owner's passphrase, which never comes back here
+export type BackupOp = "status" | "passphrase" | "daily" | "now" | "connect";
+export interface BackupStatus {
+  drive: boolean; account: string; drive_problem: string; passphrase: boolean; daily: boolean; running: boolean; connecting: boolean;
+  last_ok: string; last_name: string; last_size: number; last_error: string; last_try: string; keep: number;
+  backups: { name: string; size: number; created: string }[]; seconds?: number;
+}
+
+// The weekly weak-spot plan (dsa.plan): made from the last 14 days' mistakes, slow solves and due re-solves; no model
+export interface DsaPlanItem { type: "resolve" | "optimise" | "drill"; id: number; title: string; why: string; kind?: string; done: boolean }
+export interface DsaPlan {
+  week: string; made: string; summary: string; total: number; done: number;
+  weak: { kind: string; label: string; count: number; problems: number; tip: string }[];
+  days: { date: string; today: boolean; past: boolean; items: DsaPlanItem[] }[];
+  today_items: DsaPlanItem[];
+}
+
+// Contest mode (dsa.contests): 3 problems, 90 minutes, strict rules, Codeforces-style score, an Elo rating
+export interface DsaContestProblem { id: number; level: string; points: number; solved_s: number | null; wrong: number; score: number; title: string; concept: string }
+export interface DsaContest {
+  id: number; started: string; status: "live" | "done"; reason: string; why: string; seconds_left: number; minutes: number; score: number; solved: number;
+  rating_before: number; rating_after: number; change: number; problems: DsaContestProblem[];
+}
+export interface DsaContests { rating: number; live: DsaContest | null; history: DsaContest[]; minutes: number; points: Record<string, number> }
+
+// The talking mock interviewer's scorecard (dsa.interviewer op score)
+export interface DsaMockScore {
+  communication: number; problem_solving: number; coding: number; testing: number; hire: "Strong hire" | "Hire" | "Lean no hire" | "No hire";
+  best: string; improve: string; notes: string[]; accepted: boolean; turns: number;
+}
+
+/** The daily brief (app/daily_brief.py): every section from its real source, or why it could not be read. */
+export interface BriefSection { available: boolean; reason?: string }
+export interface BriefEvent { id?: string; title: string; start: string; end: string; all_day?: boolean; location?: string; link?: string }
+export interface BriefMail { id: string; from: string; subject: string; snippet: string; date: string }
+export interface BriefTask { id: number; title: string; due?: string; priority?: string; overdue?: boolean; project?: string }
+export interface BriefDsa extends BriefSection {
+  started?: boolean;
+  streak?: { current: number; best: number; today: number; goal: number; done_today: boolean; at_risk: boolean };
+  today?: { id: number; title: string; level: string; concept: string; status: string } | null;
+  plan?: { title: string; done: boolean; type: string; why: string; id?: number }[];
+  resolves_due?: number; resolves?: { id: number; title: string; level: string }[];
+  rating?: number; level?: { level: number; title: string };
+}
+export interface BriefThing { kind: "meeting" | "task" | "streak" | "dsa" | "plan" | "resolve" | "open"; title: string; why: string; href: string; action: string }
+export interface BriefSettings { on: boolean; time: string; speak: boolean; name: string }
+export interface DailyBriefData {
+  made: string; day: string; date: string; part: "morning" | "afternoon" | "evening" | "night"; name: string;
+  lines: string[]; one_thing: BriefThing; spoken: string; took?: number; cached?: boolean; seen: boolean; settings: BriefSettings;
+  sections: {
+    schedule?: BriefSection & { events?: BriefEvent[] };
+    inbox?: BriefSection & { account?: string; messages?: BriefMail[] };
+    dsa?: BriefDsa;
+    tasks?: BriefSection & { counts?: Record<string, number>; top?: BriefTask[] };
+    reminders?: BriefSection & { items?: { text: string; at: string }[] };
+    heads_up?: BriefSection & { items?: { tone: "warn" | "info"; text: string; href: string }[] };
+  };
+}
+export type BriefOp = "settings" | "seen" | "speak";

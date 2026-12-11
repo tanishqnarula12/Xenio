@@ -131,6 +131,7 @@ class FastPath:
         self.handoff = ""  # what a quick plan already did before handing the request back to the main model
         self.on_tool = None  # tells the orb what a long job is really doing (set by the orchestrator per request)
         self.progress = None  # words to show at once before something that takes a while (set by the orchestrator per request)
+        self.brief = None  # () -> app.daily_brief.DailyBrief (set by app.main once XENIO's controller exists)
 
     # ---- collaborators (built on first use: importing them costs nothing until a command needs them) ------------
 
@@ -175,6 +176,11 @@ class FastPath:
         """The reply, or None when Hermes should take the request."""
         if not self.enabled:
             return None
+        from app.daily_brief import parse_brief_command
+
+        asked = parse_brief_command(text) if self.brief is not None else None
+        if asked is not None:  # first: "play today's brief" is the brief, never a song on Spotify
+            return await self._brief(asked)
         personal = await self._personal(text)
         if personal is not None:
             return personal
@@ -353,6 +359,21 @@ class FastPath:
         event(log, "FAST_PATH", steps=1, ok=True, ms=ms, action="teach", diagrams=len(made.get("diagrams") or []))
         note = f"[XENIO wrote a lesson itself just now, shown as a card: {made.get('title')}.]"
         return FastReply(line, True, [ToolActivity("fast-0", "fast: write a lesson", "fast", "completed")], note, ms, [made["card"]])
+
+    async def _brief(self, asked: dict) -> FastReply | None:
+        """The daily brief (app/daily_brief.py), asked for in words: its spoken version is the reply (so a spoken request
+        hears it), with a card that plays it again and opens Today. Facts only, no model: about half a second."""
+        started = time.monotonic()
+        try:
+            made = await asyncio.to_thread(self.brief().brief, asked.get("fresh", False))
+        except Exception as exc:  # noqa: BLE001 - the main model can still answer, and say why
+            event(log, "FAST_PATH_DEFERRED", reason=f"brief: {str(exc)[:80]}")
+            return None
+        ms = int((time.monotonic() - started) * 1000)
+        event(log, "FAST_PATH", steps=1, ok=True, ms=ms, action="daily_brief")
+        note = "[XENIO read the user their daily brief just now (calendar, mail, DSA, tasks), shown as a card with a play button.]"
+        return FastReply(made["spoken"], True, [ToolActivity("fast-0", "fast: daily brief", "fast", "completed")], note, ms,
+                         [{"kind": "brief", "id": made["day"]}])
 
     async def _dsa(self, command: dict) -> FastReply | None:
         """The DSA coach in the chat (app/teacher/dsa.py): today's problem as a card to code in, another one, the streak, the reminder,

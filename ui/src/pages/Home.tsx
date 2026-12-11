@@ -1,4 +1,4 @@
-import { MessagesSquare, MessageSquarePlus, Minus, PanelRightClose, Pause, Play, Plus } from "lucide-react";
+import { ArrowRight, MessagesSquare, MessageSquarePlus, Minus, PanelRightClose, Pause, Play, Plus, Sunrise } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
@@ -11,6 +11,28 @@ import { ORB_STEPS, SIDE_MAX, SIDE_MIN, setLayout, toggleFolded, useLayout } fro
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { activityLine } from "./activityText";
+import { PlayBrief } from "./PlayBrief";
+
+/** The daily brief at the top of "At a glance": today's one thing, and a way into Today. Quietly absent until it loads. */
+function BriefGlance() {
+  const { app } = useApp();
+  const brief = useResource((s) => app.api.brief(false, s), ["brief"]);
+  const b = brief.data;
+  if (!b) return null;
+  return (
+    <section className={`home-brief ${b.seen ? "" : "is-new"}`} aria-label="Daily brief">
+      <a className="home-brief__open" href={href("today")}>
+        <span className="home-brief__label"><Sunrise size={13} aria-hidden="true" /> {b.seen ? "Today" : "Your brief is ready"}</span>
+        <strong>{b.one_thing.title}</strong>
+        <span className="meta">{b.lines[0] ?? b.one_thing.why}</span>
+      </a>
+      <div className="home-brief__actions">
+        <PlayBrief text={b.spoken} auto={false} compact />
+        <a className="home-brief__more" href={href("today")}>Full brief <ArrowRight size={13} aria-hidden="true" /></a>
+      </div>
+    </section>
+  );
+}
 
 function useFold(id: string) {
   const folded = useLayout().folded.includes(id);
@@ -348,6 +370,7 @@ export function HomePage() {
               <p className="home-side__title">At a glance</p>
               <IconButton label="Hide the side panel" icon={PanelRightClose} onClick={() => setLayout({ side: false })} />
             </div>
+            <BriefGlance />
             <NeedsAttention />
             <PickUp />
             <RunningNow />

@@ -710,3 +710,508 @@ class TestProfilePictureAndSheetLevels:
         coach.import_items("S", [{"title": "Two Sum", "level": "basic"}, {"title": "Trapping Rainwater"}, {"title": "3 Sum", "level": "weird"}])
         assert coach.label_sheet("S", {"trapping rainwater": "pro"}) == 1
         assert [i["level"] for i in coach.sheets()[0]["items"]] == ["Basic", "Pro", ""]
+
+
+# ---- 2026-12-11: interview mode that works, re-solves at 1/3/7/21 days, the mistake journal --------------------------------------
+
+class TestInterviewModeWorks:
+    def test_the_interview_clock_starts_when_the_interview_does_not_at_the_first_look(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.save_code(p["id"], "python", "x", typed=1, seconds=900)
+        coach.save_code(p["id"], "python", "x", typed=1, seconds=900)  # 30 minutes read before: more than an Easy round's 20
+        started = coach.interview(p["id"], "start")["interview"]
+        assert started["elapsed"] == 0 and started["limit"] == 20 * 60 and started["away"] == 0
+        clock.now += 5 * 60
+        assert coach.problem(p["id"])["interview"]["elapsed"] == 300
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100, mode="interview")
+        assert out["solved_now"] and out["interview_bonus"] and out["interview"]["in_time"] and out["interview"]["passed"] and out["interview"]["seconds"] == 300
+        assert out["problem"]["mode"] == "interview" and out["problem"]["interview"] is None  # passed: the round is over
+        assert coach.profile()["interviews"] == 1
+
+    def test_over_time_still_solves_without_the_bonus(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.interview(p["id"], "start")
+        clock.now += 21 * 60
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100, mode="interview")
+        assert out["solved_now"] and not out["interview_bonus"] and not out["interview"]["in_time"] and out["interview"]["passed"]
+        assert out["points"] == 10 and out["problem"]["mode"] == ""
+
+    def test_leaving_terminates_the_round_at_once_and_it_can_never_pass(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.interview(p["id"], "start")
+        clock.now += 90
+        left = coach.interview(p["id"], "terminate", "fullscreen")
+        assert left["interview"] is None and left["interview_ended"]["reason"] == "fullscreen" and left["interview_ended"]["seconds"] == 90
+        assert coach.interview(p["id"], "away")["interview_ended"]["reason"] == "fullscreen"  # nothing under way: nothing changes
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100, mode="interview")  # a page that still says interview: an ordinary solve
+        assert out["solved_now"] and out["interview"] is None and not out["interview_bonus"] and out["problem"]["mode"] == ""
+        assert coach.profile()["interviews"] == 0
+
+    def test_the_older_away_and_end_also_terminate(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.interview(p["id"], "start")
+        assert coach.interview(p["id"], "away")["interview_ended"]["reason"] == "window"
+        assert coach.interview(p["id"], "start")["interview_ended"] is None  # a new round
+        assert coach.interview(p["id"], "end")["interview_ended"]["why"] == "you ended the interview"
+
+    def test_nothing_but_run_and_submit_works_during_a_round(self, world):
+        coach, nabh, clock = world
+        nabh.answers += [made(), made(title="Second")]
+        p = coach.today()
+        coach.interview(p["id"], "start")
+        for blocked in (lambda: coach.hint(p["id"]), lambda: coach.reveal(p["id"]), lambda: coach.ask(p["id"], "how?"),
+                        lambda: coach.fix(p["id"], "x" * 40, "python"), lambda: coach.step_through(p["id"], "python", "x")):
+            with pytest.raises(TeachError, match="interview"):
+                blocked()
+        assert coach.problem(p["id"])["hints_left"] == 3 and coach.problem(p["id"])["status"] == "open"
+        assert coach.submit(p["id"], "python", SOLUTION, typed=100, mode="interview")["interview"]["passed"]
+        with pytest.raises(TeachError, match="not solved yet"):
+            coach.interview(p["id"], "start")  # solved: no round (a re-solve can have one)
+
+    def test_a_hint_used_on_the_problem_at_any_time_means_no_interview_pass(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.hint(p["id"])
+        coach.interview(p["id"], "start")
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100, mode="interview")
+        assert out["solved_now"] and not out["interview"]["in_time"] and out["interview"]["hinted"] and not out["interview_bonus"]
+
+    def test_a_wrong_answer_keeps_the_round_going_and_end_abandons_it(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.interview(p["id"], "start")
+        clock.now += 60
+        coach.interview(p["id"], "start")  # a second start (a reload) does not restart the clock
+        out = coach.submit(p["id"], "python", WRONG, typed=10, mode="interview")
+        assert not out["interview"]["passed"] and out["problem"]["interview"]["elapsed"] == 60
+        assert coach.interview(p["id"], "end")["interview"] is None
+        with pytest.raises(TeachError):
+            coach.interview(p["id"], "pause")
+
+
+class TestResolves:
+    def solved(self, coach, nabh):
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        return p["id"]
+
+    def test_a_solve_comes_back_after_1_3_7_and_21_days_then_is_mastered(self, world):
+        coach, nabh, clock = world
+        pid = self.solved(coach, nabh)
+        info = coach.problem(pid)["resolve"]
+        assert info["due"] == "2026-12-09" and not info["is_due"] and info["stage"] == 0
+        assert coach.resolves()["due"] == [] and coach.resolves()["upcoming"][0]["id"] == pid
+        for gap in (1, 3, 7, 21):
+            clock.now += gap * DAY
+            assert [r["id"] for r in coach.resolves()["due"]] == [pid] and coach.status()["due_resolves"] == 1
+            coach.start_resolve(pid)
+            out = coach.submit(pid, "python", SOLUTION, typed=100)
+            assert out["resolved"]["result"] == "passed" and not out["solved_now"]
+        assert out["resolved"]["mastered"] and coach.resolves()["mastered"] == 1 and coach.resolves()["due"] == []
+        clock.now += 60 * DAY
+        assert coach.resolves()["due"] == [] and coach.problem(pid)["resolve"]["done"]
+
+    def test_a_blank_editor_and_nothing_of_the_old_solve_shows_until_it_is_passed(self, world):
+        coach, nabh, clock = world
+        pid = self.solved(coach, nabh)
+        clock.now += DAY
+        p = coach.start_resolve(pid)
+        assert p["code"] == "import sys\n# TODO" and p["resolve"]["active"]
+        assert p["solution"] == "" and p["approach"] == "" and p["chat"] == [] and p["hints"] == []
+        with pytest.raises(TeachError, match="re-solving"):
+            coach.ask(pid, "how?")
+        with pytest.raises(TeachError, match="re-solving"):
+            coach.solution_in(pid, "cpp")
+        assert coach.start_resolve(pid)["resolve"]["active"]  # twice is the same re-solve
+        with pytest.raises(TeachError, match="only a solved"):
+            nabh.answers.append(made(title="Open one"))
+            coach.start_resolve(coach.another()["id"])
+
+    def test_failing_first_brings_it_back_sooner(self, world):
+        coach, nabh, clock = world
+        pid = self.solved(coach, nabh)
+        clock.now += DAY
+        coach.start_resolve(pid)
+        assert coach.submit(pid, "python", SOLUTION, typed=100)["resolved"]["days"] == 3  # stage 1: in 3 days
+        clock.now += 3 * DAY
+        coach.start_resolve(pid)
+        assert coach.submit(pid, "python", WRONG, typed=50)["resolved"] == {"result": "failed"}
+        out = coach.submit(pid, "python", SOLUTION, typed=100)["resolved"]
+        assert out["result"] == "passed_after_fail" and out["stage"] == 0 and out["days"] == 1 and out["due"] == "2026-12-13"
+        assert coach.journal()["entries"][0]["resolve"]
+
+    def test_giving_up_puts_the_old_solution_back_and_brings_it_back_tomorrow(self, world):
+        coach, nabh, clock = world
+        pid = self.solved(coach, nabh)
+        clock.now += DAY
+        coach.start_resolve(pid)
+        coach.save_code(pid, "python", "half of it", typed=10)
+        out = coach.end_resolve(pid)
+        assert out["resolved"]["result"] == "gave_up" and out["resolved"]["due"] == "2026-12-10"
+        assert out["problem"]["code"] == SOLUTION and out["problem"]["solution"] == SOLUTION and not out["problem"]["resolve"]["active"]
+        with pytest.raises(TeachError, match="not being re-solved"):
+            coach.end_resolve(pid)
+
+    def test_a_re_solve_must_be_typed_since_it_began(self, world):
+        coach, nabh, clock = world
+        pid = self.solved(coach, nabh)
+        clock.now += DAY
+        coach.start_resolve(pid)
+        out = coach.submit(pid, "python", SOLUTION, typed=0, pasted=200)
+        assert out["all_passed"] and out["resolved"] is None and "pasted" in out["flags"] and coach.problem(pid)["resolve"]["active"]
+
+    def test_problems_solved_before_re_solves_existed_are_scheduled(self, world):
+        coach, nabh, clock = world
+        pid = self.solved(coach, nabh)
+        coach.store.execute("DELETE FROM dsa_resolve")
+        clock.now += 2 * DAY
+        due = coach.resolves()["due"]
+        assert [r["id"] for r in due] == [pid] and due[0]["late"] == 1
+
+
+class TestMistakeJournal:
+    def test_a_failed_submission_is_kept_with_its_failing_test_and_bug_type(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.submit(p["id"], "python", WRONG, typed=10)
+        coach.submit(p["id"], "python", program(lambda s: total(s) + 1), typed=10)  # one too many on every test
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        j = coach.journal()
+        assert j["total"] == 2 and [e["kind"] for e in j["entries"]] == ["off_by_one", "logic"]
+        first = j["entries"][1]
+        assert first["test"] == "Example 1" and first["input"].strip() == "3\n1 2 3" and first["expected"] == "6" and first["got"].strip() == "0" and first["verdict"] == "wrong"
+        assert {k["kind"]: k["month"] for k in j["kinds"]} == {"off_by_one": 1, "logic": 1}
+        assert all(k["tip"] for k in j["kinds"])
+
+    def test_a_crash_and_a_secret_test(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.submit(p["id"], "python", program(lambda s: [][1]), typed=10)
+        assert coach.journal()["entries"][0]["kind"] == "index" and "IndexError" in coach.journal()["entries"][0]["error"]
+        checks = json.loads(coach.store.one("SELECT checks FROM dsa_problems")["checks"])
+        for c in checks:
+            c["secret"] = True
+        coach.store.execute("UPDATE dsa_problems SET checks = ?", (json.dumps(checks),))
+        coach.submit(p["id"], "python", WRONG, typed=10)
+        e = coach.journal()["entries"][0]
+        assert e["secret"] and e["input"] == "" and e["expected"] == "" and e["got"] == ""  # a secret test's values are never kept
+
+    def test_a_drill_uses_problems_already_here(self, world):
+        coach, nabh, _ = world
+        nabh.answers += [made(), made(title="Second")]
+        p = coach.today()
+        q = coach.another()
+        coach.submit(p["id"], "python", program(lambda s: total(s) + 1), typed=10)
+        d = coach.drill("off_by_one")
+        assert d["label"] == "Off-by-one" and d["problems"][0]["id"] == p["id"] and d["problems"][0]["why"] == "you made this mistake here"
+        assert len(nabh.asked) == 2 and q["id"] not in [x["id"] for x in d["problems"][:1]]
+        with pytest.raises(TeachError):
+            coach.drill("nonsense")
+
+
+class TestTheNewActionsThroughTheController:
+    def test_interview_resolve_journal_and_drill(self, world, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.ui.controller import UiController, UiError
+
+        coach, nabh, clock = world
+        events = []
+        me = SimpleNamespace(_teacher=lambda: coach.teacher, _dsa=lambda: coach, hub=SimpleNamespace(publish=lambda n, d: events.append((n, d))))
+        nabh.answers.append(made())
+        call = lambda **kw: UiController.learning_change(me, kw)  # noqa: E731
+        p = call(action="dsa_today")["problem"]
+        assert call(action="dsa_interview", id=p["id"], op="start")["problem"]["interview"]["limit"] == 1200
+        call(action="dsa_submit", id=p["id"], language="python", code=WRONG, typed=10, mode="interview")
+        assert call(action="dsa_journal")["entries"][0]["kind"] == "logic"
+        assert call(action="dsa_drill", kind="logic")["problems"][0]["id"] == p["id"]
+        ended = call(action="dsa_interview", id=p["id"], op="terminate", reason="page")["problem"]
+        assert ended["interview"] is None and ended["interview_ended"]["why"] == "you left the interview page"
+        call(action="dsa_interview", id=p["id"], op="start")
+        out = call(action="dsa_submit", id=p["id"], language="python", code=SOLUTION, typed=100, mode="interview")
+        assert out["interview"]["passed"] and out["interview_bonus"]
+        clock.now += DAY
+        assert [r["id"] for r in call(action="dsa_resolves")["due"]] == [p["id"]]
+        assert call(action="dsa_resolve_start", id=p["id"])["problem"]["resolve"]["active"]
+        assert call(action="dsa_resolve_end", id=p["id"])["resolved"]["result"] == "gave_up"
+        with pytest.raises(UiError):
+            call(action="dsa_interview", id=p["id"], op="nap")
+        with pytest.raises(UiError):
+            call(action="dsa_trace", id=p["id"], language="python", code="x")  # a stdin problem: said plainly
+
+
+# ---- 2026-12-11: the weekly weak-spot plan (no model) ---------------------------------------------------------------------------
+
+class TestWeakSpotPlan:
+    def test_the_plan_drills_the_most_common_bugs_and_marks_what_is_done(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.submit(p["id"], "python", program(lambda s: total(s) + 1), typed=10)
+        coach.submit(p["id"], "python", program(lambda s: total(s) + 1), typed=10)
+        coach.submit(p["id"], "python", WRONG, typed=10)
+        plan = coach.plan()
+        assert [w["kind"] for w in plan["weak"]] == ["off_by_one", "logic"] and plan["weak"][0]["count"] == 2
+        assert "off-by-one" in plan["summary"].lower() or "off by one" in plan["summary"].lower()
+        items = [i for d in plan["days"] for i in d["items"]]
+        assert items and all(len(d["items"]) <= DsaCoach.PLAN_PER_DAY for d in plan["days"])
+        drill = next(i for i in items if i["type"] == "drill")
+        assert drill["id"] == p["id"] and not drill["done"]
+        assert len(plan["days"]) == 7 and sum(d["today"] for d in plan["days"]) == 1
+        clock.now += 60
+        coach.submit(p["id"], "python", SOLUTION, typed=100)
+        again = coach.plan()
+        assert again["made"] == plan["made"]  # kept for the week
+        assert next(i for d in again["days"] for i in d["items"] if i["id"] == p["id"])["done"] and again["done"] >= 1
+
+    def test_it_is_made_again_each_week_or_when_asked(self, world):
+        coach, nabh, clock = world
+        first = coach.plan()
+        assert first["summary"].startswith("No mistakes")
+        assert coach.plan(renew=True)["made"] >= first["made"]
+        clock.now += 8 * DAY
+        assert coach.plan()["week"] > first["week"]
+
+    def test_the_reminder_mentions_todays_plan(self, world):
+        coach, nabh, clock = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.submit(p["id"], "python", WRONG, typed=10)
+        coach.configure(start=True, remind="00:00")
+        words = coach.nudge() or ""
+        assert "weekly plan" in words and p["title"] in words
+
+
+# ---- 2026-12-11: contest mode (3 problems, 90 minutes, strict rules, Codeforces-style score, Elo rating) ------------------------------
+
+class TestContest:
+    def started(self, coach, nabh):
+        nabh.answers += [made(title="Contest A"), made(title="Contest B"), made(title="Contest C")]
+        out = coach.contest_start()
+        assert out["live"] and len(out["live"]["problems"]) == 3
+        return out["live"]
+
+    def test_three_problems_easy_then_medium_and_the_clock_is_the_coachs(self, world):
+        coach, nabh, clock = world
+        live = self.started(coach, nabh)
+        assert [p["level"] for p in live["problems"]] == ["Easy", "Medium", "Medium"]  # a 1200 rating: no Hard yet
+        assert live["seconds_left"] == dsa_module.CONTEST_MINUTES * 60
+        with pytest.raises(TeachError, match="already under way"):
+            coach.contest_start()
+        clock.now += 600
+        assert coach.contests()["live"]["seconds_left"] == dsa_module.CONTEST_MINUTES * 60 - 600
+
+    def test_helpers_are_off_and_nothing_gives_the_answer_away(self, world):
+        coach, nabh, _ = world
+        pid = self.started(coach, nabh)["problems"][0]["id"]
+        p = coach.problem(pid)
+        assert p["contest"] and p["solution"] == "" and p["approach"] == "" and p["hints"] == []
+        for helper in (lambda: coach.hint(pid), lambda: coach.reveal(pid), lambda: coach.ask(pid, "how?")):
+            with pytest.raises(TeachError, match="contest"):
+                helper()
+
+    def test_scored_on_time_and_wrong_tries_and_all_solved_ends_it(self, world):
+        coach, nabh, clock = world
+        live = self.started(coach, nabh)
+        a, b, c = (p["id"] for p in live["problems"])
+        clock.now += 25 * 60
+        coach.submit(a, "python", WRONG, typed=10)
+        out = coach.submit(a, "python", SOLUTION, typed=100)["contest"]
+        first = next(p for p in out["problems"] if p["id"] == a)
+        assert first["wrong"] == 1 and first["solved_s"] == 25 * 60
+        assert first["score"] == int(500 * (1 - 25 / 250) - 50)  # 400
+        coach.submit(b, "python", SOLUTION, typed=100)
+        done = coach.submit(c, "python", SOLUTION, typed=100)["contest"]
+        assert done["status"] == "done" and done["reason"] == "solved" and done["solved"] == 3 and done["change"] > 0
+        assert coach.rating() == done["rating_after"] > dsa_module.CONTEST_START_RATING
+        assert coach.problem(a)["contest"] is None  # over: the solution may be seen again
+
+    def test_leaving_terminates_it_and_unsolved_problems_cost_rating(self, world):
+        coach, nabh, _ = world
+        self.started(coach, nabh)
+        out = coach.contest_end("window")
+        last = out["history"][0]
+        assert out["live"] is None and last["reason"] == "window" and "left the contest window" in last["why"]
+        assert last["solved"] == 0 and last["change"] < 0 and out["rating"] == last["rating_after"]
+
+    def test_time_running_out_ends_it_on_its_own(self, world):
+        coach, nabh, clock = world
+        live = self.started(coach, nabh)
+        clock.now += dsa_module.CONTEST_MINUTES * 60 + 1
+        out = coach.contests()
+        assert out["live"] is None and out["history"][0]["reason"] == "time"
+        assert coach.problem(live["problems"][0]["id"])["contest"] is None
+
+    def test_an_open_problem_already_here_is_used_before_writing_one(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made(title="Already here"))
+        here = coach.another("Easy")
+        nabh.answers += [made(title="M1"), made(title="M2")]
+        live = coach.contest_start()["live"]
+        assert live["problems"][0]["id"] == here["id"]
+
+
+# ---- 2026-12-11: the talking mock interviewer (inside a strict round; never the solution) ---------------------------------------------
+
+class TestMockInterviewer:
+    def round(self, coach, nabh):
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.interview(p["id"], "start")
+        return p["id"]
+
+    def test_it_talks_only_during_a_round_and_opens_at_once(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        pid = coach.today()["id"]
+        with pytest.raises(TeachError, match="during an interview round"):
+            coach.interviewer(pid, "open")
+        coach.interview(pid, "start")
+        asked = len(nabh.asked)
+        first = coach.interviewer(pid, "open")
+        assert "talk me through" in first["say"] and len(nabh.asked) == asked  # fixed words: no model, no wait
+
+    def test_it_answers_in_a_sentence_and_never_reads_out_code(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh)
+        coach.interviewer(pid, "open")
+        seen = []
+        nabh.chat = lambda messages, **kw: (seen.append(messages), "Good start. ```python\nprint(1)\n``` **What** about an empty list?")[1]
+        out = coach.interviewer(pid, "turn", "I'd sum them in one pass", code="def f(): pass")
+        assert out["say"].startswith("Good start.") and out["say"].endswith("What about an empty list?")
+        assert "```" not in out["say"] and "*" not in out["say"] and "print(1)" not in out["say"]
+        system = seen[0][0]["content"]
+        assert "NEVER give the solution" in system and seen[0][-1] == {"role": "user", "content": "I'd sum them in one pass"}
+
+    def test_run_and_submit_results_get_a_fixed_line(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh)
+        coach.interviewer(pid, "open")
+        assert "fails a test" in coach.interviewer(pid, "event", verdict="wrong")["say"]
+        assert coach.interviewer(pid, "event", verdict="nonsense")["say"] == ""
+
+    def test_the_scorecard_comes_after_the_round(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh)
+        coach.interviewer(pid, "open")
+        nabh.chat = lambda messages, **kw: "Can you say why?"
+        coach.interviewer(pid, "turn", "a loop that adds every number")
+        with pytest.raises(TeachError, match="once the round is over"):
+            coach.interviewer(pid, "score")
+        coach.submit(pid, "python", SOLUTION, typed=100, mode="interview")
+        nabh.chat = lambda messages, **kw: ('{"communication": 3, "problem_solving": 4, "coding": 4, "testing": 2, "hire": "Hire", '
+                                            '"best": "Clear one-pass idea.", "improve": "Name edge cases.", "notes": ["said: a loop"]}')
+        card = coach.interviewer(pid, "score")["score"]
+        assert card["hire"] == "Hire" and card["problem_solving"] == 4 and card["accepted"] and card["turns"] == 1
+        nabh.chat = lambda messages, **kw: (_ for _ in ()).throw(AssertionError("asked twice"))
+        assert coach.interviewer(pid, "score")["score"] == card  # kept
+
+    def test_silent_candidate_is_told_to_talk_without_a_model(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh)
+        coach.interviewer(pid, "open")
+        coach.interview(pid, "terminate", "ended")
+        card = coach.interviewer(pid, "score")["score"]
+        assert card["communication"] == 1 and "out loud" in card["improve"] and card["hire"] == "No hire"
+
+
+# ---- 2026-12-12: the interview gets harder with the problem ("for easy its good ... for hard make sure its according to the question") ---
+
+class TestInterviewByLevel:
+    def round(self, coach, nabh, level):
+        nabh.answers.append(made())
+        pid = coach.today()["id"]
+        coach.store.execute("UPDATE dsa_problems SET level = ? WHERE id = ?", (level, pid))
+        coach.interview(pid, "start")
+        return pid
+
+    @pytest.mark.parametrize("level, style, minutes, words", [
+        ("Easy", "Phone screen", 20, "Any working idea is a fine start"),
+        ("Medium", "Onsite round", 35, "brute force and its complexity before you write code"),
+        ("Hard", "Bar raiser", 50, "Don't code until we agree on the approach"),
+    ])
+    def test_each_level_opens_as_that_kind_of_round(self, world, level, style, minutes, words):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh, level)
+        first = coach.interviewer(pid, "open")
+        assert first["style"] == style and f"{minutes} minutes" in first["say"] and words in first["say"]
+        assert first["quiet"] == {"Easy": 150, "Medium": 120, "Hard": 90}[level]
+
+    def test_hard_gives_one_hint_then_only_asks_and_the_phase_is_tracked(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh, "Hard")
+        coach.interviewer(pid, "open")
+        seen = []
+        nabh.chat = lambda messages, **kw: (seen.append(messages[0]["content"]), "[hint] What if you kept a running total?")[1]
+        out = coach.interviewer(pid, "turn", "I'm stuck")
+        assert out["say"] == "What if you kept a running total?" and out["nudges_left"] == 0 and out["phase"] == "clarify"
+        assert "bar-raiser" in seen[0] and "1 more small hint" in seen[0]
+        nabh.chat = lambda messages, **kw: (seen.append(messages[0]["content"]), "What are you thinking?")[1]
+        out = coach.interviewer(pid, "turn", "still stuck", code="import sys\n# TODO")
+        assert "none left: do not hint" in seen[1] and out["phase"] == "approach"  # the starter is not code yet
+        out = coach.interviewer(pid, "turn", "here it is", code="import sys\nnums = [int(x) for x in sys.stdin.read().split()[1:]]\nprint(sum(nums))\n")
+        assert out["phase"] == "coding"
+
+    def test_easy_hints_more_and_medium_wants_the_brute_force_first(self, world):
+        coach, nabh, _ = world
+        seen = []
+        nabh.chat = lambda messages, **kw: (seen.append(messages[0]["content"]), "Go on.")[1]
+        for level in ("Easy", "Medium"):
+            pid = self.round(coach, nabh, level)
+            coach.interviewer(pid, "open")
+            coach.interviewer(pid, "turn", "hmm")
+            coach.interview(pid, "terminate", "ended")
+        assert "warm, encouraging" in seen[0] and "3 more small hints" in seen[0]
+        assert "brute force with its complexity" in seen[1] and "2 more small hints" in seen[1]
+
+    def test_time_checks_and_silence_follow_the_level(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh, "Hard")
+        coach.interviewer(pid, "open")
+        assert coach.interviewer(pid, "event", verdict="half")["say"].startswith("Halfway. Summarise")
+        assert "About 8 minutes left" in coach.interviewer(pid, "event", verdict="late")["say"]  # 15% of 50
+        assert coach.interviewer(pid, "event", verdict="quiet")["say"].startswith("What are you thinking right now?")
+        assert "Find the input that breaks it yourself" in coach.interviewer(pid, "event", verdict="wrong")["say"]
+        assert coach.interviewer(pid, "event", verdict="bar")["say"] == ""  # only real events speak
+
+    def test_passing_at_hard_brings_a_follow_up_written_for_this_problem(self, world):
+        coach, nabh, _ = world
+        pid = self.round(coach, nabh, "Hard")
+        coach.interviewer(pid, "open")
+        seen = []
+        nabh.chat = lambda messages, **kw: (seen.append(messages), "It passes. What's its complexity, and what if the crates arrived as a stream?")[1]
+        out = coach.interviewer(pid, "event", verdict="accepted")
+        assert "as a stream" in out["say"] and "Sum of the Crates" in seen[0][1]["content"]
+        nabh.chat = lambda messages, **kw: (_ for _ in ()).throw(AssertionError("no model at Easy"))
+        easy = self.round(coach, nabh, "Easy")
+        coach.interviewer(easy, "open")
+        assert coach.interviewer(easy, "event", verdict="accepted")["say"].startswith("Nice, every test passes")
+
+    def test_the_hiring_bar_rises_with_the_level(self, world):
+        coach, nabh, _ = world
+        seen = []
+        strong = ('{"communication": 4, "problem_solving": 4, "coding": 4, "testing": 4, "hire": "Strong hire", '
+                  '"best": "Clear.", "improve": "More tests.", "notes": []}')
+        pid = self.round(coach, nabh, "Hard")
+        coach.interviewer(pid, "open")
+        nabh.chat = lambda messages, **kw: "[hint] Try a running total." if len(seen) < 0 else (seen.append(messages[0]["content"]), "[hint] Think about a total.")[1]
+        coach.interviewer(pid, "turn", "no idea")
+        coach.interviewer(pid, "turn", "still no idea")  # a second hint: over Hard's budget of one
+        coach.interview(pid, "terminate", "ended")  # never passed
+        nabh.chat = lambda messages, **kw: (seen.append(messages[0]["content"]), strong)[1]
+        card = coach.interviewer(pid, "score")["score"]
+        assert card["hire"] == "Lean no hire" and card["level"] == "Hard" and card["style"] == "Bar raiser" and card["hints"] == 2
+        assert "Hard bar raiser" in seen[-1]

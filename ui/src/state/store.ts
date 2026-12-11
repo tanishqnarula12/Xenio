@@ -6,7 +6,7 @@ import type { StreamStatus } from "../api/client";
 import type { Approval, AssistantSnapshot, Message, Snapshot, ToolActivity, UiSettings, VoiceInfo, XenioEvent } from "../api/types";
 import { IDLE_VOICE, type LocalVoice } from "../orb/machine";
 
-export type Topic = "runs" | "tasks" | "approvals" | "activity" | "schedules" | "health" | "agents" | "memory" | "profile" | "learning" | "skills" | "chats" | "foundry";
+export type Topic = "runs" | "tasks" | "approvals" | "activity" | "schedules" | "health" | "agents" | "memory" | "profile" | "learning" | "skills" | "chats" | "foundry" | "brief";
 
 export interface Notice {
   id: string;
@@ -46,7 +46,7 @@ export interface AppState {
 export const initialState: AppState = {
   stream: "connecting", snapshot: null, assistant: null, conversation: [], images: {}, meeting: { id: "", lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" }, meetingTouched: "", modelChanged: "", streaming: null, arrived: null, tools: [], approvals: [],
   voice: IDLE_VOICE, voiceError: null, notices: [], settings: null,
-  revision: { runs: 0, tasks: 0, approvals: 0, activity: 0, schedules: 0, health: 0, agents: 0, memory: 0, profile: 0, learning: 0, skills: 0, chats: 0, foundry: 0 },
+  revision: { runs: 0, tasks: 0, approvals: 0, activity: 0, schedules: 0, health: 0, agents: 0, memory: 0, profile: 0, learning: 0, skills: 0, chats: 0, foundry: 0, brief: 0 },
   loadError: null,
   lastEventAt: null,
 };
@@ -236,6 +236,10 @@ export class Store {
         this.set({ ...at, images: { ...s.images, [job.id]: job } });
         return;
       }
+      case "brief.ready":  // made by itself at the chosen morning time
+        this.notify({ tone: "info", title: "Your daily brief is ready", message: String(d.one_thing ?? "Open Today to read it") });
+        this.set({ ...at, ...this.bump("brief") });
+        return;
       case "learning.changed":
         this.set({ ...at, ...this.bump("learning") });
         return;

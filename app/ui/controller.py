@@ -121,6 +121,9 @@ class UiController:
         self._runs_seen: dict[str, str] = {}
         self._settings_file = settings.data_dir / "ui" / "settings.json"
         self.voice = None  # the talk engine (app/ui/voice.py) once it runs; None = the page records itself
+        self._voice_id = None  # Voice ID, made on first use
+        self._backups = None  # backups to Google Drive (app/backup.py), made on first use
+        self._daily_brief = None  # the daily brief (app/daily_brief.py), made on first use
         self.overlay = None  # app.overlay.OrbHelper: the floating orb and summon shortcut (macOS)
         self._aura = None  # app.live.aura.Aura: the glow and XENIO's cursor while its hands work
         self._steps_task = None  # follows desktop_steps.jsonl for the whole request
@@ -1765,8 +1768,255 @@ class UiController:
                 "wake": bool(engine is not None and engine.wake_available and engine.wake_enabled),
                 "wake_phrase": self.settings.voice.wake_phrase, "problem": self.voice_problem or None}
 
+    # ---- backups to Google Drive (app/backup.py): sealed here, the passphrase never leaves the Mac ----------------------
+
+    @property
+    def backups(self):
+        if self._backups is None:
+            from app.backup import Backups
+
+            self._backups = Backups(self.settings.data_dir)
+        return self._backups
+
+    def backup_op(self, op: str, payload: dict) -> dict:
+        """Settings: status, passphrase (set it; never sent back), daily (on/off), now (in the background), connect
+        (Google's consent page in the browser, asking for Drive: only the files XENIO makes)."""
+        import threading
+
+        from app.backup import BackupError
+
+        b = self.backups
+        try:
+            if op == "status":
+                return b.status()
+            if op == "passphrase":
+                out = b.set_passphrase(str(payload.get("passphrase") or ""))
+                self.record_system("Backup passphrase saved in the Keychain", "info")
+                return out
+            if op == "daily":
+                return b.set_daily(bool(payload.get("on")))
+            if op == "now":
+                if b.running:
+                    raise BackupError("a backup is already running")
+                ready, why = b.drive_ready()
+                if not ready:
+                    raise BackupError(f"{why}: connect Google Drive first")
+                if not b.secret.get():
+                    raise BackupError("set a backup passphrase first")
+                b.running = True  # shown at once; run() sets it again
+
+                def go():
+                    try:
+                        out = b.run("from Settings")
+                        self.record_system(f"Backed up to Google Drive: {out['last_size'] / 1e6:.1f} MB, encrypted", "info")
+                    except BackupError as exc:
+                        self.record_system(f"Backup failed: {exc}", "problem")
+                    finally:
+                        b.running = False
+                        self.hub.publish("backup.changed", b.status())
+
+                threading.Thread(target=go, name="xenio-backup", daemon=True).start()
+                return b.status()
+            if op == "connect":
+                return self._connect_drive(b)
+        except BackupError as exc:
+            raise UiError(str(exc), 422) from None
+        raise UiError("unknown backup step", 400)
+
+    def _connect_drive(self, b) -> dict:
+        import threading
+        import webbrowser
+
+        from app.integrations.base import IntegrationError
+        from app.integrations.google import saved_client, sign_in
+
+        client = saved_client(self.settings.data_dir)
+        if client is None:
+            raise UiError("connect Google first: run `python -m app.main --connect-google` once (it needs your OAuth client file)", 422)
+        if b.connecting:
+            return b.status()
+        b.connecting = True
+
+        def go():
+            try:
+                sign_in(client, webbrowser.open, say=lambda _line: None, folder=self.settings.data_dir)
+                ready, _ = b.drive_ready()
+                self.record_system("Google Drive connected for backups" if ready else
+                                   "Google was connected again, but Drive was not allowed", "info" if ready else "problem")
+            except IntegrationError as exc:
+                self.record_system(f"Google Drive was not connected: {exc}", "problem")
+            finally:
+                b.connecting = False
+                self.hub.publish("backup.changed", b.status())
+
+        threading.Thread(target=go, name="xenio-drive-connect", daemon=True).start()
+        return b.status()
+
+    # ---- the daily brief (app/daily_brief.py): the day at one look, made from the real sources -------------------------
+
+    def _brief_sources(self) -> dict:
+        """Each section of the brief and where it comes from. A source that is not set up is left out or says why."""
+        from app import daily_brief as db
+
+        now = datetime.now().astimezone()
+        sources = {"dsa": lambda: db.dsa_section(self._dsa()), "tasks": lambda: db.tasks_section(self._tasks()),
+                   "reminders": lambda: db.reminders_section(self._reminders(), now), "heads_up": self._brief_heads_up}
+        if self.calendar is not None:
+            sources["schedule"] = lambda: db.schedule_section(self.calendar, now)
+        sources["inbox"] = lambda: db.inbox_section(self._email())
+        return sources
+
+    def _email(self):
+        from app.integrations.email import EmailIntegration
+
+        return EmailIntegration()
+
+    def _brief_heads_up(self) -> dict:
+        """Small things worth a glance: approvals waiting, the backup, Voice ID. Read from XENIO's own state only."""
+        items = []
+        try:
+            waiting = len(self.approvals().get("pending") or [])
+        except Exception:  # noqa: BLE001
+            waiting = 0
+        if waiting:
+            items.append({"tone": "warn", "text": f"{waiting} approval{'s' if waiting > 1 else ''} waiting for you", "href": "#/approvals"})
+        try:
+            b = self.backups.status()
+            if not b["drive"] or not b["passphrase"]:
+                items.append({"tone": "info", "text": "Backups are not set up yet", "href": "#/settings"})
+            elif b["last_error"]:
+                items.append({"tone": "warn", "text": "The last backup failed: " + str(b["last_error"])[:80], "href": "#/settings"})
+            elif b["last_ok"]:
+                age = (datetime.now() - datetime.fromisoformat(b["last_ok"][:19])).days
+                if age >= 2:
+                    items.append({"tone": "warn", "text": f"Last backup was {age} days ago", "href": "#/settings"})
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if not self.voice_id.status()["enrolled"]:
+                items.append({"tone": "info", "text": "Voice ID is not set up: anyone can say yes to XENIO", "href": "#/settings"})
+        except Exception:  # noqa: BLE001
+            pass
+        return {"items": items}
+
+    @property
+    def daily_brief(self):
+        if self._daily_brief is None:
+            from app.daily_brief import DailyBrief
+
+            self._daily_brief = DailyBrief(self.settings.data_dir, self._brief_sources)
+        return self._daily_brief
+
+    def brief_op(self, op: str, payload: dict) -> dict:
+        """get (fresh=1 makes it again), settings, seen, speak (read out loud on XENIO's own voice)."""
+        b = self.daily_brief
+        if op == "get":
+            return b.brief(fresh=bool(payload.get("fresh")))
+        if op == "settings":
+            try:
+                b.set_settings({k: payload[k] for k in ("on", "time", "speak", "name") if k in payload})
+            except ValueError as exc:
+                raise UiError(str(exc), 422) from None
+            return b.brief()
+        if op == "seen":
+            b.mark_seen()
+            return {"ok": True}
+        if op == "speak":
+            if self.voice is None:
+                raise UiError("XENIO's voice is not running: the page reads it out instead", 409)
+            text = b.brief()["spoken"]
+            asyncio.run_coroutine_threadsafe(self.voice.announce(text), self.loop)
+            return {"ok": True}
+        raise UiError(f"unknown brief action: {op}", 400)
+
+    async def keep_briefing(self, every: float = 60.0) -> None:
+        """Once a morning, at the chosen time: the brief is made, you are told, and it is read out loud if that is on."""
+        while True:
+            try:
+                b = self.daily_brief
+                if await asyncio.to_thread(b.due):
+                    made = await asyncio.to_thread(b.brief, True)
+                    b.mark_delivered()
+                    self.hub.publish("brief.ready", {"day": made["day"], "one_thing": made["one_thing"]["title"]})
+                    self.record_system("Your daily brief is ready", "info")
+                    if made["settings"]["speak"] and self.voice is not None:
+                        await self.voice.announce(made["spoken"])
+            except Exception:  # noqa: BLE001 - the brief must never take XENIO down
+                log.warning("The daily brief check failed", exc_info=True)
+            await asyncio.sleep(every)
+
+    async def keep_backing_up(self, every: float = 1800.0) -> None:
+        """The daily backup, checked every half hour while XENIO runs (nothing happens until it is set up)."""
+        while True:
+            await asyncio.sleep(every)
+            try:
+                if await asyncio.to_thread(self.backups.maybe_daily):
+                    self.record_system("Daily backup to Google Drive done", "info")
+                    self.hub.publish("backup.changed", self.backups.status())
+            except Exception:  # noqa: BLE001 - a backup must never take XENIO down
+                log.warning("The daily backup check failed", exc_info=True)
+
+    @property
+    def voice_id(self):
+        """Voice ID (app/voice/voiceid.py): the owner's voiceprint, made and kept on this Mac."""
+        if self._voice_id is None:
+            from app.voice.voiceid import create_voice_id
+
+            self._voice_id = create_voice_id(self.settings)
+        return self._voice_id
+
+    def voice_id_op(self, op: str) -> dict:
+        """Voice ID from Settings: status, sample (read the next phrase), finish, restart, test, on, off, forget.
+        Recording uses XENIO's own microphone, so the voiceprint is made where requests are heard."""
+        from app.voice.voiceid import VoiceIdError
+
+        vid = self.voice_id
+        try:
+            if op == "status":
+                return vid.status()
+            if op == "restart":
+                vid.restart_enrolment()
+                return vid.status()
+            if op == "finish":
+                out = vid.finish_enrolment()
+                self.record_system("Voice ID set up: XENIO now acts only on your voice", "info")
+                return out
+            if op in ("on", "off"):
+                out = vid.set_enabled(op == "on")
+                self.record_system(f"Voice ID turned {op}", "info")
+                return out
+            if op == "forget":
+                out = vid.forget()
+                self.record_system("Voice ID forgotten: the voiceprint was deleted", "info")
+                return out
+            if op in ("sample", "test"):
+                if op == "test" and not vid.enrolled:
+                    raise VoiceIdError("set up Voice ID first: read the three phrases")
+                audio, seconds = self._record_for_voice_id()
+                from app.voice.audio import SAMPLE_RATE, encode_wav
+
+                wav = encode_wav(audio, SAMPLE_RATE)
+                if op == "sample":
+                    return {**vid.status(), **self.run(vid.add_sample(wav, seconds), timeout=15), "seconds": round(seconds, 1)}
+                verdict = self.run(vid.check(wav, seconds, force=True), timeout=15)
+                return {**vid.status(), "test": verdict.as_dict(), "seconds": round(seconds, 1)}
+        except VoiceIdError as exc:
+            raise UiError(str(exc), 422) from None
+        raise UiError("unknown Voice ID step", 400)
+
+    def _record_for_voice_id(self):
+        engine = self._engine()
+        try:
+            audio, seconds = self.run(engine.record_sample(), timeout=40)
+        except RuntimeError:
+            raise UiError("XENIO is busy listening or answering: try again in a moment", 409) from None
+        if audio is None:
+            raise UiError("nothing was heard: read the phrase out loud after pressing the button", 422)
+        return audio, seconds
+
     def attach_voice(self, engine) -> None:
         engine.wake_enabled = bool(self.ui_settings()["wake_word"])
+        engine.voice_id = self.voice_id
         if self.voice_problem:
             self.record_system("Voice works again", "recovery")
         self.voice, self.voice_problem = engine, ""
@@ -2709,6 +2959,32 @@ class UiController:
                         return {"result": dsa.run_cases(get("id"), str(get("language") or ""), str(get("code") or "")[:60_000], cases if isinstance(cases, list) else [])}
                     elif action == "dsa_upgrade":
                         out = {"problem": dsa.upgrade(get("id"))}
+                    elif action == "dsa_interview":  # interview mode on the record: start (the clock), away (the window was left), end
+                        out = {"problem": dsa.interview(get("id"), str(get("op") or ""), str(get("reason") or ""))}
+                    elif action == "dsa_resolves":  # solved problems due to be written again from memory (no event: reading changes nothing)
+                        return dsa.resolves()
+                    elif action == "dsa_resolve_start":  # a blank editor; the old solution kept aside
+                        out = {"problem": dsa.start_resolve(get("id"))}
+                    elif action == "dsa_resolve_end":  # given up: the old solution back, and the problem back tomorrow
+                        out = dsa.end_resolve(get("id"))
+                    elif action == "dsa_journal":  # the mistake journal
+                        return dsa.journal()
+                    elif action == "dsa_interviewer":  # the talking mock interviewer inside a strict round (never the solution)
+                        return dsa.interviewer(get("id"), str(get("op") or ""), str(get("text") or "")[:2000], str(get("code") or "")[:20000],
+                                               str(get("verdict") or ""))
+                    elif action == "dsa_contests":  # the rating, the contest under way, the ones before
+                        return dsa.contests()
+                    elif action == "dsa_contest_start":  # 3 problems, 90 minutes, strict rules (a missing level is written first)
+                        return dsa.contest_start()
+                    elif action == "dsa_contest_end":  # ended, or terminated by leaving (the strict rules' reasons)
+                        return dsa.contest_end(str(get("reason") or "ended"))
+                    elif action == "dsa_plan":  # this week's weak-spot plan (made weekly, or again on request; no model)
+                        return dsa.plan(renew=get("renew") is True)
+                    elif action == "dsa_drill":  # problems already here aimed at one bug type (no model)
+                        return dsa.drill(str(get("kind") or ""))
+                    elif action == "dsa_trace":  # the step-through visualizer: the learner's Python traced in the sandbox
+                        case = get("case")
+                        return {"trace": dsa.step_through(get("id"), str(get("language") or ""), str(get("code") or "")[:60_000], case if isinstance(case, list) else None)}
                     elif action == "dsa_format":  # a real formatter on this Mac (no model): the page puts the code back in the editor
                         from app.teacher.dsa import format_code
 
@@ -2723,7 +2999,7 @@ class UiController:
                     elif action == "dsa_lesson_answer":  # one step's quick question answered: right opens the next step
                         out = dsa.answer_step(str(get("stage") or ""), str(get("idea") or ""), get("index"), get("answer"))
                     elif action == "dsa_lesson_reveal":
-                        out = dsa.reveal_step(str(get("stage") or ""), str(get("idea") or ""), get("index"))
+                        out = dsa.reveal_step(str(get("stage") or ""), str(get("idea") or ""), get("index"), str(get("language") or ""))
                     elif action == "dsa_lesson_again":  # one step explained again, simpler
                         out = dsa.explain_again(str(get("stage") or ""), str(get("idea") or ""), get("index"), str(get("question") or ""))
                     elif action == "dsa_lesson_skip":  # "I already know this pattern"

@@ -137,10 +137,16 @@ describe("an honest solve", () => {
       awards: [{ key: "explainer", name: "I get it", what: "" }], xp: { points: 25, level: 1, title: "Beginner", floor: 0, next: 50 }, problem: { ...solved, explained: 1, feedback: "Yes: one pass with a map." } } as never);
     within_app(api, <DsaWorkbench problem={solved} />);
     expect(screen.getByRole("link", { name: /Open the original/ })).toHaveAttribute("href", "https://leetcode.com/problems/two-sum/");
-    const box = screen.getByRole("textbox", { name: "Your explanation" });
-    await userEvent.type(box, "I keep a map from value to index and look up the complement in one pass, so it is O(n).");
-    await userEvent.click(screen.getByRole("button", { name: "Check my understanding" }));
-    expect(api.changeLearning).toHaveBeenCalledWith(expect.objectContaining({ action: "dsa_explain", id: 3 }));
+    // three guided questions (2026-12-11): what to write is said, and the check waits for all three
+    const check = screen.getByRole("button", { name: "Check my understanding" });
+    expect(screen.getByText(/Still to answer: the key idea, why it gives the right answer, how fast it is/)).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: /The key idea/ }), "I keep a map from value to index and look up the complement.");
+    await userEvent.type(screen.getByRole("textbox", { name: /Why it gives the right answer/ }), "Each pair is found when its second number is reached.");
+    expect(check).toBeDisabled();
+    await userEvent.type(screen.getByRole("textbox", { name: /How fast it is/ }), "Time O(n), one pass; space O(n) for the map.");
+    await userEvent.click(check);
+    expect(api.changeLearning).toHaveBeenCalledWith(expect.objectContaining({ action: "dsa_explain", id: 3,
+      text: expect.stringMatching(/^The key idea: I keep a map.*\nWhy it gives the right answer: Each pair.*\nHow fast it is: Time O\(n\)/s) }));
     expect(await screen.findByText(/one pass with a map/)).toBeInTheDocument();
     expect(screen.getByText(/I get it/)).toBeInTheDocument();
   });
@@ -189,6 +195,31 @@ describe("the DSA page: side column, roadmap and settings", () => {
     await userEvent.click(screen.getByRole("button", { name: /^Graphs/ }));
     await userEvent.click(screen.getByRole("button", { name: /Work on this stage/ }));
     expect(api.changeLearning).toHaveBeenCalledWith({ action: "dsa_settings", stage: "graphs" });
+  });
+
+  it("the daily reminder has a real on/off switch: on uses the time shown, off clears it", async () => {
+    const api = new FakeApi();
+    api.dsa.mockResolvedValue(status({ settings: { ...status().settings, remind: "" } }));
+    api.dsaProblems.mockResolvedValue({ problems: [] });
+    api.changeLearning.mockResolvedValue({ ok: true } as never);
+    within_app(api, <PracticePage param={null} />);
+    await userEvent.click(await screen.findByRole("tab", { name: /Roadmap & settings/ }));
+    const off = screen.getByRole("switch", { name: "Daily reminder: off" });
+    expect(off).not.toBeChecked();
+    expect(screen.getByLabelText("Remind me at")).toHaveValue("21:00");
+    await userEvent.click(off);
+    expect(api.changeLearning).toHaveBeenCalledWith({ action: "dsa_settings", remind: "21:00", start: true });
+  });
+
+  it("a reminder that is on turns off with the switch", async () => {
+    const api = new FakeApi();
+    api.dsa.mockResolvedValue(status());
+    api.dsaProblems.mockResolvedValue({ problems: [] });
+    api.changeLearning.mockResolvedValue({ ok: true } as never);
+    within_app(api, <PracticePage param={null} />);
+    await userEvent.click(await screen.findByRole("tab", { name: /Roadmap & settings/ }));
+    await userEvent.click(screen.getByRole("switch", { name: "Daily reminder: on" }));
+    expect(api.changeLearning).toHaveBeenCalledWith({ action: "dsa_settings", remind: "" });
   });
 
   it("shows level and achievements, and a sheet can be imported and worked through", async () => {

@@ -4,7 +4,7 @@
 import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
   Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
-  RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, WorkspaceProject, XenioEvent,
+  RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, BackupOp, BackupStatus, VoiceIdOp, VoiceIdStatus, WorkspaceProject, XenioEvent,
 } from "./types";
 
 export type ActivityKind = "all" | "requests" | "engineering" | "approvals" | "scheduled" | "changes" | "system";
@@ -151,6 +151,10 @@ export interface XenioApi {
   voiceListen(): Promise<{ listening: boolean }>;
   voiceFinish(): Promise<{ finished: boolean }>;
   voiceLevel(signal?: AbortSignal): Promise<{ level: number; phase: string | null }>;
+  voiceId(op: VoiceIdOp): Promise<VoiceIdStatus>;
+  backup(op: BackupOp, extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus>;
+  brief(fresh?: boolean, signal?: AbortSignal): Promise<import("./types").DailyBriefData>;
+  briefOp(op: import("./types").BriefOp, extra?: Partial<import("./types").BriefSettings>): Promise<import("./types").DailyBriefData | { ok: boolean }>;
   subscribe(since: number, onEvent: (event: XenioEvent) => void, onStatus: (status: StreamStatus) => void): () => void;
 }
 
@@ -421,6 +425,19 @@ export class HttpApi implements XenioApi {
   voiceListen() { return this.request<{ listening: boolean }>("POST", "/voice/listen", { body: {} }); }
   voiceFinish() { return this.request<{ finished: boolean }>("POST", "/voice/finish", { body: {} }); }
   voiceLevel(signal?: AbortSignal) { return this.request<{ level: number; phase: string | null }>("GET", "/voice/level", { signal }); }
+  brief(fresh = false, signal?: AbortSignal) {
+    return this.request<import("./types").DailyBriefData>("GET", `/brief${fresh ? "?fresh=1" : ""}`, { signal, timeout: 30_000 });
+  }
+  briefOp(op: import("./types").BriefOp, extra: Partial<import("./types").BriefSettings> = {}) {
+    return this.request<import("./types").DailyBriefData | { ok: boolean }>("POST", "/brief", { body: { op, ...extra }, timeout: 30_000 });
+  }
+  backup(op: BackupOp, extra: { passphrase?: string; on?: boolean } = {}) {
+    return op === "status" ? this.request<BackupStatus>("GET", "/backup") : this.request<BackupStatus>("POST", "/backup", { body: { op, ...extra } });
+  }
+  voiceId(op: VoiceIdOp) {  // a phrase is read aloud on XENIO's microphone: up to 40 s
+    return op === "status" ? this.request<VoiceIdStatus>("GET", "/voice/id")
+      : this.request<VoiceIdStatus>("POST", "/voice/id", { body: { op }, timeout: 60_000 });
+  }
 
   subscribe(since: number, onEvent: (event: XenioEvent) => void, onStatus: (status: StreamStatus) => void): () => void {
     const stream = new EventStream(this.base + "/events", this.token, onEvent, onStatus);

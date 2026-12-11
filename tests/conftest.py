@@ -19,6 +19,14 @@ BASE_ENV = {
 }
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _dsa_rejected_in_tmp(tmp_path_factory):
+    """Problems the DSA tests reject on purpose are kept in a throwaway folder, never in the real ~/.local/share/xenio/logs."""
+    from app.teacher import dsa
+
+    dsa.REJECTED_DIR = tmp_path_factory.mktemp("dsa-rejected")
+
+
 @pytest.fixture(autouse=True)
 def _no_system_settings(monkeypatch):
     """A simulated missing permission must never bring up the real System Settings during tests."""

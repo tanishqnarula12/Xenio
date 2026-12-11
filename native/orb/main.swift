@@ -629,7 +629,11 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             window.tabbingMode = .disallowed
             window.backgroundColor = graphite
             window.delegate = self
-            let web = WKWebView(frame: window.contentLayoutRect, configuration: WKWebViewConfiguration())
+            window.collectionBehavior.insert(.fullScreenPrimary)
+            let config = WKWebViewConfiguration()
+            // the page's Fullscreen API (off by default in WKWebView): an interview round takes the whole screen, for real
+            config.preferences.isElementFullscreenEnabled = true
+            let web = WKWebView(frame: window.contentLayoutRect, configuration: config)
             web.autoresizingMask = [.width, .height]
             web.navigationDelegate = self
             web.uiDelegate = self

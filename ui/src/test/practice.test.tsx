@@ -1,13 +1,13 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DsaProblem, DsaProfile, DsaStatus } from "../api/types";
 import { CodingProfile } from "../profile/CodingProfile";
 import { AppController } from "../state/controller";
 import { AppProvider } from "../state/context";
 import { Store } from "../state/store";
 import { PracticePage } from "../teach/Practice";
-import { FakeApi, renderApp } from "./fakes";
+import { FakeApi, fakeFullscreen, renderApp } from "./fakes";
 
 function within_app(api: FakeApi, node: React.ReactNode) {
   const store = new Store();
@@ -183,11 +183,16 @@ describe("the DSA reports and the weekly test", () => {
 });
 
 describe("the workspace's clock, interview mode and the list's order", () => {
-  it("interview mode: the rules first, no hints or solution, and leaving the window is counted and sent with the submission", async () => {
+  it("interview mode (strict): the rules first, only the question and the editor, and leaving the window ends the round at once", async () => {
+    const undoFull = fakeFullscreen();
+    try {
     const api = new FakeApi();
     api.dsaProblem.mockResolvedValue(problem({ interview_minutes: 35, seconds: 65 }));
-    api.changeLearning.mockResolvedValue({ ok: true, passed: 3, total: 3, all_passed: true, solved_now: true, counted: true, flags: [], why: "", points: 25, awards: [], xp, streak,
-      problem: problem({ status: "solved" }), results: [], interview_bonus: true } as never);
+    const round = { started: "2026-12-11T10:00:00", elapsed: 0, limit: 35 * 60, away: 0, away_limit: 2 };
+    api.changeLearning.mockImplementation(async (c: Record<string, unknown>) => (c.action === "dsa_interview"
+      ? { problem: problem({ interview_minutes: 35, seconds: 65, interview: c.op === "start" ? round : null,
+        interview_ended: c.op === "terminate" ? { result: "terminated", reason: "window", why: "you left the interview window", seconds: 12, at: "" } : null }) }
+      : { ok: true }) as never);
     within_app(api, <PracticePage param="7" />);
     await screen.findByRole("heading", { name: "Car Fleet" });
     expect(screen.getByRole("button", { name: "Time on this problem" })).toHaveTextContent("1:05");  // time already spent on it
@@ -195,14 +200,22 @@ describe("the workspace's clock, interview mode and the list's order", () => {
     const rules = screen.getByRole("dialog", { name: /Interview mode/ });
     expect(within(rules).getByText(/35 minutes for a Medium problem/)).toBeInTheDocument();
     await userEvent.click(within(rules).getByRole("button", { name: "Start the interview" }));
-    expect(screen.getByRole("timer", { name: "Interview time left" })).toHaveTextContent("35:00");
-    expect(screen.queryByRole("tab", { name: /Hints/ })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /Solution/ })).toBeNull();
+    expect(api.changeLearning).toHaveBeenCalledWith({ action: "dsa_interview", id: 7, op: "start" });  // the round is kept by XENIO
+    expect(await screen.findByRole("timer", { name: "Interview time left" })).toHaveTextContent("35:00");  // not 33:55: the 65 s before do not count
+    expect(screen.getAllByRole("tab").map((t) => t.textContent?.trim())).toEqual(["Description", "Testcase", "Test result"]);  // nothing else
+    expect(screen.queryByRole("link", { name: /Problems/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Previous problem|Next problem|Full screen|Leave full screen/ })).toBeNull();
+    expect(document.fullscreenElement).not.toBeNull();  // real full screen, not the window merely filled
+    const later = Date.now() + 3000;  // past full screen's own animation
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
     act(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
     act(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); });
-    expect(screen.getByText(/left the window 1 time/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /^Submit/ }));
-    expect(api.changeLearning).toHaveBeenCalledWith(expect.objectContaining({ action: "dsa_submit", mode: "interview", away: 1 }));
+    clock.mockRestore();
+    expect(api.changeLearning).toHaveBeenCalledWith({ action: "dsa_interview", id: 7, op: "terminate", reason: "window" });
+    const ended = await screen.findByRole("dialog", { name: /Interview terminated/ });
+    expect(within(ended).getByText(/you left the interview window/)).toBeInTheDocument();
+    expect(screen.queryByRole("timer", { name: "Interview time left" })).toBeNull();
+    } finally { undoFull(); }
   });
 
   it("a weekly-test problem asks to start under interview rules", async () => {

@@ -9,6 +9,7 @@ import { ErrorNote } from "../components/ui";
 import { useApp, useOptionalApp } from "../state/context";
 import { href } from "../state/router";
 import { editKey, highlight, LANGUAGE_NAMES, RUN_LINE, TerminalBar } from "./code";
+import { ExplainBack } from "./ExplainBack";
 
 export const KIND_WORDS: Record<DsaProblem["kind"], string> = { daily: "Today's problem", review: "Today's problem · review", extra: "Extra problem", test: "Weekly test" };
 const SAVE_MS = 1200;
@@ -146,6 +147,15 @@ export function useDsaSession(first: DsaProblem, compact = false) {
           .then((a) => setAnalysis(a)).catch(() => undefined).finally(() => setAnalyzing(false));
       }
     });
+  /** the problem as XENIO now has it (an interview started, a re-solve begun or given up); with its code when XENIO changed that too */
+  const adopt = (next: DsaProblem, withCode = false) => {
+    setProblem(next); setChat(next.chat ?? []);
+    if (withCode) {
+      const lang = next.language in next.languages ? next.language : language;
+      setLanguage(lang); setCode(next.code || starterFor(next, lang)); touched.current = false;
+      setRun(null); setJudged(null); setChecked(null); setAnalysis(null); setUndo(null);
+    }
+  };
   const hint = () => act("hint", () => api!.changeLearning({ action: "dsa_hint", id: problem.id }) as unknown as Promise<{ problem: DsaProblem }>, (out) => setProblem(out.problem));
   const reveal = () => act("reveal", () => api!.changeLearning({ action: "dsa_reveal", id: problem.id }) as unknown as Promise<{ problem: DsaProblem }>, (out) => setProblem(out.problem));
   const explain = (e: FormEvent) => {
@@ -215,6 +225,7 @@ export function useDsaSession(first: DsaProblem, compact = false) {
     ready: Boolean(ctx), elapsed, problem, language, code, input, setInput, run, checked, busy, error, confirming, setConfirming, open, setOpen, lines, over,
     pasteNote, setPasteNote, explanation, setExplanation, explained, execute, submit, hint, reveal, explain, edit, onPaste, onDrop, switchTo, review, onKey, reset,
     functionStyle, cases, setCases, judged, upgrade, chat, ask, askedHint, solutionIn, fixCode, undoFix, canUndo: undo !== null, formatCode, analyze, analysis, analyzing,
+    adopt,
   };
 }
 
@@ -224,7 +235,7 @@ export type DsaSession = ReturnType<typeof useDsaSession>;
 export function DsaWorkbench({ problem: first, compact = false }: { problem: DsaProblem; compact?: boolean }) {
   const session = useDsaSession(first, compact);
   const { ready, problem, language, code, input, setInput, run, checked, busy, error, confirming, setConfirming, open, setOpen, lines, over,
-    pasteNote, setPasteNote, explanation, setExplanation, explained, execute, submit, hint, reveal, explain, edit, onPaste, onDrop, switchTo, review, onKey, reset,
+    pasteNote, setPasteNote, setExplanation, explained, execute, submit, hint, reveal, explain, edit, onPaste, onDrop, switchTo, review, onKey, reset,
     functionStyle, judged } = session;
   void setPasteNote;
   if (!ready) return null;
@@ -300,8 +311,9 @@ export function DsaWorkbench({ problem: first, compact = false }: { problem: Dsa
                 {busy === "submit" && <p className="meta">Running your code against all {problem.tests.length} tests…</p>}
                 {run?.stdout && <pre className="term__stdout">{run.stdout}</pre>}
                 {run?.stderr && <pre className="term__err">{run.stderr}</pre>}
-                {run && !run.stdout && !run.stderr && <p className="meta">The program printed nothing.</p>}
-                {run && <p className="term__status">{run.timed_out ? "Stopped: it ran for too long." : run.phase === "compile" ? "It did not compile." : `Exit ${run.exit} · ${run.ms} ms`}</p>}
+                {run?.note && <p className="term__status">{run.note}</p>}
+                {run && !run.stdout && !run.stderr && !run.note && <p className="meta">The program printed nothing.</p>}
+                {run && !run.note && <p className="term__status">{run.timed_out ? "Stopped: it ran for too long." : run.phase === "compile" ? "It did not compile." : `Exit ${run.exit} · ${run.ms} ms`}</p>}
                 {judged && busy !== "run" && (judged.phase === "compile" ? <pre className="term__err">{judged.error}</pre> : judged.cases.map((c, i) => (
                   <p key={i} className={c.passed ? "term__status" : "term__err"}>
                     Case {i + 1}: {c.passed ? "✓ matches" : c.timed_out ? "✗ ran out of time" : c.error ? `✗ ${c.error.split("\n").slice(-1)[0]}` : `✗ returned ${c.output || "nothing"}, expected ${c.expected || "(XENIO's solution could not answer this input)"}`}
@@ -322,13 +334,7 @@ export function DsaWorkbench({ problem: first, compact = false }: { problem: Dsa
           {error && <ErrorNote message={error} />}
           {checked && <Results checked={checked} />}
           {problem.status === "solved" && problem.explained !== 1 && problem.explain_left > 0 && (
-            <form className="dsa__explain" onSubmit={explain} aria-label="Explain your solution">
-              <p><Brain size={15} aria-hidden="true" /> <strong>Explain it back</strong> <span className="meta">· +5 XP when it shows you understand</span></p>
-              <label className="sr-only" htmlFor={`dsa-why-${problem.id}`}>Your explanation</label>
-              <textarea id={`dsa-why-${problem.id}`} rows={3} value={explanation} onChange={(e) => setExplanation(e.target.value)} onPaste={(e) => { if (e.clipboardData.getData("text").length > PASTE_MAX) { e.preventDefault(); setPasteNote(true); } }}
-                placeholder="In your own words: what is the key idea, why does it give the right answer, and how fast is it?" />
-              <button type="submit" className="btn btn--secondary" disabled={busy !== null || explanation.trim().length < 30}>{busy === "submit" ? "Reading…" : "Check my understanding"}</button>
-            </form>
+            <ExplainBack id={`dsa-why-${problem.id}`} busy={busy !== null} onText={setExplanation} onSubmit={explain} onPasteBlocked={() => setPasteNote(true)} pasteMax={PASTE_MAX} />
           )}
           {(explained || problem.feedback) && (
             <p className={`dsa__feedback ${problem.explained === 1 ? "is-ok" : ""}`} role="status">

@@ -188,8 +188,9 @@ export function CodeRunner({ language, code: start, stdin: startInput = "", task
             {error && <pre className="term__err">{error}</pre>}
             {run?.stdout && <pre className="term__stdout">{run.stdout}</pre>}
             {run?.stderr && <pre className="term__err">{run.stderr}</pre>}
-            {run && !run.stdout && !run.stderr && <p className="meta">The program printed nothing.</p>}
-            {run && <p className="term__status">{run.timed_out ? "Stopped: it ran for too long." : run.phase === "compile" ? "It did not compile." : `Exit ${run.exit} · ${run.ms} ms`}</p>}
+            {run?.note && <p className="term__status">{run.note}</p>}
+            {run && !run.stdout && !run.stderr && !run.note && <p className="meta">The program printed nothing.</p>}
+            {run && !run.note && <p className="term__status">{run.timed_out ? "Stopped: it ran for too long." : run.phase === "compile" ? "It did not compile." : `Exit ${run.exit} · ${run.ms} ms`}</p>}
           </div>
         )}
       </figure>

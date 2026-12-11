@@ -3,7 +3,7 @@
 // is ever mixed with a real XENIO's data (the real client is chosen at start-up, never both).
 
 import type { StreamStatus, XenioApi } from "./client";
-import type { Agent, Approval, AssistantSnapshot, Message, RunDetail, RunSummary, Snapshot, XenioEvent } from "./types";
+import type { Agent, Approval, AssistantSnapshot, Message, RunDetail, RunSummary, Snapshot, BackupOp, BackupStatus, VoiceIdOp, VoiceIdStatus, XenioEvent } from "./types";
 
 const now = () => new Date().toISOString().slice(0, 19);
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().slice(0, 19);
@@ -245,6 +245,21 @@ export class DemoApi implements XenioApi {
   async voiceListen(): Promise<{ listening: boolean }> { throw new Error("the microphone is not available in demo mode"); }
   async voiceFinish() { return { finished: false }; }
   async voiceLevel() { return { level: 0, phase: null }; }
+  async brief(): Promise<import("./types").DailyBriefData> {
+    throw new Error("the daily brief reads your real calendar, mail and coach: not available in demo mode");
+  }
+  async briefOp(): Promise<{ ok: boolean }> {
+    throw new Error("the daily brief is not available in demo mode");
+  }
+  async backup(op: BackupOp): Promise<BackupStatus> {
+    if (op !== "status") throw new Error("backups are not available in demo mode");
+    return { drive: false, account: "", drive_problem: "Google is not connected", passphrase: false, daily: true, running: false, connecting: false,
+      last_ok: "", last_name: "", last_size: 0, last_error: "", last_try: "", keep: 14, backups: [] };
+  }
+  async voiceId(op: VoiceIdOp): Promise<VoiceIdStatus> {
+    if (op !== "status") throw new Error("Voice ID is not available in demo mode");
+    return { enrolled: false, enabled: false, threshold: 0.6, enrolled_at: "", configured: false, samples: 0, needed: 3, phrases: [], min_seconds: 1 };
+  }
 
   subscribe(_since: number, onEvent: (event: XenioEvent) => void, onStatus: (status: StreamStatus) => void) {
     this.listeners.add(onEvent);

@@ -258,6 +258,7 @@ function LessonStep({ index, step, current, ask, onLesson, language, onContinue,
   const [busy, setBusy] = useState<"answer" | "again" | "reveal" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [revealedIn, setRevealedIn] = useState("python");
   // the lesson is read first; its question shows when the learner says they have it (2026-12-09: "only questions, no lesson")
   const [ready, setReady] = useState(() => Boolean(step.answered));
   const langs = Object.keys(c.starters ?? {});
@@ -369,12 +370,13 @@ function LessonStep({ index, step, current, ask, onLesson, language, onContinue,
           {right && (
             <div className="ts-right">
               <p><Check size={14} aria-hidden="true" /> {step.answered?.revealed ? "Here's the answer." : "Right!"}</p>
-              {revealed && c.kind === "code" && <pre className="px-solution"><code>{highlight(revealed, "python")}</code></pre>}
+              {revealed && c.kind === "code" && <>{revealedIn !== lang && <p className="meta">Shown in {LANGUAGE_NAMES[revealedIn] ?? revealedIn}: a checked {LANGUAGE_NAMES[lang] ?? lang} version could not be made just now.</p>}
+                <pre className="px-solution"><code>{highlight(revealed, revealedIn)}</code></pre></>}
               {why && <RichText text={why} />}
             </div>
           )}
           {!right && tries >= 2 && current && (
-            <button type="button" className="btn btn--quiet btn--small" disabled={busy !== null} onClick={() => void run("reveal", { action: "dsa_lesson_reveal" }, (out: { answer: string; lesson: DsaLesson }) => { setRevealed(out.answer); onLesson(out.lesson); })}>
+            <button type="button" className="btn btn--quiet btn--small" disabled={busy !== null} onClick={() => void run("reveal", { action: "dsa_lesson_reveal", ...(c.kind === "code" ? { language: lang } : {}) }, (out: { answer: string; language?: string; lesson: DsaLesson }) => { setRevealed(out.answer); setRevealedIn(out.language || "python"); onLesson(out.lesson); })}>
               Show me the answer and move on</button>
           )}
           {error && <ErrorNote message={error} />}

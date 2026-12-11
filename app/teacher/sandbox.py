@@ -143,8 +143,20 @@ def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float, cpu: int 
     return {"stdout": out.decode("utf-8", "replace"), "stderr": _NOISE.sub("", err.decode("utf-8", "replace")), "exit": code, "timed_out": timed_out or cpu_out, "ms": int((time.monotonic() - started) * 1000)}
 
 
+_HAS_MAIN = re.compile(r"\b(int|void|signed)\s+main\s*\(")
+
+
 def run(language: str, code: str, stdin: str = "") -> dict:
-    """{"ok", "stdout", "stderr", "exit", "timed_out", "ms", "phase"}. A program that fails is an ordinary result, not an exception."""
+    """{"ok", "stdout", "stderr", "exit", "timed_out", "ms", "phase"}. A program that fails is an ordinary result, not an exception.
+    C and C++ code with no main() (a lesson's snippet: just a function) is checked to compile and says so, instead of a linker error
+    about "_main" (2026-12-11): "note" tells the learner how to make it run."""
+    name = language_of(language)
+    if name in ("c", "cpp") and not _HAS_MAIN.search(code or ""):
+        out = run_many(language, code + "\nint main(void) { return 0; }\n", [stdin])[0]
+        if out["phase"] == "compile":
+            return out
+        return {**out, "stdout": "", "note": "It compiles. There is no main(), so nothing runs: add an int main() that calls the function "
+                                              "and prints the result to see it work."}
     return run_many(language, code, [stdin])[0]
 
 

@@ -490,6 +490,21 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.voice_listen())
             if method == "POST" and route == "/voice/finish":
                 return self._json(200, ctl.voice_finish())
+            if method == "GET" and route == "/brief":
+                return self._json(200, ctl.brief_op("get", {"fresh": q("fresh") == "1"}))
+            if method == "POST" and route == "/brief":
+                p = self._payload()
+                return self._json(200, ctl.brief_op(str(p.get("op") or ""), p))
+            if method == "GET" and route == "/backup":
+                return self._json(200, ctl.backup_op("status", {}))
+            if method == "POST" and route == "/backup":
+                p = self._payload()
+                return self._json(200, ctl.backup_op(str(p.get("op") or ""), p))
+            if method == "GET" and route == "/voice/id":
+                return self._json(200, ctl.voice_id_op("status"))
+            if method == "POST" and route == "/voice/id":
+                p = self._payload()
+                return self._json(200, ctl.voice_id_op(str(p.get("op") or "")))
             if method == "GET" and route == "/voice/level":
                 return self._json(200, ctl.voice_level())
             if method == "POST" and route == "/voice/transcribe":

@@ -572,3 +572,70 @@ class TestWhatItCosts:
         with pytest.raises(TeachError, match="limit of paid model calls"):
             coach.ask(coach.problems()[0]["id"], "where do I start?")
         assert nabh.chats == []
+
+
+class TestALearnerWritesItTheirOwnWay:
+    """2026-12-11: a C++ learner failed a lesson's code step ten times (a free function, their own main) and was then shown Python."""
+
+    PLAIN_CPP = "vector<int> prefixSums(vector<int>& nums) {\n    vector<int> p = {0};\n    for (int x : nums) p.push_back(p.back() + x);\n    return p;\n}\n"
+    PLAIN_PY = "def prefixSums(nums):\n    p = [0]\n    for x in nums:\n        p.append(p[-1] + x)\n    return p\n"
+    SIG = judge.signature({"function": "prefixSums", "params": [{"name": "nums", "type": "int[]"}], "returns": "int[]"})
+    CASES = [[[1, 2, 3]], [[]], [[5]]]
+    WANT = ["[0,1,3,6]", "[0]", "[0,5]"]
+
+    @pytest.mark.parametrize("language,code", [
+        ("cpp", PLAIN_CPP),
+        ("cpp", PREFIX_CPP + "int main() { Solution s; vector<int> v = {1, 2}; s.prefixSums(v); return 0; }\n"),
+        ("cpp", PLAIN_CPP + "int main() { vector<int> v = {1}; prefixSums(v); }\n"),
+        ("python", PLAIN_PY),
+    ])
+    def test_a_plain_function_or_their_own_main_is_still_judged(self, language, code):
+        out = judge.judge(self.SIG, language, code, checks(self.CASES, self.WANT))
+        assert out["verdict"] == "accepted" and out["passed"] == 3
+
+    def test_forgetting_the_return_says_so_in_plain_words(self):
+        code = "class Solution {\npublic:\n    vector<int> prefixSums(vector<int>& nums) {\n        vector<int> p = {0};\n    }\n};\n"
+        out = judge.judge(self.SIG, "cpp", code, checks(self.CASES, self.WANT))
+        assert out["verdict"] == "error" and out["results"][0]["error"].startswith("Your function ended without returning anything")
+
+    def test_running_a_snippet_with_no_main_says_it_compiles_instead_of_a_linker_error(self):
+        out = sandbox.run("cpp", "int twice(int x) { return 2 * x; }\n")
+        assert out.get("note", "").startswith("It compiles.") and "_main" not in str(out)
+        broken = sandbox.run("cpp", "int twice(int x) { return 2 * x }\n")
+        assert not broken.get("note") and "error" in str(broken).lower()
+
+    def test_the_untouched_starter_is_not_counted_as_a_try(self, world):
+        coach, nabh = world
+        nabh.answers += a_whole_lesson()
+        coach.learn("arrays", "Counting with a hash map")
+        for i, answer in enumerate((1, "6", 1)):
+            coach.answer_step("arrays", "Counting with a hash map", i, answer)
+        starter = coach.learn("arrays", "Counting with a hash map")["steps"][3]["check"]["starters"]["cpp"]
+        with pytest.raises(TeachError, match="write your code inside the function first"):
+            coach.answer_step("arrays", "Counting with a hash map", 3, {"code": starter, "language": "cpp"})
+        with pytest.raises(TeachError, match="try it once first"):
+            coach.reveal_step("arrays", "Counting with a hash map", 3, "cpp")
+
+    def test_the_revealed_answer_is_in_the_learners_language_checked_and_kept(self, world):
+        coach, nabh = world
+        nabh.answers += a_whole_lesson()
+        coach.learn("arrays", "Counting with a hash map")
+        for i, answer in enumerate((1, "6", 1)):
+            coach.answer_step("arrays", "Counting with a hash map", i, answer)
+        coach.answer_step("arrays", "Counting with a hash map", 3, {"code": PREFIX_CPP.replace("p.back() + x", "x"), "language": "cpp"})
+        nabh.chat = lambda messages, **kw: (nabh.chats.append(messages), "```cpp\n" + PREFIX_CPP + "```")[1]
+        out = coach.reveal_step("arrays", "Counting with a hash map", 3, "cpp")
+        assert out["language"] == "cpp" and "class Solution" in out["answer"] and "def " not in out["answer"]
+        body = json.loads(coach.store.one("SELECT body FROM dsa_lessons")["body"])
+        assert body["steps"][3]["check"]["solutions"]["cpp"] == out["answer"]
+
+    def test_a_translation_the_judge_rejects_falls_back_to_the_checked_python(self, world):
+        coach, nabh = world
+        nabh.answers += a_whole_lesson()
+        coach.learn("arrays", "Counting with a hash map")
+        for i, answer in enumerate((1, "6", 1)):
+            coach.answer_step("arrays", "Counting with a hash map", i, answer)
+        coach.answer_step("arrays", "Counting with a hash map", 3, {"code": PREFIX_CPP.replace("p.back() + x", "x"), "language": "cpp"})
+        nabh.chat = lambda messages, **kw: PREFIX_CPP.replace("p.back() + x", "x")  # wrong: never shown as the answer
+        out = coach.reveal_step("arrays", "Counting with a hash map", 3, "cpp")
+        assert out["language"] == "python" and "def prefixSums" in out["answer"]

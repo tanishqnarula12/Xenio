@@ -3,6 +3,7 @@
 XENIO asks Google for the smallest useful permissions:
   * ``gmail.readonly``   - search and read email (V4 never sends email)
   * ``calendar.events``  - read events; creating one is always confirmed by the user first
+  * ``drive.file``       - backups only: the files XENIO itself made in Drive, nothing else there
 (Hermes' google-workspace skill asks for much more: sending mail, Drive, Docs, Sheets.)
 
 Sign-in (``python -m app.main --connect-google``) is the standard "installed app" flow: XENIO opens
@@ -34,6 +35,10 @@ from typing import Any
 from app.integrations.base import AuthState, IntegrationError, data_dir
 
 SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/calendar.events")
+# Backups (app/backup.py): drive.file lets XENIO see and change ONLY the files it made itself in Drive, never the rest of it.
+# Optional: Gmail and Calendar work without it; a backup asks for it when it is missing.
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+OPTIONAL_SCOPES = (DRIVE_SCOPE,)
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -265,10 +270,17 @@ class _Catcher(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def sign_in(client_file: Path, open_browser: Callable[[str], Any], say: Callable[[str], None] = print,
+def saved_client(folder: Path | None = None) -> tuple[str, str] | None:
+    """The OAuth client of the sign-in already saved, so asking for a new permission (Drive) needs no client file."""
+    data = GoogleAuth(folder).load() or {}
+    return (data["client_id"], data["client_secret"]) if data.get("client_id") and data.get("client_secret") else None
+
+
+def sign_in(client_file: Path | tuple[str, str], open_browser: Callable[[str], Any], say: Callable[[str], None] = print,
             timeout: float = 300.0, folder: Path | None = None) -> AuthState:
-    """Interactive Google consent via the user's browser; saves the token. Raises IntegrationError."""
-    client_id, client_secret = load_client(client_file)
+    """Interactive Google consent via the user's browser; saves the token. Raises IntegrationError.
+    ``client_file``: the downloaded client JSON, or (client_id, client_secret) of the sign-in already saved."""
+    client_id, client_secret = client_file if isinstance(client_file, tuple) else load_client(client_file)
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     state = secrets.token_urlsafe(16)
@@ -277,7 +289,7 @@ def sign_in(client_file: Path, open_browser: Callable[[str], Any], say: Callable
     server.timeout = 1
     redirect = f"http://127.0.0.1:{server.server_address[1]}/"
     url = AUTH_URL + "?" + urllib.parse.urlencode({
-        "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(SCOPES),
+        "client_id": client_id, "redirect_uri": redirect, "response_type": "code", "scope": " ".join(SCOPES + OPTIONAL_SCOPES),
         "code_challenge": challenge, "code_challenge_method": "S256", "state": state,
         "access_type": "offline", "prompt": "consent"})
     say("Opening Google's consent page in your browser. If it does not open, paste this link into it:\n" + url)

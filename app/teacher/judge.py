@@ -360,6 +360,8 @@ def main():
     except BaseException:
         out("E", "0"); trace(); return 1
     solution = ns.get("Solution")
+    if solution is None and callable(ns.get(SIG["function"])):  # a plain function, as the question says "write a function"
+        solution = type("Solution", (), {SIG["function"]: staticmethod(ns[SIG["function"]])})
     if solution is None or not callable(getattr(solution, SIG["function"], None)):
         out("E", "0")
         sys.stderr.write("NameError: there is no class Solution with a method named " + SIG["function"] + "\n")
@@ -557,6 +559,10 @@ _JS_DRIVER = r'''
 '''
 
 
+_CPP_OWN_MAIN = re.compile(r"\b(int|signed|void)\s+main\s*\(")
+_CPP_SOLUTION = re.compile(r"\b(class|struct)\s+Solution\b")
+
+
 def _build(sig: dict, language: str, code: str) -> tuple[str, dict, tuple]:
     """The program that really runs: the learner's code with the driver around it, files beside it, compiler flags."""
     if language == "python":
@@ -579,6 +585,12 @@ def _build(sig: dict, language: str, code: str) -> tuple[str, dict, tuple]:
             '        } catch (const std::exception& e) { std::cout << "\\n\\036E " << i << "\\n" << std::flush; std::cerr << "terminate called after throwing an instance of std::exception\\n  what():  " << e.what() << "\\n"; return 1; }\n'
             '        catch (...) { std::cout << "\\n\\036E " << i << "\\n" << std::flush; std::cerr << "terminate called after throwing an exception\\n"; return 1; }\n'
             "    }\n    return 0;\n}\n")
+    # 2026-12-11: a learner's own main() (to test it, as on their laptop) would clash with the judge's: it is renamed and never called.
+    code = _CPP_OWN_MAIN.sub(r"\1 xenio_learners_main(", code)
+    if not _CPP_SOLUTION.search(code):  # a plain function, as "write a function that…" asks: the judge calls it through a Solution
+        fn = sig["function"]
+        code += (f"\nstruct Solution {{ template <class... A> auto {fn}(A&&... a) -> decltype(::{fn}(std::forward<A>(a)...)) "
+                 f"{{ return ::{fn}(std::forward<A>(a)...); }} }};\n")
     program = _CPP_PRELUDE + '#line 1 "solution.cpp"\n' + code + '\n#line 1 "xenio_judge.cpp"\n' + main
     # as LeetCode: -O2 with AddressSanitizer and UndefinedBehaviorSanitizer, so a null pointer or an index out of range is a Runtime Error
     # with the line, not a wrong answer by luck (without them, -O2 optimises such code into garbage that "works")
@@ -647,7 +659,7 @@ def _clean(text: str) -> str:
         keep = []
         for line in text.splitlines():
             line = re.sub(r"^==\d+==", "", line).strip()
-            if line.startswith(("WARNING", "#", "Shadow", "0x", "=====", "HINT", "This frame", "Address 0x", "[", "allocated by", "freed by", "previously allocated")) or not line:
+            if line.startswith(("WARNING", "#", "Shadow", "0x", "=>", "=====", "HINT", "This frame", "Address 0x", "[", "allocated by", "freed by", "previously allocated")) or not line:
                 continue
             if line.startswith("SUMMARY: AddressSanitizer"):
                 continue
@@ -659,6 +671,8 @@ def _clean(text: str) -> str:
             line = re.sub(r" at 0x[0-9a-f]+ thread T\d+", "", line)
             keep.append(line)
         text = "\n".join(dict.fromkeys(keep))
+    if "reached the end of a value-returning function" in text:  # the empty starter, or a path with no return
+        text = ("Your function ended without returning anything: add a return (for example, return best;) at the end.\n\n" + text)
     return text.strip()[:4000]
 
 

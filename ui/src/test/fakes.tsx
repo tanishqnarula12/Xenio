@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "../App";
 import type { StreamStatus, XenioApi } from "../api/client";
-import type { Agent, Approval, AssistantSnapshot, RunDetail, Snapshot, XenioEvent } from "../api/types";
+import type { Agent, Approval, AssistantSnapshot, RunDetail, Snapshot, BackupStatus, VoiceIdStatus, XenioEvent } from "../api/types";
 import { AppController } from "../state/controller";
 import { AppProvider } from "../state/context";
 import { Store } from "../state/store";
@@ -167,6 +167,13 @@ export class FakeApi implements XenioApi {
   overlayStatus = vi.fn(async (_status: Record<string, string | boolean | number>) => ({ ok: true }));
   overlayMetric = vi.fn(async (_name: string, _ms: number) => ({ ok: true }));
   voiceListen = vi.fn(async () => ({ listening: true }));
+  backup = vi.fn(async (_op: string, _extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus> => ({ drive: true, account: "owner@example.com",
+    drive_problem: "", passphrase: false, daily: true, running: false, connecting: false, last_ok: "", last_name: "", last_size: 0, last_error: "",
+    last_try: "", keep: 14, backups: [] }));
+  brief = vi.fn(async (_fresh?: boolean, _signal?: AbortSignal): Promise<import("../api/types").DailyBriefData> => fakeBrief());
+  briefOp = vi.fn(async (_op: string, _extra?: object): Promise<import("../api/types").DailyBriefData | { ok: boolean }> => ({ ok: true }));
+  voiceId = vi.fn(async (_op: string): Promise<VoiceIdStatus> => ({ enrolled: false, enabled: false, threshold: 0.6, enrolled_at: "", configured: true,
+    samples: 0, needed: 3, phrases: ["one", "two", "three"], min_seconds: 1 }));
   voiceFinish = vi.fn(async () => ({ finished: true }));
   voiceLevel = vi.fn(async () => ({ level: 0.4, phase: "listening" as string | null }));
   subscribe = vi.fn((_since: number, onEvent: (e: XenioEvent) => void, onStatus: (s: StreamStatus) => void) => {
@@ -195,4 +202,50 @@ export async function renderApp(api: FakeApi, page = "home") {
   await app.init();
   const utils = render(<AppProvider store={store} app={app}><App /></AppProvider>);
   return { ...utils, store, app };
+}
+
+/** jsdom has no Fullscreen API: a working one (requestFullscreen really sets document.fullscreenElement), or one that refuses. Returns undo. */
+export function fakeFullscreen(refuse = false): () => void {
+  let current: Element | null = null;
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  const had = proto.requestFullscreen;
+  Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => current });
+  Object.defineProperty(document, "fullscreenEnabled", { configurable: true, get: () => !refuse });
+  proto.requestFullscreen = function (this: Element) {
+    if (refuse) return Promise.reject(new TypeError("not allowed"));
+    current = this; document.dispatchEvent(new Event("fullscreenchange"));
+    return Promise.resolve();
+  };
+  (document as unknown as Record<string, unknown>).exitFullscreen = () => { current = null; document.dispatchEvent(new Event("fullscreenchange")); return Promise.resolve(); };
+  return () => {
+    proto.requestFullscreen = had;
+    delete (document as unknown as Record<string, unknown>).fullscreenElement;
+    delete (document as unknown as Record<string, unknown>).fullscreenEnabled;
+    delete (document as unknown as Record<string, unknown>).exitFullscreen;
+  };
+}
+
+/** A daily brief with every section filled, for the Today page's tests. */
+export function fakeBrief(over: Partial<import("../api/types").DailyBriefData> = {}): import("../api/types").DailyBriefData {
+  return {
+    made: "2026-12-11T08:00:00+05:30", day: "2026-12-11", date: "Friday, 11 December", part: "morning", name: "", took: 0.6, seen: false,
+    lines: ["2 events left today, first Standup at 10 AM.", "1 important email from Priya.", "DSA: day 5 of your streak is waiting."],
+    one_thing: { kind: "streak", title: "Keep your 4-day streak", why: "Solve Two Sum before midnight.", href: "#/practice/1", action: "Solve it" },
+    spoken: "Good morning. It's Friday, 11 December. Your one thing: Keep your 4-day streak.",
+    settings: { on: true, time: "08:00", speak: true, name: "" },
+    sections: {
+      schedule: { available: true, events: [
+        { id: "e1", title: "Standup", start: "2026-12-11T10:00:00+05:30", end: "2026-12-11T10:15:00+05:30", link: "https://calendar.google.com/x" },
+        { id: "e2", title: "Design review", start: "2026-12-11T15:00:00+05:30", end: "2026-12-11T16:00:00+05:30" }] },
+      inbox: { available: true, account: "owner@gmail.com", messages: [{ id: "m1", from: "Priya Shah", subject: "Offer letter", snippet: "Please sign by Monday", date: "" }] },
+      dsa: { available: true, started: true, streak: { current: 4, best: 6, today: 0, goal: 1, done_today: false, at_risk: true },
+        today: { id: 1, title: "Two Sum", level: "Easy", concept: "Hash map", status: "todo" },
+        plan: [{ title: "Valid Anagram", done: true, type: "drill", why: "off-by-one" }, { title: "Group Anagrams", done: false, type: "resolve", why: "re-solve", id: 7 }],
+        resolves_due: 2, resolves: [{ id: 7, title: "Group Anagrams", level: "Medium" }], rating: 1240, level: { level: 2, title: "Apprentice" } },
+      tasks: { available: true, counts: { open: 2, overdue: 1 }, top: [{ id: 1, title: "Pay rent", overdue: true, due: "2026-12-10" }, { id: 2, title: "Call bank" }] },
+      reminders: { available: true, items: [{ text: "call mom", at: "2026-12-11T18:00:00+05:30" }] },
+      heads_up: { available: true, items: [{ tone: "warn", text: "Last backup was 3 days ago", href: "#/settings" }] },
+    },
+    ...over,
+  };
 }

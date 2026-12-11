@@ -1,5 +1,5 @@
 import { gsap } from "gsap";
-import { Activity, Bot, Code2, CalendarClock, CheckSquare, Cpu, Database, GitBranch, GraduationCap, Home, Maximize2, MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PlugZap, Settings, ShieldCheck, UserRound, Wrench, X, type LucideIcon, Swords, Video } from "lucide-react";
+import { Activity, Bot, Code2, CalendarClock, CheckSquare, Cpu, Database, GitBranch, GraduationCap, Home, Maximize2, MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PlugZap, Settings, ShieldCheck, Sunrise, UserRound, Wrench, X, type LucideIcon, Swords, Video } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION, useReducedMotion } from "../motion/motion";
 import { Orb } from "../orb/Orb";
@@ -14,7 +14,7 @@ import { IconButton, Status, Time } from "./ui";
 import { useOrbState } from "./useOrbState";
 
 const ICONS: Record<PageId, LucideIcon> = {
-  home: Home, chat: MessagesSquare, warroom: Swords, meetings: Video, agents: Bot, orchestration: GitBranch, tasks: CheckSquare, schedules: CalendarClock, tools: Wrench,
+  home: Home, today: Sunrise, chat: MessagesSquare, warroom: Swords, meetings: Video, agents: Bot, orchestration: GitBranch, tasks: CheckSquare, schedules: CalendarClock, tools: Wrench,
   memory: Database, learn: GraduationCap, practice: Code2, profile: UserRound, activity: Activity, approvals: ShieldCheck, integrations: PlugZap, system: Cpu, settings: Settings,
 };
 
@@ -244,7 +244,7 @@ export function Shell({ page, children }: { page: PageId; children: ReactNode })
       <div className="main-col">
         <TopBar page={page} onMenu={() => setNavOpen((o) => !o)} />
         <StaleBanner />
-        <main id="main" className={`content ${page === "home" || page === "chat" ? "content--home" : page === "practice" ? "content--wide" : ""}`} tabIndex={-1}>{children}</main>
+        <main id="main" className={`content ${page === "home" || page === "chat" ? "content--home" : page === "practice" || page === "today" ? "content--wide" : ""}`} tabIndex={-1}>{children}</main>
       </div>
       {page !== "home" && page !== "chat" && page !== "practice" && <FloatingAssistant />}
       <Notices />

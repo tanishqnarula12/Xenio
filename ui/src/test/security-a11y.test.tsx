@@ -70,8 +70,9 @@ describe("accessibility", () => {
     await renderApp(new FakeApi(), "warroom");
     const nav = screen.getByRole("navigation", { name: "Mission Control" });
     expect(screen.getByRole("link", { name: "War Room" })).toHaveAttribute("aria-current", "page");
-    // wordmark + 10 everyday pages (DSA has its own) + Profile and Settings at the bottom (2026-12-08: the rest open from Settings > More)
-    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(13);
+    // wordmark + 11 everyday pages (DSA has its own; Today, the daily brief, since 2026-12-11) + Profile and Settings at the bottom
+    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(14);
+    expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute("href", "#/today");
     expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull(); // shown only while something waits
     expect(nav.querySelector(".sidebar-foot a[href='#/settings']")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Meetings" })).toBeInTheDocument();

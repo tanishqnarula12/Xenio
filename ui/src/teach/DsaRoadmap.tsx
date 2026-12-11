@@ -22,6 +22,9 @@ function Setting({ icon: Icon, label, hint, children }: { icon: typeof Bell; lab
 export function DsaRoadmap({ data, busy, change }: { data: DsaStatus; busy: boolean; change: (p: Record<string, unknown>) => Promise<void> }) {
   const [open, setOpen] = useState<string | null>(data.stages.find((s) => s.current)?.key ?? null);
   const s = data.settings;
+  // the time shown while the reminder is off, so switching it on has a real time to use (WebKit shows a time even when empty)
+  const [at, setAt] = useState(s.remind || "21:00");
+  const remindOn = Boolean(s.remind);
   const done = data.stages.filter((x) => x.done).length;
   return (
     <div className="rm">
@@ -40,12 +43,17 @@ export function DsaRoadmap({ data, busy, change }: { data: DsaStatus; busy: bool
           </Setting>
           <Setting icon={Shuffle} label="Problem mix" hint="What today's problem is drawn from">
             <select aria-label="Problems" value={s.mix} disabled={busy} onChange={(e) => void change({ action: "dsa_settings", mix: e.target.value })}>
-              <option value="both">Interview classics + XENIO's own</option><option value="interview">Interview classics only</option><option value="original">XENIO's own only</option>
+              <option value="both">Classics + XENIO's own</option><option value="interview">Interview classics only</option><option value="original">XENIO's own only</option>
             </select>
           </Setting>
-          <Setting icon={Bell} label="Reminder" hint={s.remind ? "Every day, and a last call at 23:00 if a streak would end" : "Off"}>
-            <input type="time" aria-label="Remind me at" value={s.remind} disabled={busy} onChange={(e) => void change({ action: "dsa_settings", remind: e.target.value, start: true })} />
-            {s.remind && <button type="button" className="btn btn--quiet btn--small" disabled={busy} onClick={() => void change({ action: "dsa_settings", remind: "" })}>Turn off</button>}
+          <Setting icon={Bell} label="Reminder" hint={remindOn ? "Every day, plus a last call at 23:00 if your streak would end" : "Off: no daily nudge"}>
+            <label className="switch">
+              <input type="checkbox" role="switch" checked={remindOn} disabled={busy} aria-label={`Daily reminder: ${remindOn ? "on" : "off"}`}
+                onChange={() => void change(remindOn ? { action: "dsa_settings", remind: "" } : { action: "dsa_settings", remind: at, start: true })} />
+              <span className="switch__track" aria-hidden="true" />
+            </label>
+            <input type="time" aria-label="Remind me at" value={remindOn ? s.remind : at} disabled={busy} className={remindOn ? "" : "is-off"}
+              onChange={(e) => { if (!e.target.value) return; setAt(e.target.value); if (remindOn) void change({ action: "dsa_settings", remind: e.target.value, start: true }); }} />
           </Setting>
         </div>
       </section>

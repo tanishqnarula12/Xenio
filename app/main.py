@@ -53,6 +53,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--connect-google", action="store_true",
                       help="sign in to Google (Calendar + read-only Gmail) with your own OAuth client")
     mode.add_argument("--disconnect-google", action="store_true", help="revoke and delete XENIO's Google sign-in")
+    mode.add_argument("--backup-now", action="store_true", help="make an encrypted backup to Google Drive now")
+    mode.add_argument("--restore-backup", nargs="?", const="latest", metavar="FILE",
+                      help="put a backup back (XENIO must be stopped): the newest in Drive, or a .xenio FILE")
     mode.add_argument("--briefing", action="store_true", help="print the daily briefing from the connected services")
     mode.add_argument("--tick", action="store_true", help="run due scheduled checks once (guarded) and print notifications")
     mode.add_argument("--desktop-stats", action="store_true",
@@ -425,6 +428,8 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     from app.integrations.calendar import default_calendar
 
     ctl.calendar = default_calendar()  # meeting briefings (Phase 9): the user's own Google Calendar, read only
+    if getattr(orchestrator, "fast", None) is not None:
+        orchestrator.fast.brief = lambda: ctl.daily_brief  # "play today's brief": the brief, never Spotify
     if engineering is not None:
         engineering.phantom = ctl.phantom
     if getattr(orchestrator, "gateway_restarted", None):
@@ -488,6 +493,8 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     from app.teacher.dsa import keep_coaching
 
     background.append(asyncio.ensure_future(keep_coaching(ctl.deliver_notifications)))  # today's DSA problem ready, and the reminders
+    background.append(asyncio.ensure_future(ctl.keep_briefing()))  # the daily brief, once a morning at the chosen time
+    background.append(asyncio.ensure_future(ctl.keep_backing_up()))  # the daily encrypted backup to Google Drive, once set up
     if proactive is not None:
         background.append(asyncio.ensure_future(proactive.run_forever(deliver=ctl.deliver_notifications)))
     if not args.ui_no_voice:
@@ -569,30 +576,88 @@ async def _run_engineer(settings: Settings, args: argparse.Namespace) -> int:
         await service.close()
 
 
+async def _run_backup_now(settings: Settings, args: argparse.Namespace) -> int:
+    from app.backup import BackupError, Backups
+
+    try:
+        out = await asyncio.to_thread(Backups(settings.data_dir).run, "command line")
+    except BackupError as exc:
+        print(f"Backup failed: {exc}")
+        return 1
+    print(f"Backed up to Google Drive (folder \"XENIO Backups\"): {out['last_name']}, {out['last_size'] / 1e6:.1f} MB "
+          f"in {out['seconds']} s, encrypted. Holds: {', '.join(out['contents'])}.")
+    return 0
+
+
+async def _run_restore_backup(settings: Settings, args: argparse.Namespace) -> int:
+    import getpass
+    from pathlib import Path
+
+    from app.backup import BackupError, Backups, Drive, restore, xenio_is_running
+
+    if xenio_is_running(args.ui_port):
+        print("Stop XENIO first (a restore replaces the files it has open), then run this again.")
+        return 1
+    try:
+        if args.restore_backup != "latest":
+            blob, what = Path(args.restore_backup).expanduser().read_bytes(), Path(args.restore_backup).name
+        else:
+            service = Backups(settings.data_dir)
+            drive = Drive(service.auth)
+            files = await asyncio.to_thread(lambda: drive.list(drive.folder()))
+            if not files:
+                print("No backups in Google Drive yet.")
+                return 1
+            what = files[0]["name"]
+            blob = await asyncio.to_thread(drive.download, files[0]["id"])
+        print(f"Restoring {what}. Today's files are moved aside first, so this can be undone.")
+        if input("Type RESTORE to go on: ").strip() != "RESTORE":
+            print("Nothing changed.")
+            return 1
+        passphrase = Backups(settings.data_dir).secret.get() or getpass.getpass("Backup passphrase: ")
+        out = restore(settings.data_dir, blob, passphrase)
+    except (BackupError, OSError) as exc:
+        print(f"Restore failed: {exc}")
+        return 1
+    print(f"Restored the backup of {out['created']}: {', '.join(out['restored'])}. The files it replaced are in {out['aside']}.")
+    return 0
+
+
 async def _run_connect_google(settings: Settings, args: argparse.Namespace) -> int:
     import webbrowser
     from pathlib import Path
 
     from app.integrations.base import IntegrationError
-    from app.integrations.google import find_client_file, sign_in
+    from app.integrations.google import find_client_file, saved_client, sign_in
     from app.safety.policy import known_folders
 
     project = Path(__file__).resolve().parents[1]
     client = Path(args.client_file).expanduser() if args.client_file else find_client_file(
         [known_folders()["Downloads"], Path.home() / "Downloads", settings.data_dir, project,
          project / "user_required_steps"])
+    if (client is None or not client.is_file()) and not args.client_file and (reuse := saved_client(settings.data_dir)):
+        print("Using the OAuth client of your current Google sign-in. XENIO asks for: read-only Gmail, your calendar "
+              "events, and Drive backups (only the files XENIO makes; enable the Google Drive API in your Cloud project).")
+        try:
+            state = await asyncio.to_thread(sign_in, reuse, webbrowser.open, folder=settings.data_dir)
+        except IntegrationError as exc:
+            print(f"Google sign-in failed: {exc}")
+            return 1
+        print(f"Google: {state.detail}." + (f"\n{state.setup}" if state.setup else ""))
+        return 0 if state.connected else 1
     if client is None or not client.is_file():
         print("No Google OAuth client file found (client_secret_*.json / credentials.json in Downloads or the "
               "XENIO folder).\n"
               "One-time setup in your own Google Cloud project (docs/PERSONAL_INTEGRATIONS.md):\n"
               "  1. https://console.cloud.google.com/projectcreate  - create a project (e.g. XENIO)\n"
-              "  2. https://console.cloud.google.com/apis/library   - enable Gmail API and Google Calendar API\n"
+              "  2. https://console.cloud.google.com/apis/library   - enable Gmail API, Google Calendar API and Google Drive API\n"
               "  3. https://console.cloud.google.com/auth/audience  - External; add your Google address as a test user\n"
               "  4. https://console.cloud.google.com/apis/credentials - Create credentials > OAuth client ID > Desktop app\n"
               "     > Download JSON into Downloads\n"
               "Then run this command again (or pass --client-file PATH).")
         return 1
-    print(f"Using the OAuth client {client} . XENIO asks for: read-only Gmail and your calendar events.")
+    print(f"Using the OAuth client {client} . XENIO asks for: read-only Gmail, your calendar events and Drive backups "
+          "(only the files XENIO makes).")
     try:
         state = await asyncio.to_thread(sign_in, client, webbrowser.open)
     except IntegrationError as exc:
@@ -714,6 +779,8 @@ def main(argv: list[str] | None = None) -> int:
         "barge-in-test": _run_barge_in_test,
         "connect-google": _run_connect_google,
         "disconnect-google": _run_disconnect_google,
+        "backup-now": _run_backup_now,
+        "restore-backup": _run_restore_backup,
         "briefing": _run_briefing,
         "tick": _run_tick,
         "desktop-stats": _run_desktop_stats,
@@ -726,6 +793,7 @@ def main(argv: list[str] | None = None) -> int:
         (m for m, on in (("health", args.health), ("install-guard", args.install_guard),
                          ("mic-test", args.mic_test), ("barge-in-test", args.barge_in_test),
                          ("connect-google", args.connect_google), ("disconnect-google", args.disconnect_google),
+                         ("backup-now", args.backup_now), ("restore-backup", args.restore_backup),
                          ("briefing", args.briefing), ("tick", args.tick), ("desktop-stats", args.desktop_stats), ("engineer", args.engineer),
                          ("voice", args.voice), ("ui", args.ui)) if on),
         "text",

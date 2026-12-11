@@ -169,9 +169,14 @@ class UiVoice(VoiceAssistant):
             before = self._state
             confined = bool(getattr(request, "confined", False)) and not strict
             what = request.description if len(request.description) <= 160 else request.description[:157] + "..."
+            locked = self.voice_id is not None and self.voice_id.active
             if strict:
                 prompts = (f"This is a high-risk action. This will {what}. Say confirm to continue, or no to cancel.",
                            "Please say confirm, or no.")
+            elif locked:  # Voice ID needs a second of speech to tell it is you: "yes" alone is too short
+                prompts = (f"This will {what}. Should I go ahead? Say: yes, go ahead" +
+                           (", or yes to all to finish this task in my workspace without asking." if confined else "."),
+                           "Please say: yes, go ahead. Or no.")
             else:
                 prompts = (f"This will {what}. Should I go ahead?" +
                            (" Say yes, or yes to all to finish this task in my workspace without asking." if confined else ""),
@@ -190,10 +195,23 @@ class UiVoice(VoiceAssistant):
                     if audio is None:
                         continue
                     self.set_state(State.TRANSCRIBING)
+                    whose = self.check_voice(audio)
                     try:
                         heard = strip_wake_words(await self.transcribe_utterance(audio), self.settings.name)
                     except STTError:
+                        if whose is not None:
+                            whose.cancel()
                         continue
+                    if whose is not None:
+                        checked = await whose
+                        if checked.kind != "you":  # only the owner answers by voice: anyone else, or unsure, goes to the screen
+                            event(log, "Voice ID refused a spoken approval", verdict=checked.kind, score=checked.as_dict()["score"])
+                            self.voice_refused(checked)
+                            self.set_state(State.SPEAKING)
+                            await self.speak("I couldn't tell that was you. I'll leave the question on your screen."
+                                             if checked.kind != "not_you" else
+                                             "Access denied. That isn't my owner's voice. I'll leave the question on your screen.")
+                            return
                     verdict = interpret_answer(heard, strict=strict)
                     event(log, "Approval answered aloud", verdict=verdict, whole_task=confined and wants_whole_task(heard))
                     if verdict == "yes":
@@ -210,6 +228,30 @@ class UiVoice(VoiceAssistant):
             finally:
                 if self._state in (State.SPEAKING, State.RECORDING, State.TRANSCRIBING):
                     self.set_state(before if before in (State.IDLE, State.THINKING) else State.IDLE)
+
+    def voice_refused(self, verdict) -> None:
+        """Voice ID turned a recording away: said on the page (Activity) too, with the score, never the words."""
+        what = "Access denied: not the owner's voice" if verdict.kind == "not_you" else f"Voice ID: {verdict.why or 'could not tell'}"
+        self.ctl.record_system(what, "problem", score=verdict.as_dict()["score"])
+
+    async def record_sample(self) -> tuple[np.ndarray | None, float]:
+        """Voice ID setup and its test: one phrase on XENIO's own microphone (the one requests are heard on), nothing
+        transcribed and nothing sent to Hermes. Returns the audio and its seconds of speech."""
+        if self._state is not State.IDLE or self._recorder is not None or self.ctl.turn_running():
+            raise RuntimeError("busy")
+        self.set_state(State.RECORDING)
+        try:
+            recorder = self._begin_recording(start_timeout=8.0)
+            if self._turn is not None:  # no early transcript: these words are not a request
+                self._turn[1].cancel()
+                self._turn = None
+            audio = await self._finish_recording(recorder)
+            return audio, (self._speech_seconds(audio) if audio is not None else 0.0)
+        finally:
+            if self._done_turn is not None:
+                self._done_turn[1].cancel()
+                self._done_turn = None
+            self.set_state(State.IDLE)
 
     def _drop_listening(self) -> None:
         if self._output is not None:
