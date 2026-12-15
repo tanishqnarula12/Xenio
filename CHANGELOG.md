@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 - **Streak lifelines.** Two a month: when a streak breaks on one or two recent missed days, "Recover streak" covers
   them. Covered days keep the streak alive without adding to it, and show as hearts on the heat map.
