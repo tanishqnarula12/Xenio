@@ -35,6 +35,7 @@ describe("the Chat page", () => {
     await waitFor(() => expect(api.chat).toHaveBeenCalled());
     expect(api.chat.mock.calls[0]!.slice(0, 3)).toEqual(["hello", "text", true]);
     expect(screen.getByText(/Replies stay on screen here/)).toBeInTheDocument();
+    expect(screen.getByText("XENIO can make mistakes. Check important info.")).toBeInTheDocument();
   });
 
   it("sends a long pasted prompt whole, and shows it with its own line breaks", async () => {
@@ -160,13 +161,42 @@ describe("your chats", () => {
     const api = new FakeApi();
     api.chats.mockResolvedValue({ chats: [chat("chat_b", "Teach me gravity")], current: null });
     await renderApp(api, "chat");
-    await userEvent.click(await list().findByRole("button", { name: "Delete Teach me gravity" }));
+    await userEvent.click(await list().findByRole("button", { name: "More for Teach me gravity" }));
+    await userEvent.click(list().getByRole("menuitem", { name: "Delete" }));
     expect(api.changeChat).not.toHaveBeenCalled();
     await userEvent.click(list().getByRole("button", { name: "Keep" }));
     expect(api.changeChat).not.toHaveBeenCalled();
-    await userEvent.click(list().getByRole("button", { name: "Delete Teach me gravity" }));
+    await userEvent.click(list().getByRole("button", { name: "More for Teach me gravity" }));
+    await userEvent.click(list().getByRole("menuitem", { name: "Delete" }));
     await userEvent.click(list().getByRole("button", { name: "Delete" }));
     expect(api.changeChat).toHaveBeenCalledWith("chat_b", "delete");
+  });
+
+  // 2026-12-15: "pin chats, and Phantom Mode chats told apart from normal ones, like Claude and ChatGPT"
+  it("pins, renames, and keeps Phantom Mode chats apart", async () => {
+    const api = new FakeApi();
+    api.chats.mockResolvedValue({ chats: [{ ...chat("chat_a", "Weekly DSA Progress Report"), pinned: true },
+                                          { ...chat("chat_p", "Reply to Riya on WhatsApp"), kind: "phantom" as const },
+                                          chat("chat_b", "Paneer Fried Rice Recipe")], current: null });
+    await renderApp(api, "chat");
+    expect(await list().findByText("Pinned")).toBeInTheDocument();
+    expect(list().getByLabelText("Phantom Mode")).toBeInTheDocument();
+    await userEvent.click(list().getByRole("button", { name: "More for Weekly DSA Progress Report" }));
+    await userEvent.click(list().getByRole("menuitem", { name: "Unpin" }));
+    expect(api.changeChat).toHaveBeenCalledWith("chat_a", "unpin");
+    await userEvent.click(list().getByRole("button", { name: "More for Paneer Fried Rice Recipe" }));
+    await userEvent.click(list().getByRole("menuitem", { name: "Pin" }));
+    expect(api.changeChat).toHaveBeenCalledWith("chat_b", "pin");
+    await userEvent.click(list().getByRole("button", { name: "More for Paneer Fried Rice Recipe" }));
+    await userEvent.click(list().getByRole("menuitem", { name: "Rename" }));
+    const box = list().getByRole("textbox", { name: "Chat name" });
+    await userEvent.clear(box);
+    await userEvent.type(box, "Dinner ideas{Enter}");
+    expect(api.renameChat).toHaveBeenCalledWith("chat_b", "Dinner ideas");
+    expect(api.renameChat).toHaveBeenCalledTimes(1);
+    await userEvent.click(list().getByRole("tab", { name: "Phantom" }));
+    expect(list().getByText("Reply to Riya on WhatsApp")).toBeInTheDocument();
+    expect(list().queryByText("Paneer Fried Rice Recipe")).toBeNull();
   });
 
   it("deletes them all only after asking", async () => {

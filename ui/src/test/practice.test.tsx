@@ -39,6 +39,27 @@ const status = (): DsaStatus => ({
 } as DsaStatus);
 
 describe("the DSA practice screen", () => {
+  it("shows this month's lifelines as hearts and offers to recover a streak broken on recent missed days", async () => {
+    const api = new FakeApi();
+    const broken = { ...status(), heat: [{ day: "2026-12-04", solved: 0 }, { day: "2026-12-05", solved: 0 }, { day: "2026-12-06", solved: 0 }],
+      streak: { ...streak, current: 0, at_risk: false, lifelines: { left: 2, per_month: 2, used: [], covered: [] },
+        recover: { days: ["2026-12-04", "2026-12-05"], cost: 2, streak: 3, possible: true } } };
+    const saved = { ...broken, streak: { ...broken.streak, current: 3, at_risk: true, recover: null,
+      lifelines: { left: 0, per_month: 2, used: ["2026-12-04", "2026-12-05"], covered: ["2026-12-04", "2026-12-05"] } } };
+    api.dsa.mockResolvedValueOnce(broken as DsaStatus).mockResolvedValue(saved as DsaStatus);
+    api.dsaProblems.mockResolvedValue({ problems: [] });
+    api.changeLearning.mockImplementation(async (c: Record<string, unknown>) => (c.action === "dsa_path"
+      ? { path: { steps: [], current: 0, done: 0, total: 0 } } : { streak: saved.streak }) as never);
+    within_app(api, <PracticePage param={null} />);
+    expect(await screen.findByText(/Your 3-day streak broke/)).toBeInTheDocument();
+    expect(screen.getByLabelText("2 of 2 streak lifelines left this month")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Recover streak · uses 2 lifelines" }));
+    expect(api.changeLearning).toHaveBeenCalledWith({ action: "dsa_recover_streak" });
+    expect(await screen.findByLabelText("0 of 2 streak lifelines left this month")).toBeInTheDocument();
+    expect(screen.queryByText(/streak broke/)).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText(/covered by a lifeline/)).toHaveLength(2);
+  });
+
   it("opens on Teach & Solve; the interview classics come next, then the sheet; a problem not written yet is written and opened in the editor", async () => {
     const api = new FakeApi();
     api.dsa.mockResolvedValue(status());

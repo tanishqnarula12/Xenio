@@ -232,11 +232,6 @@ export function drawCard(ctx: CanvasRenderingContext2D, p: DsaProfile, name: str
     ctx.font = `500 17px ${FONT}`;
     ctx.fillText("The first one is a solve away.", ax, ay + 22);
   }
-
-  // the promise
-  ctx.fillStyle = "#6b7079";
-  ctx.font = `500 15px ${FONT}`;
-  ctx.fillText("Every solve typed by hand on XENIO · no pasted or copied solutions count", 56, H - 34);
 }
 
 /** The card as a PNG, or null where the browser cannot draw (it then says so). */

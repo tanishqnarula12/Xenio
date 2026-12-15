@@ -354,7 +354,7 @@ export function DsaWorkbench({ problem: first, compact = false }: { problem: Dsa
       )}
       {confirming && (
         <ConfirmDialog title="Show the solution?" confirmLabel="Show it" onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void reveal(); }}
-          body="This ends the problem without credit: the idea comes back for review tomorrow. A hint or Review my code may get you there instead." />
+          body="You can still solve it after: typed by you, it counts as solved, for 30% of the XP. The idea also comes back for review tomorrow. A hint or Review my code keeps more of the XP." />
       )}
     </article>
   );

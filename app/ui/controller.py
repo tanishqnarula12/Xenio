@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -121,7 +122,6 @@ class UiController:
         self._runs_seen: dict[str, str] = {}
         self._settings_file = settings.data_dir / "ui" / "settings.json"
         self.voice = None  # the talk engine (app/ui/voice.py) once it runs; None = the page records itself
-        self._voice_id = None  # Voice ID, made on first use
         self._backups = None  # backups to Google Drive (app/backup.py), made on first use
         self._daily_brief = None  # the daily brief (app/daily_brief.py), made on first use
         self.overlay = None  # app.overlay.OrbHelper: the floating orb and summon shortcut (macOS)
@@ -365,6 +365,57 @@ class UiController:
             self.history.add(self.chat_id, message)
         except Exception:  # noqa: BLE001 - a full disk must not cost the user an answer
             log.exception("A message could not be kept in the chat history")
+            return
+        if message.get("role") == "assistant" and message.get("text"):
+            self._name_chat(self.chat_id)
+
+    def _name_chat(self, chat_id: str) -> None:
+        """After a chat's first answer: a short topic title from a fast model, in the background (app/ui/titles.py). Once per chat."""
+        from app.ui import titles
+
+        naming = self.__dict__.setdefault("_naming", set())
+        if chat_id in naming:
+            return
+        try:
+            if not self.history.needs_name(chat_id):
+                return
+            said = self.history.messages(chat_id)
+        except Exception:  # noqa: BLE001 - the first-words name stays
+            return
+        first = next((str(m.get("text") or "") for m in said if m.get("role") == "user" and m.get("text")), "")
+        reply = next((str(m.get("text") or "") for m in said if m.get("role") == "assistant" and m.get("text")), "")
+        if not first or not reply:
+            return
+        naming.add(chat_id)
+
+        def work() -> None:
+            try:
+                title = titles.make_title(self.redact(first), self.redact(reply))
+                if title and self.history.name(chat_id, self.redact(title)):
+                    self.hub.publish("chats.changed", {})
+            except Exception:  # noqa: BLE001
+                log.exception("The chat could not be named")
+            finally:
+                naming.discard(chat_id)
+
+        threading.Thread(target=work, name="xenio-chat-title", daemon=True).start()
+
+    def chat_pin(self, chat_id: str, pinned: bool) -> dict:
+        self._require_chat(chat_id)
+        self.history.pin(chat_id, pinned)
+        self.hub.publish("chats.changed", {})
+        return {"ok": True, "pinned": pinned}
+
+    def chat_rename(self, chat_id: str, title: str) -> dict:
+        self._require_chat(chat_id)
+        title = " ".join(self.redact(str(title or "")).split())
+        if not title:
+            raise UiError("a chat needs a name", 422)
+        if len(title) > 80:
+            raise UiError("keep the name under 80 characters", 422)
+        self.history.name(chat_id, title, by_user=True)
+        self.hub.publish("chats.changed", {})
+        return {"ok": True, "title": title}
 
     async def _join_chat(self, first_words: str) -> str | None:
         """Before a message: the chat it belongs to, and what the model needs to carry on one that was reopened. A session holds one chat's words, so another chat gets a
@@ -792,6 +843,12 @@ class UiController:
 
     def phantom_changed(self, snapshot: dict) -> None:
         self.state.phantom = snapshot if (snapshot.get("offer") or snapshot.get("session")) else None
+        if snapshot.get("session") and self.chat_id:  # the chat Phantom Mode was started from is a Phantom chat in the list
+            try:
+                if self.history.mark(self.chat_id, "phantom"):
+                    self.hub.publish("chats.changed", {})
+            except Exception:  # noqa: BLE001 - the label is not worth a failed takeover
+                log.exception("The chat could not be marked as a Phantom chat")
         self.publish_state()
 
     def phantom_notify(self, title: str, message: str, tone: str = "info") -> None:
@@ -1872,7 +1929,7 @@ class UiController:
         return EmailIntegration()
 
     def _brief_heads_up(self) -> dict:
-        """Small things worth a glance: approvals waiting, the backup, Voice ID. Read from XENIO's own state only."""
+        """Small things worth a glance: approvals waiting, the backup. Read from XENIO's own state only."""
         items = []
         try:
             waiting = len(self.approvals().get("pending") or [])
@@ -1890,11 +1947,6 @@ class UiController:
                 age = (datetime.now() - datetime.fromisoformat(b["last_ok"][:19])).days
                 if age >= 2:
                     items.append({"tone": "warn", "text": f"Last backup was {age} days ago", "href": "#/settings"})
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            if not self.voice_id.status()["enrolled"]:
-                items.append({"tone": "info", "text": "Voice ID is not set up: anyone can say yes to XENIO", "href": "#/settings"})
         except Exception:  # noqa: BLE001
             pass
         return {"items": items}
@@ -1956,67 +2008,8 @@ class UiController:
             except Exception:  # noqa: BLE001 - a backup must never take XENIO down
                 log.warning("The daily backup check failed", exc_info=True)
 
-    @property
-    def voice_id(self):
-        """Voice ID (app/voice/voiceid.py): the owner's voiceprint, made and kept on this Mac."""
-        if self._voice_id is None:
-            from app.voice.voiceid import create_voice_id
-
-            self._voice_id = create_voice_id(self.settings)
-        return self._voice_id
-
-    def voice_id_op(self, op: str) -> dict:
-        """Voice ID from Settings: status, sample (read the next phrase), finish, restart, test, on, off, forget.
-        Recording uses XENIO's own microphone, so the voiceprint is made where requests are heard."""
-        from app.voice.voiceid import VoiceIdError
-
-        vid = self.voice_id
-        try:
-            if op == "status":
-                return vid.status()
-            if op == "restart":
-                vid.restart_enrolment()
-                return vid.status()
-            if op == "finish":
-                out = vid.finish_enrolment()
-                self.record_system("Voice ID set up: XENIO now acts only on your voice", "info")
-                return out
-            if op in ("on", "off"):
-                out = vid.set_enabled(op == "on")
-                self.record_system(f"Voice ID turned {op}", "info")
-                return out
-            if op == "forget":
-                out = vid.forget()
-                self.record_system("Voice ID forgotten: the voiceprint was deleted", "info")
-                return out
-            if op in ("sample", "test"):
-                if op == "test" and not vid.enrolled:
-                    raise VoiceIdError("set up Voice ID first: read the three phrases")
-                audio, seconds = self._record_for_voice_id()
-                from app.voice.audio import SAMPLE_RATE, encode_wav
-
-                wav = encode_wav(audio, SAMPLE_RATE)
-                if op == "sample":
-                    return {**vid.status(), **self.run(vid.add_sample(wav, seconds), timeout=15), "seconds": round(seconds, 1)}
-                verdict = self.run(vid.check(wav, seconds, force=True), timeout=15)
-                return {**vid.status(), "test": verdict.as_dict(), "seconds": round(seconds, 1)}
-        except VoiceIdError as exc:
-            raise UiError(str(exc), 422) from None
-        raise UiError("unknown Voice ID step", 400)
-
-    def _record_for_voice_id(self):
-        engine = self._engine()
-        try:
-            audio, seconds = self.run(engine.record_sample(), timeout=40)
-        except RuntimeError:
-            raise UiError("XENIO is busy listening or answering: try again in a moment", 409) from None
-        if audio is None:
-            raise UiError("nothing was heard: read the phrase out loud after pressing the button", 422)
-        return audio, seconds
-
     def attach_voice(self, engine) -> None:
         engine.wake_enabled = bool(self.ui_settings()["wake_word"])
-        engine.voice_id = self.voice_id
         if self.voice_problem:
             self.record_system("Voice works again", "recovery")
         self.voice, self.voice_problem = engine, ""
@@ -2877,6 +2870,9 @@ class UiController:
     def dsa_report(self, period: str) -> dict:
         return self._dsa().report(period)
 
+    def dsa_day(self, day: str) -> dict:
+        return self._dsa().day(day)
+
     def dsa_problems(self) -> dict:
         return {"problems": self._dsa().problems()}
 
@@ -2972,6 +2968,18 @@ class UiController:
                     elif action == "dsa_interviewer":  # the talking mock interviewer inside a strict round (never the solution)
                         return dsa.interviewer(get("id"), str(get("op") or ""), str(get("text") or "")[:2000], str(get("code") or "")[:20000],
                                                str(get("verdict") or ""))
+                    elif action == "dsa_speed":  # 2026-12-12: the speed drill (pattern + Big-O in 60 s), only on what has been studied
+                        op, sp = str(get("op") or "history"), dsa.speed
+                        if op == "start":
+                            return sp.start()
+                        if op == "answer":
+                            return sp.answer(get("id"), int(get("index") or 0), str(get("pattern") or "")[:200], str(get("time") or "")[:40],
+                                             float(get("seconds") or 0), str(get("said") or "")[:600])
+                        if op == "finish":
+                            return sp.finish(get("id"))
+                        if op == "view":
+                            return sp.view(get("id"))
+                        return sp.history()
                     elif action == "dsa_contests":  # the rating, the contest under way, the ones before
                         return dsa.contests()
                     elif action == "dsa_contest_start":  # 3 problems, 90 minutes, strict rules (a missing level is written first)
@@ -3012,6 +3020,8 @@ class UiController:
                         out = {"problem": dsa.solution_in(get("id"), str(get("language") or ""))}
                     elif action == "dsa_ask":
                         out = dsa.ask(get("id"), str(get("text") or ""), str(get("code") or "")[:60_000], str(get("language") or ""))
+                    elif action == "dsa_recover_streak":  # spend this month's lifelines on the missed days that broke the streak
+                        out = {"streak": dsa.recover_streak()}
                     elif action == "dsa_hint":
                         out = {"problem": dsa.hint(get("id"))}
                     elif action == "dsa_reveal":

@@ -1,0 +1,42 @@
+name: Bug report
+description: Something in XENIO does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems: do not open an issue.** See SECURITY.md.
+        Never paste API keys, tokens or your `.env` here. Remove personal data from logs first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start XENIO with `python -m app.main --ui`
+        2. Say "..."
+        3. ...
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Voice, Chat, Desktop control, War Room, XENIO Code, DSA coach, Meetings, Phantom Mode, Today / daily brief, Install / setup, Other]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: macOS, Python and XENIO version
+      placeholder: macOS 26.2, Python 3.14, commit abc1234
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant lines from `~/.local/share/xenio/logs/xenio.log`, with personal data removed.
+      render: text

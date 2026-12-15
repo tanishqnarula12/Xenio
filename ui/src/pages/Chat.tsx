@@ -1,6 +1,6 @@
-import { AudioLines, History, MessageSquarePlus, Share, Trash2 } from "lucide-react";
+import { AudioLines, Ghost, History, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Search, Share, Trash2 } from "lucide-react";
 import { ShareDialog } from "../components/Share";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChatSummary } from "../api/types";
 import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
@@ -10,6 +10,12 @@ import { useOrbState } from "../components/useOrbState";
 import { useApp, useAppState } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
+
+/** The empty chat's greeting, by the hour, as Claude's: calm, one line. */
+export function greeting(now = new Date()): string {
+  const h = now.getHours();
+  return h < 5 ? "Working late?" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
 
 function whenOf(iso: string, now = new Date()): string {
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -21,13 +27,19 @@ function whenOf(iso: string, now = new Date()): string {
   return "Earlier";
 }
 
-/** Your conversations, newest first: open one and carry on, as in Claude or ChatGPT. A search looks through their words too. */
+type ChatFilter = "all" | "chat" | "phantom";
+
+/** Your conversations, as in Claude or ChatGPT: pinned ones on top, then newest first, each named by its topic (a model names it after the
+ *  first answer). Chats Phantom Mode ran from carry its mark and have their own filter. A search looks through their words too. */
 function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void }) {
   const { app } = useApp();
   const busy = useAppState((s) => Boolean(s.assistant?.turn));
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ChatFilter>("all");
   const [asking, setAsking] = useState<string | null>(null);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   useEffect(() => { const t = setTimeout(() => setQuery(typed.trim()), 250); return () => clearTimeout(t); }, [typed]);
   const list = useResource((signal) => app.api.chats(query, signal), ["chats"], [query]);
@@ -40,32 +52,74 @@ function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void
     setAsking(null);
     void app.api.changeChat(id, "delete").catch(failed("That chat could not be deleted"));
   };
+  const pin = (chat: ChatSummary) => {
+    setMenu(null);
+    void app.api.changeChat(chat.id, chat.pinned ? "unpin" : "pin").catch(failed(chat.pinned ? "That chat could not be unpinned" : "That chat could not be pinned"));
+  };
+  const rename = (chat: ChatSummary, title: string) => {
+    setRenaming(null);
+    const name = title.trim();
+    if (!name || name === chat.title) return;
+    void app.api.renameChat(chat.id, name).catch(failed("That chat could not be renamed"));
+  };
+  const phantoms = list.data?.chats.filter((c) => c.kind === "phantom").length ?? 0;
   return (
     <aside className="chat-side" aria-label="Your chats">
       <Button variant="quiet" className="chat-side__new" onClick={onNew}><MessageSquarePlus size={16} aria-hidden="true" /> New chat</Button>
-      <input className="chat-side__search" type="search" value={typed} placeholder="Search your chats" aria-label="Search your chats" onChange={(e) => setTyped(e.target.value)} />
+      <label className="chat-side__search">
+        <Search size={14} aria-hidden="true" />
+        <input type="search" value={typed} placeholder="Search" aria-label="Search your chats" onChange={(e) => setTyped(e.target.value)} />
+      </label>
+      {phantoms > 0 && (
+        <div className="chat-filter" role="tablist" aria-label="Which chats">
+          {([["all", "All"], ["chat", "Chats"], ["phantom", "Phantom"]] as const).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={filter === key} className="chat-filter__tab" onClick={() => setFilter(key)}>
+              {key === "phantom" && <Ghost size={12} aria-hidden="true" />}{label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="chat-side__list">
         <Loaded resource={list} what="your chats">
           {(data) => {
-            if (!data.chats.length) return <p className="meta chat-group">{query ? "No chat has those words." : "Your chats will be kept here."}</p>;
+            const shown = data.chats.filter((c) => filter === "all" || (c.kind ?? "chat") === filter);
+            if (!shown.length) return <p className="meta chat-group">{query ? "No chat has those words." : filter === "phantom" ? "No Phantom Mode chats yet." : "Your chats will be kept here."}</p>;
             let group = "";
-            return data.chats.map((chat) => {
-              const when = whenOf(chat.updated);
+            return shown.map((chat) => {
+              const when = chat.pinned ? "Pinned" : whenOf(chat.updated);
               const heading = when !== group ? when : null;
               group = when;
+              const phantom = chat.kind === "phantom";
               return (
                 <div key={chat.id}>
-                  {heading && <p className="chat-group">{heading}</p>}
+                  {heading && <p className="chat-group">{chat.pinned && <Pin size={11} aria-hidden="true" />}{heading}</p>}
                   {asking === chat.id ? (
                     <div className="chat-item__confirm" role="group" aria-label={`Delete ${chat.title}?`}>
                       <span>Delete this chat?</span>
                       <Button variant="quiet" onClick={() => remove(chat.id)}>Delete</Button>
                       <Button variant="quiet" onClick={() => setAsking(null)}>Keep</Button>
                     </div>
+                  ) : renaming === chat.id ? (
+                    <form className="chat-item chat-item--rename" onSubmit={(e) => { e.preventDefault(); rename(chat, String(new FormData(e.currentTarget).get("title") ?? "")); }}>
+                      <input name="title" className="chat-item__input" defaultValue={chat.title} maxLength={80} aria-label="Chat name" autoFocus
+                        onFocus={(e) => e.currentTarget.select()} onBlur={(e) => rename(chat, e.currentTarget.value)}
+                        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setRenaming(null); } }} />
+                    </form>
                   ) : (
-                    <div className={`chat-item ${chat.id === data.current ? "chat-item--current" : ""}`}>
-                      <button type="button" className="chat-item__open" aria-disabled={busy} aria-current={chat.id === data.current ? "true" : undefined} title={chat.title} onClick={() => open(chat)}>{chat.title}</button>
-                      <IconButton className="chat-item__delete" label={`Delete ${chat.title}`} icon={Trash2} onClick={() => setAsking(chat.id)} />
+                    <div className={`chat-item ${chat.id === data.current ? "chat-item--current" : ""} ${menu === chat.id ? "chat-item--menu" : ""}`}>
+                      <button type="button" className="chat-item__open" aria-disabled={busy} aria-current={chat.id === data.current ? "true" : undefined} title={phantom ? `${chat.title} · Phantom Mode` : chat.title} onClick={() => open(chat)}>
+                        {phantom && <Ghost size={13} className="chat-item__kind" aria-label="Phantom Mode" />}
+                        <span className="chat-item__title" key={chat.title}>{chat.title}</span>
+                      </button>
+                      <IconButton className="chat-item__more" label={`More for ${chat.title}`} icon={MoreHorizontal} aria-haspopup="menu" aria-expanded={menu === chat.id}
+                        onClick={() => setMenu((v) => v === chat.id ? null : chat.id)} />
+                      {menu === chat.id && (
+                        <ChatMenu onClose={() => setMenu(null)} items={[
+                          { label: chat.pinned ? "Unpin" : "Pin", icon: chat.pinned ? PinOff : Pin, run: () => pin(chat) },
+                          { label: "Rename", icon: Pencil, run: () => { setMenu(null); setRenaming(chat.id); } },
+                          { label: "Delete", icon: Trash2, run: () => { setMenu(null); setAsking(chat.id); }, danger: true },
+                        ]} />
+                      )}
                     </div>
                   )}
                 </div>
@@ -81,6 +135,35 @@ function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void
         ) : <button type="button" onClick={() => setClearing(true)}>Delete all chats</button>}
       </div>
     </aside>
+  );
+}
+
+interface MenuItem { label: string; icon: typeof Pin; run: () => void; danger?: boolean }
+
+/** A chat's small menu: Pin, Rename, Delete. Arrow keys move, Esc or a click outside closes it. */
+function ChatMenu({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const away = (e: PointerEvent) => { if (!ref.current?.parentElement?.contains(e.target as Node)) onClose(); };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [onClose]);
+  const keys = (e: React.KeyboardEvent) => {
+    const all = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "Escape") { e.preventDefault(); onClose(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); all[(at + 1) % all.length]?.focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); all[(at - 1 + all.length) % all.length]?.focus(); }
+  };
+  return (
+    <div className="chat-menu" role="menu" ref={ref} onKeyDown={keys}>
+      {items.map(({ label, icon: Icon, run, danger }) => (
+        <button key={label} type="button" role="menuitem" className={`chat-menu__item ${danger ? "chat-menu__item--danger" : ""}`} onClick={run}>
+          <Icon size={14} aria-hidden="true" /> {label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -103,7 +186,7 @@ export function ChatPage() {
     app.store.notify({ tone: "danger", title: "Could not start a new conversation", message: e.message }));
 
   return (
-    <div className={`chat-layout ${side ? "chat-layout--side" : ""}`}>
+    <div className={`chat-layout ${side ? "chat-layout--side" : ""} ${empty ? "chat-layout--empty" : ""}`}>
     {side && <ChatList onPicked={() => { if (window.innerWidth <= 820) setSide(false); }} onNew={() => { newConversation(); if (window.innerWidth <= 820) setSide(false); }} />}
     <div className="chat-page">
       <h1 className="sr-only">Chat</h1>
@@ -123,8 +206,8 @@ export function ChatPage() {
         <div className="chat-page__column">
           {empty ? (
             <div className="chat-page__empty">
-              <p className="chat-page__hello">What can I do for you?</p>
-              <p className="meta">Ask anything, add a file, ask for a lesson or a picture, or tell XENIO what to do on your Mac.</p>
+              <p className="chat-page__hello">{greeting()}</p>
+              <p className="meta chat-page__ask">What can I do for you?</p>
             </div>
           ) : <Transcript quiet />}
         </div>
@@ -137,7 +220,7 @@ export function ChatPage() {
             <PlansToStart />
           </div>
           {busy && !approvals && !answering && <p className="chat-status" role="status"><span className="chat-status__dot" aria-hidden="true" /> {sentence}</p>}
-          <Composer autoFocus quiet idleHint="Enter to send, Shift+Enter for a new line. Replies stay on screen here." />
+          <Composer autoFocus quiet disclaimer idleHint={<span className="sr-only">Enter to send, Shift+Enter for a new line. Replies stay on screen here.</span>} />
         </div>
       </div>
     </div>

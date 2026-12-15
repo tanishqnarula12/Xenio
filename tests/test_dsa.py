@@ -182,6 +182,46 @@ class TestDiscipline:
         clock.now += DAY  # the 8th: the 7th was missed
         assert coach.streak()["current"] == 0 and coach.streak()["best"] == 3
 
+    def test_lifelines_recover_a_streak_broken_by_missed_days_two_a_month(self, world, monkeypatch):
+        """2026-12-16 request: "an option to recover streak like 2 hearts or lifelines in one month"."""
+        coach, nabh, clock = world
+        monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
+        for day in ("2026-12-01", "2026-12-02", "2026-12-03"):
+            self.solve_on(coach, nabh, clock, day)
+        clock.now += 3 * DAY  # the 6th: the 4th and 5th were missed
+        s = coach.streak()
+        assert s["current"] == 0 and s["lifelines"]["left"] == 2
+        assert s["recover"] == {"days": ["2026-12-04", "2026-12-05"], "cost": 2, "streak": 3, "possible": True}
+        s = coach.recover_streak()
+        assert s["current"] == 3 and s["at_risk"] and s["recover"] is None and s["lifelines"]["left"] == 0
+        assert s["lifelines"]["used"] == ["2026-12-04", "2026-12-05"]
+        self.solve_on(coach, nabh, clock, "2026-12-06")
+        assert coach.streak()["current"] == 4 and coach.streak()["best"] == 4  # covered days bridge, they do not count
+        with pytest.raises(TeachError, match="no broken streak"):
+            coach.recover_streak()
+        clock.now += 2 * DAY  # the 8th: the 7th missed, but no lifelines are left this month
+        s = coach.streak()
+        assert s["current"] == 0 and s["recover"]["cost"] == 1 and not s["recover"]["possible"]
+        with pytest.raises(TeachError, match="needs 1 lifeline and 0 are left"):
+            coach.recover_streak()
+
+    def test_lifelines_refill_each_month_and_cannot_bridge_old_or_long_gaps(self, world, monkeypatch):
+        coach, nabh, clock = world
+        monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
+        for day in ("2026-11-28", "2026-11-29"):
+            self.solve_on(coach, nabh, clock, day)
+        clock.now += 2 * DAY  # December 1st: November 30th missed
+        assert coach.recover_streak()["current"] == 2 and coach.streak()["lifelines"]["left"] == 1
+        self.solve_on(coach, nabh, clock, "2026-12-01")
+        clock.now += 4 * DAY  # three days missed in a row: too long to recover
+        assert coach.streak()["recover"] is None
+        for day in ("2026-12-10", "2026-12-12", "2026-12-13", "2026-12-14"):
+            self.solve_on(coach, nabh, clock, day)
+        clock.now += DAY  # the 15th: the 11th, four days back, is too old to recover now
+        assert coach.streak()["current"] == 3 and coach.streak()["recover"] is None
+        clock.now = datetime.strptime("2027-01-02 10:00", "%Y-%m-%d %H:%M").timestamp()
+        assert coach.streak()["lifelines"]["left"] == 2 and coach.streak()["lifelines"]["used"] == []
+
     def test_the_daily_goal_decides_what_a_day_is(self, world, monkeypatch):
         coach, nabh, clock = world
         monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
@@ -383,13 +423,18 @@ class TestUnderstandingAndPoints:
         assert coach.submit(p["id"], "python", SOLUTION, typed=100)["points"] == 12  # 20 with a hint: 60%
         assert {a["key"] for a in coach.awards() if a["earned"]} == {"first_solve", "first_medium"}
 
-    def test_levels_never_go_down_and_a_shown_solution_earns_nothing(self, world):
+    def test_levels_never_go_down_and_a_shown_solution_earns_a_little(self, world):
+        """Until 2026-12-14 a shown solution earned nothing and the problem could never count. The learner asked for it to count,
+        for less: 30% of the XP (an Easy: 3 of 10), as long as it is typed, not pasted."""
         coach, nabh, _ = world
         nabh.answers.append(made())
         p = coach.today()
         coach.reveal(p["id"])
-        assert coach.submit(p["id"], "python", SOLUTION, typed=100)["points"] == 0
-        assert coach.xp() == {"points": 0, "level": 1, "title": "Beginner", "floor": 0, "next": 50, "solved": {"Easy": 0, "Medium": 0, "Hard": 0}}
+        assert coach.problem(p["id"])["worth"] == 3
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100)
+        assert out["points"] == 3 and out["solved_now"] and coach.problem(p["id"])["status"] == "solved"
+        assert coach.xp() == {"points": 3, "level": 1, "title": "Beginner", "floor": 0, "next": 50, "solved": {"Easy": 1, "Medium": 0, "Hard": 0},
+                              "lessons": 0, "lesson_points": 0}
 
     def test_old_databases_get_the_new_columns(self, tmp_path):
         import sqlite3
@@ -1215,3 +1260,233 @@ class TestInterviewByLevel:
         card = coach.interviewer(pid, "score")["score"]
         assert card["hire"] == "Lean no hire" and card["level"] == "Hard" and card["style"] == "Bar raiser" and card["hints"] == 2
         assert "Hard bar raiser" in seen[-1]
+
+
+class TestTheReportInTheChat:
+    """2026-12-13: "tell me my dsa report" went to the model, which stalled for a minute, then read out the general tutor's
+    lesson state instead of the coach's record. It is answered from the record now, without the model."""
+
+    @pytest.mark.parametrize("words,period", [
+        ("tell me my dsa report", "week"), ("tell me my dsa coach report", "week"), ("Tell me my dear say coach report.", "week"),
+        ("Show me my DSA report bro", "week"), ("my monthly dsa report", "month"), ("dsa report for this month", "month"),
+        ("D.S.A. report", "week"), ("how did i do in dsa this week?", "week"), ("how have i been doing in DSA this month", "month"),
+        ("what's my coding report", "week"), ("Hey Xenio, give me my weekly DSA report please", "week"),
+    ])
+    def test_what_asks_for_the_report(self, words, period):
+        assert parse_dsa_command(words) == {"action": "report", "period": period}
+
+    @pytest.mark.parametrize("words", ["write a report on DSA", "tell me my essay report", "dsa report generator in python", "report a bug"])
+    def test_what_does_not(self, words):
+        assert parse_dsa_command(words) is None
+
+    def test_the_fast_path_says_the_record_and_shows_the_card(self, world, monkeypatch):
+        from app.fastpath import FastPath
+        from app.safety.policy import PathPolicy
+
+        coach, nabh, _ = world
+        monkeypatch.setattr(dsa_module, "_coach", coach)
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.submit(p["id"], "python", WRONG, typed=50, seconds=60)
+        coach.submit(p["id"], "python", SOLUTION, typed=100, seconds=60)
+        asked = len(nabh.asked) if hasattr(nabh, "asked") else None
+        fast = FastPath(PathPolicy(workspace=coach.store.path.parent))
+        reply = asyncio.run(fast.handle("tell me my dsa report"))
+        assert reply.ok and reply.attachments == [{"kind": "dsa_report", "id": "week"}]
+        assert reply.text.startswith("This week: 1 problem solved (1 ") and "2 submissions, 50% accepted" in reply.text
+        assert "Last week: 0 solved, so you're up 1." in reply.text
+        if asked is not None:
+            assert len(nabh.asked) == asked  # no model
+        reply = asyncio.run(fast.handle("my monthly dsa report"))
+        assert reply.attachments == [{"kind": "dsa_report", "id": "month"}] and reply.text.startswith("This month:")
+
+    def test_an_empty_record_says_so_plainly(self, world):
+        from app.teacher.dsa import describe_report
+
+        coach, _, _ = world
+        words = describe_report(coach.report("week"))
+        assert words.startswith("This week: 0 problems solved, 0 minutes of practice on 0 days.") and "Nothing solved" in words
+
+    def test_the_model_can_read_it_too_and_it_is_only_reading(self, world, monkeypatch):
+        from app.safety.policy import RiskLevel, classify_teach_tool
+        from app.tools import teacher as teacher_tool
+
+        coach, _, _ = world
+        monkeypatch.setattr(dsa_module, "_coach", coach)
+        teacher_tool.install(coach.teacher)
+        try:
+            out = teacher_tool.teach({"action": "dsa_report", "period": "month"}, None)
+        finally:
+            teacher_tool.install(None)
+        assert out.ok and out.data["period"] == "month" and "This month:" in out.data["report"]
+        assert classify_teach_tool({"action": "dsa_report"}).level == RiskLevel.READ
+
+
+class TestHelpStillCounts:
+    """2026-12-14: "don't just block XENIO: problems solved with XENIO must count as solved; 6 XP instead of 12 is fine, and a fix of
+    my code can cost 2 XP"."""
+
+    def test_a_medium_solved_after_the_solution_earns_6_and_counts(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.store.execute("UPDATE dsa_problems SET level = 'Medium' WHERE id = ?", (p["id"],))
+        coach.reveal(p["id"])
+        assert coach.problem(p["id"])["seen"] and coach.problem(p["id"])["worth"] == 6
+        out = coach.submit(p["id"], "python", SOLUTION, typed=100)
+        assert out["solved_now"] and out["points"] == 6 and out["counted"]
+        assert coach.streak()["today"] == 1 and coach.streak()["current"] == 1  # today's count and the streak
+        assert coach.status()["heat"][-1]["solved"] == 1  # and today's square on the heat map
+
+    def test_pasting_the_shown_solution_still_does_not_count(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.reveal(p["id"])
+        out = coach.submit(p["id"], "python", SOLUTION, pasted=400)
+        assert not out["solved_now"] and out["flags"] == ["pasted"] and coach.problem(p["id"])["status"] == "revealed"
+
+    def test_each_fix_costs_2_and_a_solve_always_earns_at_least_1(self, world):
+        coach, nabh, _ = world
+        nabh.answers.append(made())
+        p = coach.today()
+        coach.store.execute("UPDATE dsa_problems SET fixes = 2 WHERE id = ?", (p["id"],))
+        assert coach.problem(p["id"])["worth"] == 10 - 4
+        coach.store.execute("UPDATE dsa_problems SET fixes = 9, seen = 1 WHERE id = ?", (p["id"],))
+        assert coach.problem(p["id"])["worth"] == 1
+
+    def test_a_problem_whose_solution_was_shown_before_today_can_be_solved_now(self, tmp_path):
+        import sqlite3
+
+        from app.teacher.engine import Teacher
+        from app.teacher.store import LearningStore
+
+        store = LearningStore(tmp_path / "l.db")
+        DsaCoach(Teacher(store, nabh_factory=lambda: None))
+        conn = sqlite3.connect(tmp_path / "l.db")
+        conn.execute("ALTER TABLE dsa_problems DROP COLUMN seen")  # as before the change
+        conn.execute("INSERT INTO dsa_problems (day, kind, stage, concept, level, title, body, checks, status, created) "
+                     "VALUES ('2026-12-01', 'daily', 'arrays', 'x', 'Easy', 'Two Sum', '{}', '[]', 'revealed', '2026-12-01T10:00:00')")
+        conn.commit()
+        conn.close()
+        DsaCoach(Teacher(LearningStore(tmp_path / "l.db"), nabh_factory=lambda: None))
+        row = sqlite3.connect(tmp_path / "l.db").execute("SELECT seen FROM dsa_problems WHERE title = 'Two Sum'").fetchone()
+        assert row == (1,)
+
+
+class TestLessonsEarnXp:
+    """2026-12-14: "completing lessons will give XP too". 10 for a finished lesson, 1 less for each revealed step, never under 5."""
+
+    @staticmethod
+    def lesson(coach, idea, steps=2, reached=2, skipped=0, revealed=0):
+        body = {"title": idea, "hook": "", "recap": [], "outline": [f"part {i}" for i in range(steps)],
+                "steps": [{"title": f"Step {i}", "teach": f"idea {i}", "check": {"kind": "choice", "question": "which?", "options": ["no", "yes"], "answer": 1, "why": "because"}}
+                          for i in range(steps)]}
+        answers = {str(i): {"right": True, "tries": 1, **({"revealed": True} if i < revealed else {})} for i in range(min(reached, steps))}
+        coach.store.execute("INSERT OR REPLACE INTO dsa_lessons (stage, idea, body, reached, answers, skipped, created) VALUES ('arrays', ?, ?, ?, ?, ?, ?)",
+                            (idea, json.dumps(body), reached, json.dumps(answers), skipped, coach._now()))
+
+    def test_finished_lessons_count_unfinished_and_skipped_do_not(self, world):
+        coach, _, _ = world
+        self.lesson(coach, "Counting with a hash map")                   # finished: 10
+        self.lesson(coach, "Prefix sums", steps=8, reached=8, revealed=7)  # finished, 7 revealed: 10 - 7 -> at least 5
+        self.lesson(coach, "Sorting to find pairs and groups", reached=1)  # half way: nothing yet
+        xp = coach.xp()
+        assert xp["points"] == 15 and xp["lessons"] == 2 and xp["lesson_points"] == 15
+        self.lesson(coach, "Sorting to find pairs and groups", skipped=1, reached=0)
+        assert coach.xp()["points"] == 15  # "I already know this" is not a finished lesson
+
+    def test_answering_the_last_step_says_the_xp(self, world):
+        coach, _, _ = world
+        coach.prefetch = False
+        self.lesson(coach, "Counting with a hash map", steps=2, reached=1)
+        out = coach.answer_step("arrays", "Counting with a hash map", 1, 1)
+        assert out["right"] and out["lesson_xp"] == 10 and out["xp"]["points"] == 10
+        self.lesson(coach, "Prefix sums", steps=2, reached=0)
+        assert "lesson_xp" not in coach.answer_step("arrays", "Prefix sums", 0, 1)  # not the last step
+
+
+class TestADayOnTheHeatMap:
+    """2026-12-14: "if I click on a particular day on the heat map it must show which lesson and whatever progress was completed that day"."""
+
+    def test_a_day_shows_its_solves_attempts_time_and_lessons_and_nothing_from_other_days(self, world):
+        coach, nabh, clock = world
+        coach.prefetch = False
+        nabh.answers += [made(), made(title="Other crates")]
+        p = coach.today()
+        coach.submit(p["id"], "python", WRONG, typed=50, seconds=60)
+        coach.submit(p["id"], "python", SOLUTION, typed=100, seconds=60)
+        q = coach.another()
+        coach.submit(q["id"], "python", WRONG, typed=50, seconds=30)
+        TestLessonsEarnXp.lesson(coach, "Counting with a hash map", steps=2, reached=1)
+        coach.answer_step("arrays", "Counting with a hash map", 1, 1)  # the last step: finished today
+        today = coach._now()[:10]
+        d = coach.day(today)
+        assert [s["title"] for s in d["solved"]] == ["Sum of the Crates"] and d["solved"][0]["points"] > 0
+        assert [w["title"] for w in d["worked"]] == ["Other crates"] and d["worked"][0]["submissions"] == 1
+        assert d["submissions"] == 3 and d["accepted"] == 1 and d["minutes"] >= 2
+        lesson = d["lessons"][0]
+        assert lesson["idea"] == "Counting with a hash map" and lesson["finished"] and lesson["state"] == "done" and lesson["steps_done"] == 1 and lesson["xp"] == 10
+        assert d["xp"] == d["solved"][0]["points"] + 10 and not d["empty"]
+        clock.now += 86400  # the next day: nothing of yesterday's shows
+        tomorrow = coach._now()[:10]
+        assert coach.day(tomorrow)["empty"] and coach.day(tomorrow)["lessons"] == []
+
+    def test_old_lesson_steps_without_a_time_only_say_the_day_the_lesson_was_opened(self, world):
+        coach, _, _ = world
+        TestLessonsEarnXp.lesson(coach, "Prefix sums", steps=3, reached=3)  # finished before finish times were kept
+        d = coach.day(coach._now()[:10])
+        lesson = d["lessons"][0]
+        assert lesson["opened"] and not lesson["finished"] and lesson["steps_done"] == 0 and lesson["xp"] == 0
+
+    def test_a_bad_day_is_refused(self, world):
+        coach, _, _ = world
+        with pytest.raises(TeachError):
+            coach.day("yesterday")
+
+
+class TestASlowModelDoesNotHoldUpAProblem:
+    """2026-12-15: "the questions are not showing up". Nabh hung for minutes; now the backup is asked as well after HEDGE_AFTER seconds."""
+
+    def test_the_backup_answers_while_the_first_model_hangs(self, world, monkeypatch):
+        import threading
+
+        coach, _, _ = world
+        monkeypatch.setattr(dsa_module, "HEDGE_AFTER", 0.05)
+        release = threading.Event()
+
+        class Hangs:
+            def chat_json(self, messages, **kw):
+                release.wait(5)
+                raise dsa_module.NabhError("timeout", "Nabh did not answer")
+
+        class Quick:
+            def chat_json(self, messages, **kw):
+                return {"ok": True}
+
+        tried: set[str] = set()
+        raw, who = coach._hedged((Hangs(), "glm-5-2", True), (Quick(), "free-model", False), [], 0.6, tried)
+        release.set()
+        assert raw == {"ok": True} and who[1] == "free-model" and tried == set()
+
+    def test_a_quick_first_answer_never_asks_the_backup_and_two_failures_say_so(self, world, monkeypatch):
+        coach, _, _ = world
+        monkeypatch.setattr(dsa_module, "HEDGE_AFTER", 5)
+        asked = []
+
+        class Answers:
+            def __init__(self, name, fail=False):
+                self.name, self.fail = name, fail
+
+            def chat_json(self, messages, **kw):
+                asked.append(self.name)
+                if self.fail:
+                    raise dsa_module.NabhError("provider", "busy")
+                return {"by": self.name}
+
+        tried: set[str] = set()
+        raw, who = coach._hedged((Answers("a"), "a", True), (Answers("b"), "b", False), [], 0.6, tried)
+        assert raw == {"by": "a"} and asked == ["a"]
+        with pytest.raises(dsa_module.NabhError):
+            coach._hedged((Answers("a", True), "a", True), (Answers("b", True), "b", False), [], 0.6, tried)
+        assert tried == {"b"}  # the failed backup is not asked again

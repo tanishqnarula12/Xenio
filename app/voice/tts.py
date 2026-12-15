@@ -223,5 +223,17 @@ class OpenAICompatibleTTS(TTSProvider):
 
 
 def create_tts(settings: TTSSettings) -> TTSProvider | None:
-    """The configured provider, or None when TTS credentials are missing."""
-    return OpenAICompatibleTTS(settings) if settings.configured else None
+    """The voice: Kokoro on this Mac for English when its model is there (2026-12-15: the remote one lagged), the remote provider for
+    the rest and as the fallback; the remote one alone with ``TTS_ENGINE=remote`` or without the local model. None: no voice at all."""
+    remote = OpenAICompatibleTTS(settings) if settings.configured and settings.engine != "local" else None
+    if settings.engine == "remote" or not settings.local_dir:
+        return remote
+    from pathlib import Path
+
+    from app.voice import local_tts
+
+    directory = Path(settings.local_dir)
+    if not local_tts.available(directory):
+        return remote
+    local = local_tts.LocalKokoroTTS(directory, voice=settings.voice, speed=settings.speed)
+    return local_tts.RoutedTTS(local, remote)

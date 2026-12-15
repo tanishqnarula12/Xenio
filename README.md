@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/xenio-banner.svg?v=5" alt="XENIO — a voice-first control layer for Hermes Agent" width="100%">
+  <img src="docs/assets/xenio-banner.svg?v=6" alt="XENIO — a voice-first AI assistant with its own agent harness" width="100%">
 </p>
 
 <p align="center">
@@ -20,12 +20,16 @@
 <p align="center">
   <a href="#watch-it-work">Demo</a> ·
   <a href="#the-war-room">The War Room</a> ·
+  <a href="#xenio-code">XENIO Code</a> ·
+  <a href="#the-dsa-coach">DSA coach</a> ·
   <a href="#what-is-verified-and-what-is-not-yet">What works today</a> ·
   <a href="docs/INSTALLATION.md">Install</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/SECURITY_MODEL.md">Safety</a> ·
   <a href="docs/ROADMAP.md">Roadmap</a>
 </p>
+
+<p align="center"><sub>Open source, MIT, runs on your own Mac. If XENIO is useful to you or you want to see where it goes, a ⭐ helps other people find it.</sub></p>
 
 ---
 
@@ -38,16 +42,25 @@
 
 ## The idea
 
-Talk naturally. XENIO handles the voice, your desktop, approvals and the interface. [Hermes Agent](https://github.com/NousResearch/hermes-agent) is the assistant that reasons in the chat, and the War Room runs a whole team of agents for bigger work. Every action that touches your Mac or leaves it passes XENIO's safety policy first.
+Talk naturally. XENIO handles the voice, your desktop, approvals and the interface. It has **its own agent harness**: the engine that runs XENIO Code and every agent in the War Room, with its own tool loop, helpers, hooks, MCP, sandboxed tests and token limits. For everyday chat it also works with [Hermes Agent](https://github.com/NousResearch/hermes-agent). Every action that touches your Mac or leaves it passes XENIO's safety policy first.
 
 ```text
-  your voice / chat ──► XENIO ──► Hermes Agent ──► tools & skills
+  your voice / chat ──► XENIO ──► Hermes Agent ──► tools & skills      (everyday chat)
+                          │
+                          ├──► XENIO's own harness ──► XENIO Code · the War Room's agents
                           │
                           ├──► the War Room ──► planner · engineers · tester · reviewers
                           │                        (each in an isolated copy, code in a sandbox)
                           ▼
                  safety policy + your approvals ──► spoken reply / finished work
 ```
+
+**Who it is for**
+
+- **Mac users who want a real assistant**: one that opens apps, plays music, handles your day and talks back, not only a chat window.
+- **Developers**: a coding agent in the terminal and in VS Code, and a team of agents that builds, tests and reviews whole apps.
+- **Students preparing for coding interviews**: a DSA coach that teaches each pattern, judges your code on your Mac and keeps you consistent.
+- **People who care about control**: risky actions wait for your yes, agents never see your passwords, and the interface stays on your Mac.
 
 ## The War Room
 
@@ -130,6 +143,19 @@ You get `xenio code` in any project folder, and the extension in VS Code, Cursor
 - **`/team <job>`:** hands a bigger job to XENIO's War Room. One diff comes back, applied only if you confirm.
 - **Measured** on 16 fixed tasks with hidden checks ([evals/code](evals/code/README.md)): **15/16** on the default model, median 20 s per task.
 
+## The DSA coach
+
+Interview prep that teaches first and only counts your own work. Pick a pattern, learn it in small steps with a quick check after each one, then solve real problems in Python, C++ or JavaScript. Your code is judged on your Mac against visible and hidden tests.
+
+<img src="docs/media/dsa-coach.png" alt="The DSA page: today's step on the Teach & Solve path (Two pointers, fast and slow), the pattern roadmap, progress by difficulty, level and XP, a 12-day streak with one of two monthly lifelines left, and the solve heat map" width="100%">
+<sub>The real DSA page, filled with sample data.</sub>
+
+- **Teach & Solve:** the roadmap one pattern at a time: a lesson, then problems on that pattern. The interview classics and your own sheets sit beside it.
+- **A real judge:** your code runs against the tests and you get a verdict. A C++ step-through shows what your code does line by line, and a Big-O check compares your complexity with the expected one.
+- **Interview practice:** strict mock interviews by level, a talking interviewer, timed contests with an Elo rating, speed drills, and a replay of each interview.
+- **Habits:** a daily goal, streaks with **two lifelines a month** to cover missed days, XP and levels, a heat map where each day opens what you did, and weekly and monthly reports.
+- **Honest XP:** solving after seeing the solution earns less, and each "fix my code" costs a little.
+
 ## Everything else XENIO does
 
 |  |  |
@@ -137,6 +163,9 @@ You get `xenio code` in any project folder, and the extension in VS Code, Cursor
 | **Talk, then keep talking**<br>Wake word, interruption, follow-up listening, and replies spoken as they arrive. | **A real desktop companion**<br>Open and control apps, work with files and windows, play music, and see what XENIO is doing. |
 | **Approvals where they matter**<br>Permission checks sit in front of every tool action; risky actions need a clear yes, and some are blocked. | **Mission Control**<br>Conversation, voice orb, tasks, projects, schedules, memory, activity and pending approvals in one place. |
 | **Fast without a model round-trip**<br>Common commands like opening apps, volume, music and time use a fast path. | **Learn anything**<br>The Teacher explains in the chat, step by step, with diagrams and follow-ups. |
+| **A voice that runs on your Mac**<br>English replies are spoken by an on-device Kokoro model: no network round-trip for each sentence. Other languages use a remote voice. | **Today**<br>A morning brief from your calendar, important mail, tasks, reminders and your DSA streak. It names the one thing to do first and can read it aloud. No model is involved. |
+| **Meetings**<br>Live transcription of a Google Meet, then minutes with decisions and action items, a shared whiteboard, and a briefing before the next meeting. | **Phantom Mode**<br>XENIO takes over a chat or a task while you watch. A glow around the screen shows it is working, and Stop is always on screen. |
+| **Chats like the apps you know**<br>Chats get short titles written by a model. You can pin, rename and search them, and Phantom chats are kept apart from normal ones. | **Your data stays yours**<br>Memory you can read and edit, and backups encrypted with AES-256-GCM before they leave the Mac. |
 
 ## How it works
 
@@ -254,6 +283,10 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | MCP connectors | Verified against a real MCP server over stdio and HTTP; tokens in the Keychain |
 | Agents in your own Safari | Verified on a local copy of a profile page in the real Safari; a full edit on a live site with your sign-in is not yet proven |
 | Figma | The plugin and its bridge are built and tested against a stand-in for Figma; a full design inside the Figma app is not yet proven |
+| DSA coach: lessons, judge, interviews, contests, streaks | Used daily. The judge runs Python, C++ and JavaScript on the Mac against each problem's tests |
+| On-device voice (Kokoro) | Used daily for English replies; other languages use the remote voice |
+| Meetings | Capture and live transcription verified on a real Google Meet in Safari; the later phases (minutes, room, whiteboard, briefings) are built and tested, with fewer real meetings behind them |
+| Phantom Mode | Reading WhatsApp chats verified live; sending as you in a real chat is not yet proven |
 | Canva | Not built |
 
 ## Get started
@@ -287,9 +320,9 @@ More: [security model](docs/SECURITY_MODEL.md) · [prompt-injection defenses](do
 
 ## Under the hood
 
-- **Core:** Python · Hermes Agent over ACP · a permission gate and the `xenio-guard` plugin
+- **Core:** Python · XENIO's own agent harness (XENIO Code and the War Room) · Hermes Agent over ACP for chat · a permission gate and the `xenio-guard` plugin
 - **War Room:** its own agent runtime on Nabh models · isolated git worktrees · `sandbox-exec` · native Swift helpers for browsers, the vault and the Figma bridge
-- **Voice:** wake word · voice activity detection · speech recognition · streaming speech output
+- **Voice:** wake word · voice activity detection · speech recognition · on-device Kokoro speech (sherpa-onnx) with a streaming remote fallback
 - **Interface:** React · TypeScript · GSAP · a local HTTP API with server-sent events
 
 ## Project map
@@ -317,6 +350,26 @@ ruff check .                           # lint
 ```
 
 CI runs all of this on every pull request, plus a dependency audit and a secret scan of the whole history. See [DEVELOPMENT.md](docs/DEVELOPMENT.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## FAQ
+
+**Does it run on Windows or Linux?** Not yet. XENIO drives macOS itself (apps, windows, Safari, the Keychain, the sandbox), so it needs macOS 26 or later. XENIO Code's terminal agent is the most portable part.
+
+**Which models does it use? Does it cost money?** You choose. The chat runs through Hermes Agent with the model you set, and XENIO has a model picker that can switch to a fallback when one is slow. Free models on OpenRouter work for chat; speech and some War Room work use the keys in your `.env`. The War Room lets you set a token limit for a whole job and for each agent's task.
+
+**Is my data sent anywhere?** Your memory, chats, learning progress and settings stay on your Mac. What you ask goes to the model provider you configured. Backups are encrypted before they leave the Mac. The interface listens only on this Mac.
+
+**Can it do something dangerous on my Mac?** Every action passes the safety policy first. Deleting, sending, installing, pushing or paying waits for your yes; secrets and system files are blocked. See the [security model](docs/SECURITY_MODEL.md).
+
+## Contributing and community
+
+Ideas, bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), pick an [open issue](https://github.com/tanishqnarula12/Xenio/issues), or ask a question in [Discussions](https://github.com/tanishqnarula12/Xenio/discussions). Report security problems privately: see [SECURITY.md](SECURITY.md). Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+If XENIO helps you, star the repo: it is the simplest way to help other people find it.
+
+<a href="https://star-history.com/#tanishqnarula12/Xenio&Date">
+  <img src="https://api.star-history.com/svg?repos=tanishqnarula12/Xenio&type=Date&theme=dark" alt="Star history of XENIO" width="70%">
+</a>
 
 ## Docs
 

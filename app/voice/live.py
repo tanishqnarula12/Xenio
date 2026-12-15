@@ -192,7 +192,7 @@ _NARRATION = (
     ("xenio_inspect_path", "Looking at your files."),
 )
 # Closing replies ("thanks" -> "Anytime.") and the didn't-catch-that reply: answered without Hermes, instantly.
-SHORT_REPLIES = ("Okay.", "Anytime.", "Bye for now.", "Sorry, I didn't catch that.")
+SHORT_REPLIES = ("Okay.", "Anytime.", "Bye for now.", "Sorry, I didn't catch that.", "No worries.")
 PHRASES = (*ACKNOWLEDGMENTS, *dict.fromkeys(p for _, p in _NARRATION), *SHORT_REPLIES)
 
 
@@ -256,6 +256,23 @@ class FillerBank:
 
 # ---- ordered, gapless speech output ----------------------------------------------------------------
 
+CHARS_PER_SECOND = 15.5  # Kokoro speaks about this fast (measured 2026-12-15: 15.7-16.0 at speed 1.0)
+SAFETY = 1.2             # a sentence starts once what it has covers the rest of its download this many times over
+
+
+def ready_to_play(text: str, got_seconds: float, elapsed: float, ahead_seconds: float) -> bool:
+    """A sentence arriving slower than it is spoken stutters if played as it comes (2026-12-15: nabh.cloud sent 0.13x real time).
+    It starts once the audio it has, plus whatever is still playing before it, lasts as long as the rest takes to arrive at the
+    speed seen so far. A fast stream starts at once; a slow one waits a moment, then plays without a gap."""
+    if got_seconds <= 0:
+        return False
+    rate = got_seconds / max(elapsed, 1e-3)  # seconds of audio per second of waiting
+    if rate >= 1.0:
+        return True  # it arrives faster than it is spoken: it can never run dry
+    rest = max(0.0, len(text) / CHARS_PER_SECOND - got_seconds)
+    # while it plays, the buffer shrinks by (1 - rate) a second, for the rest / rate seconds the rest takes to come
+    return got_seconds + ahead_seconds >= (1.0 - rate) * rest / rate * SAFETY
+
 class SpeechQueue:
     """Speak items in order: text (synthesized, streamed) or cached audio. ``say`` never blocks."""
 
@@ -314,7 +331,7 @@ class SpeechQueue:
             finally:
                 await out.put(None)
 
-        return [out, asyncio.ensure_future(pump())]
+        return [out, asyncio.ensure_future(pump()), time.monotonic()]
 
     async def _chunks(self) -> AsyncIterator[tuple[int, np.ndarray]]:
         """Everything queued, then whatever arrives within a short grace period (one stream, no gaps)."""
@@ -329,11 +346,25 @@ class SpeechQueue:
                 if cached is not None:
                     yield cached[1], cached[0]
                 else:
-                    out, _pump = await task
+                    out, _pump, began = await task
+                    held: list = []
+                    got, playing = 0.0, False
                     while (piece := await out.get()) is not None:
                         if self._stopped:
                             return
-                        yield piece
+                        if playing:
+                            yield piece
+                            continue
+                        held.append(piece)
+                        got += len(piece[1]) / piece[0]
+                        ahead = getattr(self._speaker, "queued_seconds", lambda: 0.0)()
+                        if ready_to_play(text, got, time.monotonic() - began, ahead):
+                            playing = True
+                            for early in held:
+                                yield early
+                            held = []
+                    for early in held:  # it all arrived before it was needed
+                        yield early
             finally:
                 if self._on_item:
                     self._on_item(text, False)

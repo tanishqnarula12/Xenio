@@ -397,3 +397,11 @@ async def test_silence_is_never_a_yes(make_settings):
     request = HermesPermissionRequest("x", "execute", raw_input={"command": "git push origin main"})
     assert await hermes.handler(request) is False
     assert lines.count("   (no answer heard)") == 3 and "   -> cancelled (no clear answer)" in lines
+
+
+async def test_sorry_gets_a_short_reply_and_the_conversation_goes_on(make_settings):
+    """2026-12-13: "Sorry." went to the model. Now a local reply, never the model, and XENIO keeps listening."""
+    tts = FakeTTS()
+    a, _, hermes = make_assistant(make_settings, ["Sorry."], tts=tts)
+    assert await a.handle_utterance(np.tile(np.array([3000, -3000], dtype=np.int16), 8000), follow_up=True) is True
+    assert tts.texts == ["No worries."] and hermes.messages == []

@@ -28,7 +28,7 @@ class TestTheRecord:
         for i, (role, text) in enumerate([("user", "one"), ("assistant", "1"), ("user", "two"), ("assistant", "2")]):
             h.add(a, {"id": f"m{i}", "role": role, "text": text})
         b = h.branch(a, "m1")
-        assert [m["text"] for m in h.messages(b)] == ["one", "1"] and h.title(b) == "Branch · one"
+        assert [m["text"] for m in h.messages(b)] == ["one", "1"] and h.title(b) == "Branch · One"
         assert [m["text"] for m in h.truncate(a, "m2")] == ["one", "1"]
         assert h.list()[0]["messages"] == 2 or h.list()[1]["messages"] == 2
         assert h.truncate(a, "absent") is None and h.branch(a, "absent") is None
@@ -55,7 +55,7 @@ class TestInTheApp:
         stack.ctl.chat_edit(first["id"], "good morning")
         settle(stack)
         assert texts(stack) == ["good morning", "answer to good morning"]
-        assert stack.ctl.chat_list()["chats"][0]["title"] == "good morning"
+        assert stack.ctl.chat_list()["chats"][0]["title"] == "Good morning"
 
     def test_a_new_answer_asks_the_same_again(self, stack):  # noqa: F811
         talk(stack, "tell me a joke")
@@ -186,7 +186,7 @@ class TestSharing:
         for i in range(3):
             talk(stack, f"q{i}")
         out = stack.ctl.chat_all(stack.ctl.chat_id)
-        assert out["title"] == "q0" and len(out["messages"]) == 6
+        assert out["title"] == "Q0" and len(out["messages"]) == 6
         with pytest.raises(UiError):
             stack.ctl.chat_all("chat_" + "0" * 16)
 

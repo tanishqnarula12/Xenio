@@ -41,7 +41,7 @@ export function BackupSection() {
   return (
     <Section title="Backup to Google Drive" id="set-backup">
       <p className="meta">
-        Your solves, re-solves, mistakes, lessons, chats, reminders, meetings and Voice ID, sealed on this Mac with your passphrase (AES-256) and
+        Your solves, re-solves, mistakes, lessons, chats, reminders and meetings, sealed on this Mac with your passphrase (AES-256) and
         kept in a “XENIO Backups” folder in your Drive: the newest {st.keep}. Sign-ins and the vault are never included. XENIO can see only the
         files it makes there, nothing else in your Drive.
       </p>

@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "../App";
 import type { StreamStatus, XenioApi } from "../api/client";
-import type { Agent, Approval, AssistantSnapshot, RunDetail, Snapshot, BackupStatus, VoiceIdStatus, XenioEvent } from "../api/types";
+import type { Agent, Approval, AssistantSnapshot, RunDetail, Snapshot, BackupStatus, XenioEvent } from "../api/types";
 import { AppController } from "../state/controller";
 import { AppProvider } from "../state/context";
 import { Store } from "../state/store";
@@ -96,7 +96,8 @@ export class FakeApi implements XenioApi {
       mic: { chunks: 0, seconds: 0, level: 0, gaps: 0, dropped: 0, fresh: false } } }) as unknown as import("../api/types").MeetingCapture);
   newConversation = vi.fn(async () => ({ ok: true }));
   chats = vi.fn(async (_query: string, _signal?: AbortSignal) => ({ chats: [] as import("../api/types").ChatSummary[], current: null as string | null }));
-  changeChat = vi.fn(async (_id: string, _action: "open" | "delete") => ({ ok: true }));
+  changeChat = vi.fn(async (_id: string, _action: "open" | "delete" | "pin" | "unpin") => ({ ok: true }));
+  renameChat = vi.fn(async (_id: string, title: string) => ({ ok: true, title }));
   deleteAllChats = vi.fn(async () => ({ ok: true, removed: 0 }));
   editMessage = vi.fn(async (_m: string, _t: string) => ({ turn: "t9" }));
   regenerate = vi.fn(async (_m: string) => ({ turn: "t9" }));
@@ -131,6 +132,7 @@ export class FakeApi implements XenioApi {
   upload = vi.fn(async (f: File): Promise<import("../api/types").UploadedFile> => ({ id: "f1", name: f.name, size: f.size, kind: "text", mime: "" }));
   dsa = vi.fn(async (): Promise<import("../api/types").DsaStatus> => { throw new Error("no DSA in this test"); });
   dsaReport = vi.fn(async (_p: "week" | "month"): Promise<import("../api/types").DsaReport> => { throw new Error("no DSA in this test"); });
+  dsaDay = vi.fn(async (_d: string): Promise<import("../api/types").DsaDay> => { throw new Error("no DSA in this test"); });
   dsaProblems = vi.fn(async (): Promise<{ problems: import("../api/types").DsaListItem[] }> => { throw new Error("no DSA in this test"); });
   dsaProfile = vi.fn(async (): Promise<import("../api/types").DsaProfile> => { throw new Error("no DSA in this test"); });
   dsaProblem = vi.fn(async (_id: number): Promise<import("../api/types").DsaProblem> => { throw new Error("no DSA in this test"); });
@@ -172,8 +174,6 @@ export class FakeApi implements XenioApi {
     last_try: "", keep: 14, backups: [] }));
   brief = vi.fn(async (_fresh?: boolean, _signal?: AbortSignal): Promise<import("../api/types").DailyBriefData> => fakeBrief());
   briefOp = vi.fn(async (_op: string, _extra?: object): Promise<import("../api/types").DailyBriefData | { ok: boolean }> => ({ ok: true }));
-  voiceId = vi.fn(async (_op: string): Promise<VoiceIdStatus> => ({ enrolled: false, enabled: false, threshold: 0.6, enrolled_at: "", configured: true,
-    samples: 0, needed: 3, phrases: ["one", "two", "three"], min_seconds: 1 }));
   voiceFinish = vi.fn(async () => ({ finished: true }));
   voiceLevel = vi.fn(async () => ({ level: 0.4, phase: "listening" as string | null }));
   subscribe = vi.fn((_since: number, onEvent: (e: XenioEvent) => void, onStatus: (s: StreamStatus) => void) => {

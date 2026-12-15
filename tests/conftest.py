@@ -151,3 +151,11 @@ def make_settings(tmp_path: Path):
         return load_settings(env_file=tmp_path / "missing.env", environ=env)
 
     return _make
+
+
+@pytest.fixture(autouse=True)
+def _no_model_chat_titles(monkeypatch):
+    """Chats are never named by a real model in tests (a test that wants a title gives its own namer)."""
+    from app.ui import titles
+
+    monkeypatch.setattr(titles, "make_title", lambda first, reply: None)

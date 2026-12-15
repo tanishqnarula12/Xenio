@@ -302,11 +302,16 @@ def _handler_for(server: UiServer):
                     return self._json(200, ctl.chat_delete_all())
                 raise UiError("unknown action", 422)
             if method == "POST" and (hit := m(r"/chats/(chat_[0-9a-f]{16})", route)):
-                action = self._payload().get("action")
+                body = self._payload()
+                action = body.get("action")
                 if action == "open":
                     return self._json(200, ctl.chat_open(hit.group(1)))
                 if action == "delete":
                     return self._json(200, ctl.chat_delete(hit.group(1)))
+                if action in ("pin", "unpin"):
+                    return self._json(200, ctl.chat_pin(hit.group(1), action == "pin"))
+                if action == "rename":
+                    return self._json(200, ctl.chat_rename(hit.group(1), str(body.get("title") or "")))
                 raise UiError("unknown action", 422)
             if method == "POST" and route == "/assistant/pause":
                 return self._json(200, ctl.set_paused(bool(self._payload().get("paused"))))
@@ -462,6 +467,8 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.dsa_status())
             if method == "GET" and (hit := m(r"/learning/dsa/report/(week|month)", route)):
                 return self._json(200, ctl.dsa_report(hit.group(1)))
+            if method == "GET" and (hit := m(r"/learning/dsa/day/(\d{4}-\d{2}-\d{2})", route)):
+                return self._json(200, ctl.dsa_day(hit.group(1)))
             if method == "GET" and route == "/learning/dsa/problems":
                 return self._json(200, ctl.dsa_problems())
             if method == "GET" and route == "/learning/dsa/profile":
@@ -500,11 +507,6 @@ def _handler_for(server: UiServer):
             if method == "POST" and route == "/backup":
                 p = self._payload()
                 return self._json(200, ctl.backup_op(str(p.get("op") or ""), p))
-            if method == "GET" and route == "/voice/id":
-                return self._json(200, ctl.voice_id_op("status"))
-            if method == "POST" and route == "/voice/id":
-                p = self._payload()
-                return self._json(200, ctl.voice_id_op(str(p.get("op") or "")))
             if method == "GET" and route == "/voice/level":
                 return self._json(200, ctl.voice_level())
             if method == "POST" and route == "/voice/transcribe":

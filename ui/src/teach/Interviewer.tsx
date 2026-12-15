@@ -87,7 +87,7 @@ export function Interviewer({ problemId, code, verdict, judgedAt, left = null, l
       else if (quietAfter.current && quietSaid.current < QUIET_MAX && Date.now() - lastActive.current > quietAfter.current * 1000) { quietSaid.current += 1; event = "quiet"; }
       if (!event) return;
       lastActive.current = Date.now();
-      call({ op: "event", verdict: event }).then((r) => say(r.say), () => undefined);
+      call({ op: "event", verdict: event, code: codeNow.current }).then((r) => say(r.say), () => undefined);
     }, 5000);
     return () => clearInterval(tick);
   }, [call, say, limit]);
@@ -96,8 +96,19 @@ export function Interviewer({ problemId, code, verdict, judgedAt, left = null, l
   useEffect(() => {
     if (!verdict || judgedAt === lastJudged.current) return;
     lastJudged.current = judgedAt;
-    call({ op: "event", verdict }).then((r) => say(r.say), () => undefined);
+    call({ op: "event", verdict, code: codeNow.current }).then((r) => say(r.say), () => undefined);
   }, [verdict, judgedAt, call, say]);
+  // the code as it grows, every 30 s when it changed, for the replay afterwards (app/teacher/replay.py)
+  const snapped = useRef("");
+  useEffect(() => {
+    const tick = setInterval(() => {
+      const code = codeNow.current;
+      if (!opened.current || !code || code === snapped.current) return;
+      snapped.current = code;
+      call({ op: "snap", code }).catch(() => undefined);
+    }, 30000);
+    return () => clearInterval(tick);
+  }, [call]);
   useEffect(() => () => { speaker.current.stop(); rec.current?.cancel(); }, []);
 
   const answer = async () => {

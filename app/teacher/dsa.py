@@ -37,7 +37,8 @@ import time
 from datetime import datetime, timedelta
 
 from app.integrations.nabh import NabhError
-from app.teacher import bigo, classics, judge, mistakes, sandbox, stepper
+from app.teacher import bigo, classics, judge, mistakes, replay, sandbox, stepper
+from app.teacher.speed import SpeedDrill
 from app.teacher.engine import TeachError, Teacher
 from app.teacher.store import now_iso
 
@@ -104,6 +105,15 @@ ASK_FREE_MODELS = ("nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3-ultra
 # The learner's choice (2026-12-08): glm-5-2, fast (6-15 s a problem) at about Rs 4 a problem (Rs 0.19 in / 0.58 out per 1K tokens).
 # deepseek-v4-1-flash is about Rs 1 but took 55 s to write one; gpt-oss-120b (about Rs 0.4) was never timed.
 PAID_MODEL = "glm-5-2"
+LIFELINES = 2          # missed days a month a lifeline can cover so the streak survives
+MAX_GAP = 2            # at most this many missed days in a row can be recovered
+RECOVER_WITHIN = 3     # ...and only while the newest missed day is at most this many days ago
+
+# 2026-12-15 ("the questions are not showing up"): Nabh was overloaded and glm-5-2 hung until its 150 s timeout, then the free model got
+# another 120 s: over 5 minutes on a screen that says 10-20 seconds. Now, when the first model has not answered after HEDGE_AFTER
+# seconds, the next one is asked too and the first good answer is used; Nabh's own limit is 90 s (it writes in 6-15 s when well).
+HEDGE_AFTER = 20.0
+WRITE_TIMEOUT = 90
 PAID_COST = 4                         # rupees a problem, roughly: shown on the Practice page
 PAID_PER_DAY = {"write": 20, "ask": 60, "explain": 20, "translate": 30, "lesson": 12, "lesson_explain": 40, "check": 20}
 # Teach & Solve (2026-12-09, the learner's choice: "deepseek v4.1 flash ... that model is good"): DeepSeek writes the lessons and explains
@@ -141,6 +151,15 @@ TYPED_SHARE = 0.6         # of the code, at least this much typed here (the star
 POINTS = {"Easy": 10, "Medium": 20, "Hard": 40}
 MIXES = ("both", "interview", "original")  # classic interview problems and XENIO's own, only classics, or only XENIO's own
 HINTED = 0.6
+# 2026-12-14, the learner: "don't just block it: a problem solved with XENIO must count too; 6 XP instead of 12 is fine, and each fix of
+# my code can cost 2 XP". So seeing the solution no longer ends the problem: solving it afterwards (typed, not pasted) counts, for
+# SEEN_SHARE of the XP; and "Fix my code" is no longer a hint: each fix costs FIX_XP. A solve always earns at least 1.
+SEEN_SHARE = 0.3          # Medium 20 -> 6, Easy 10 -> 3, Hard 40 -> 12
+FIX_XP = 2
+# 2026-12-14, the learner: "completing lessons will give XP too". A finished lesson (every step, not skipped) earns LESSON_XP, less 1
+# for each step whose answer was revealed, never under LESSON_XP_MIN. Counted from the lessons themselves, so ones finished before count.
+LESSON_XP = 10
+LESSON_XP_MIN = 5
 EXPLAIN_POINTS = 5
 EXPLAIN_TRIES = 3
 LEVELS = [(0, "Beginner"), (50, "Apprentice"), (150, "Problem solver"), (300, "Pattern spotter"), (500, "Builder"), (800, "Algorithmist"),
@@ -203,6 +222,7 @@ CREATE TABLE IF NOT EXISTS dsa_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT
     mode TEXT NOT NULL DEFAULT '', away INTEGER NOT NULL DEFAULT 0, verdict TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS dsa_sub_problem ON dsa_submissions(problem_id);
 CREATE TABLE IF NOT EXISTS dsa_time (day TEXT NOT NULL, problem_id INTEGER NOT NULL, seconds INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, problem_id));
+CREATE TABLE IF NOT EXISTS dsa_lifelines (day TEXT PRIMARY KEY, used TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dsa_tests (id INTEGER PRIMARY KEY AUTOINCREMENT, week TEXT NOT NULL UNIQUE, created TEXT NOT NULL, problems TEXT NOT NULL,
     started TEXT, finished TEXT, minutes INTEGER NOT NULL, focus TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS dsa_sheet (id INTEGER PRIMARY KEY AUTOINCREMENT, sheet TEXT NOT NULL, section TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL,
@@ -228,7 +248,8 @@ _COLUMNS = {"typed": "INTEGER NOT NULL DEFAULT 0", "pasted": "INTEGER NOT NULL D
             # interview mode (2026-12-11): when it started (by the coach's clock), the hints used before it, and times the window was left since
             "iv_at": "TEXT NOT NULL DEFAULT ''", "iv_hints": "INTEGER NOT NULL DEFAULT 0", "iv_away": "INTEGER NOT NULL DEFAULT 0",
             "iv_last": "TEXT NOT NULL DEFAULT ''",
-            "cx": "TEXT NOT NULL DEFAULT ''"}  # the accepted code's complexity against the expected one (JSON); "slower" brings it back  # how the last round was ended early (JSON), until the next one starts
+            "cx": "TEXT NOT NULL DEFAULT ''",
+            "seen": "INTEGER NOT NULL DEFAULT 0", "fixes": "INTEGER NOT NULL DEFAULT 0"}  # the accepted code's complexity against the expected one (JSON); "slower" brings it back  # how the last round was ended early (JSON), until the next one starts
 
 PROMPT = """You write one coding practice problem for a learner, LeetCode style: the learner writes ONE method of `class Solution`, and
 XENIO's judge calls it with each testcase and compares what it returns. Nobody reads stdin or prints the answer.
@@ -603,12 +624,19 @@ class DsaCoach:
             for column, kind in _COLUMNS.items():
                 if column not in have:
                     conn.execute(f"ALTER TABLE dsa_problems ADD COLUMN {column} {kind}")
+                    if column == "seen":  # solutions shown before 2026-12-14: those problems can still be solved now, at the lower XP
+                        conn.execute("UPDATE dsa_problems SET seen = 1 WHERE status = 'revealed'")
             sheet_have = {r[1] for r in conn.execute("PRAGMA table_info(dsa_sheet)")}
             if "level" not in sheet_have:  # the sheet's own difficulty label (Striver: Basic, Core, Pro; others Easy, Medium, Hard)
                 conn.execute("ALTER TABLE dsa_sheet ADD COLUMN level TEXT NOT NULL DEFAULT ''")
+            lesson_have = {r[1] for r in conn.execute("PRAGMA table_info(dsa_lessons)")}
+            if "finished" not in lesson_have:  # 2026-12-14: when a lesson was finished (for the heat map's day); earlier ones have no date
+                conn.execute("ALTER TABLE dsa_lessons ADD COLUMN finished TEXT NOT NULL DEFAULT ''")
+            replay.migrate(conn)  # 2026-12-12: the interview replay's code snapshots, advice and end
             conn.commit()
         finally:
             conn.close()
+        self.speed = SpeedDrill(self)  # 2026-12-12: the speed drill, on what has been studied
 
     # ---- settings ----------------------------------------------------------------------------------------------------------
 
@@ -826,8 +854,9 @@ class DsaCoach:
                    "(LeetCode's signature), so solving it feels the same.\n"
                    + (f"About the learner: {brief}\n" if brief else ""))
         failure, trouble, not_known, checked = "the model did not write a usable problem", "", False, False
-        for client, model, paid in models:
-            if paid and self._spent("write") >= PAID_PER_DAY["write"]:
+        tried: set[str] = set()
+        for index, (client, model, paid) in enumerate(models):
+            if model in tried or (paid and self._spent("write") >= PAID_PER_DAY["write"]):
                 continue
             messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": ask}]
             for attempt in range(2):
@@ -837,8 +866,9 @@ class DsaCoach:
                         break  # today's ceiling reached between the two tries: the free model
                     self._spend("write")
                 try:
-                    raw = client.chat_json(messages, model=model, max_tokens=6000, temperature=0.6 if attempt == 0 else 0.3, timeout=150,
-                                           budget=200 if paid else 120)
+                    backup = next((m for m in models[index + 1:] if m[1] not in tried), None) if attempt == 0 else None
+                    raw, (client, model, paid) = self._hedged((client, model, paid), backup, messages, 0.6 if attempt == 0 else 0.3, tried)
+                    tried.add(model)
                 except NabhError as exc:  # busy, gone or out of free requests: the next model
                     trouble = exc.kind
                     log.info("DSA problem: %s could not write it (%s)", model, exc.kind)
@@ -875,6 +905,51 @@ class DsaCoach:
         if not_known:
             raise TeachError(f"the teaching model does not know \"{classic[1]}\" well enough to write it faithfully: check its name")
         raise TeachError(f"the problem could not be written now ({trouble or 'provider'})")
+
+    def _hedged(self, first: tuple, backup: tuple | None, messages: list[dict], temperature: float, tried: set[str]) -> tuple[object, tuple]:
+        """The first model's answer; if it is still thinking after HEDGE_AFTER seconds, the backup is asked as well and whichever answers
+        first (with a usable reply) wins. Returns (answer, (client, model, paid) that gave it). A loser is left to time out on its own
+        thread. Both failing raises the last NabhError."""
+        import queue
+        import threading
+
+        results: queue.Queue = queue.Queue()
+
+        def ask(who: tuple) -> None:
+            client, model, paid = who
+            try:
+                results.put((who, client.chat_json(messages, model=model, max_tokens=6000, temperature=temperature,
+                                                   timeout=WRITE_TIMEOUT if paid else 120, budget=WRITE_TIMEOUT + 10 if paid else 130), None))
+            except NabhError as exc:
+                results.put((who, None, exc))
+            except Exception as exc:  # noqa: BLE001 - anything else counts as this model failing
+                results.put((who, None, NabhError("provider", f"{type(exc).__name__}: {str(exc)[:120]}")))
+
+        threading.Thread(target=ask, args=(first,), name="xenio-dsa-write", daemon=True).start()
+        running, error = 1, None
+        try:
+            who, raw, error = results.get(timeout=HEDGE_AFTER if backup is not None else None)
+            if error is None:
+                return raw, who
+            log.info("DSA problem: %s could not write it (%s)", who[1], error.kind)
+            running = 0
+        except queue.Empty:
+            log.info("DSA problem: %s is slow (over %.0f s): asking %s as well", first[1], HEDGE_AFTER, backup[1])
+        if backup is None:
+            raise error
+        if backup[2]:
+            self._spend("write")
+        threading.Thread(target=ask, args=(backup,), name="xenio-dsa-write", daemon=True).start()
+        running += 1
+        while running:
+            who, raw, error = results.get()
+            running -= 1
+            if error is None:
+                return raw, who
+            if who is backup:
+                tried.add(backup[1])  # it failed: not asked again after this
+            log.info("DSA problem: %s could not write it (%s)", who[1], error.kind)
+        raise error
 
     @staticmethod
     def _place(raw: dict, stage: str, idea: str, level: str) -> tuple[str, str, str]:
@@ -1366,6 +1441,7 @@ class DsaCoach:
                 "tests": [c["name"] for c in checks], "secret_tests": sum(bool(c.get("secret")) for c in checks),
                 "points": row["points"], "explained": row["explained"], "explain_left": max(0, EXPLAIN_TRIES - row["explain_tries"]) if row["explained"] != 1 else 0,
                 "feedback": row["feedback"], "flags": [f for f in row["flags"].split(",") if f],
+                "seen": bool(row["seen"]), "fixes": row["fixes"], "worth": self._points(row) if row["status"] != "solved" else row["points"],
                 "source": row["source"], "link": row["link"] if over else "", "classic": row["classic"], "complexity": body.get("complexity") or _complexity(body.get("approach", "")),
                 "approach": body["approach"] if over else "", "solution": body["solution"] if over else "", "solutions": (body.get("solutions") or {}) if over else {},
                 "starter": body["starter"], "language": language, "languages": languages, "code": row["code"],
@@ -1411,7 +1487,8 @@ class DsaCoach:
 
     def _points(self, row: dict) -> int:
         base = POINTS.get(row["level"], 10)
-        return round(base * HINTED) if row["hints_used"] else base
+        earned = round(base * SEEN_SHARE) if row["seen"] else round(base * HINTED) if row["hints_used"] else base
+        return max(1, earned - FIX_XP * row["fixes"])
 
     def submit(self, problem_id, language: str, code: str, typed: int = 0, pasted: int = 0, seconds: int = 0, mode: str = "", away: int = 0) -> dict:
         """The learner's code against every test, in the sandbox. Failed runs cost nothing. It counts once, and only if it is their own work."""
@@ -1461,15 +1538,15 @@ class DsaCoach:
         if out["all_passed"] and mode == "interview" and away > INTERVIEW_AWAY:
             flags.append("left")
         earned, points, new_awards = False, 0, []
-        in_time = mode == "interview" and spent <= limit and not hinted
-        if out["all_passed"] and row["status"] == "open":
+        in_time = mode == "interview" and spent <= limit and not hinted and not row["seen"]
+        if out["all_passed"] and row["status"] in ("open", "revealed"):  # after the solution was shown it still counts, for less
             if flags:
                 self.store.execute("UPDATE dsa_problems SET flags = ? WHERE id = ?", (",".join(flags), row["id"]))
             else:
                 points = round(self._points(row) * (INTERVIEW_BONUS if in_time else 1))
                 self.store.execute("UPDATE dsa_problems SET status = 'solved', solved_at = ?, flags = '', points = ?, solve_seconds = seconds, mode = ?, away = ? WHERE id = ?",
                                    (self._now(), points, "interview" if in_time else "", away, row["id"]))
-                self._record(row, 1.0, False, code)
+                self._record(row, 0.5 if row["seen"] else 1.0, False, code)
                 earned = True
                 new_awards = self._award()
                 self._schedule(row["id"], 0)  # the first re-solve: tomorrow
@@ -1486,6 +1563,7 @@ class DsaCoach:
             interview = {"passed": passed, "in_time": in_time, "seconds": spent, "limit": limit, "away": away, "hinted": hinted, "away_limit": INTERVIEW_AWAY}
             if out["all_passed"]:  # the round is over, passed or not
                 self.store.execute("UPDATE dsa_problems SET iv_at = '', iv_away = 0 WHERE id = ?", (row["id"],))
+                self._mock_ended(row["id"], code)
         contest = self._contest_submit(row, out["all_passed"] and not flags)
         why = "; ".join(WHY[f] for f in flags)
         self.store.execute("INSERT INTO dsa_submissions (problem_id, at, language, passed, total, accepted, counted, seconds, mode, away, verdict) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -1518,6 +1596,7 @@ class DsaCoach:
                 spent = max(0, int(self._clock() - datetime.strptime(row["iv_at"], "%Y-%m-%dT%H:%M:%S").timestamp()))
                 last = {"result": "terminated", "reason": why, "why": INTERVIEW_ENDS[why], "seconds": spent, "at": self._now()}
                 self.store.execute("UPDATE dsa_problems SET iv_at = '', iv_away = 0, iv_last = ? WHERE id = ?", (json.dumps(last), row["id"]))
+                self._mock_ended(row["id"], row["code"] or "")
                 log.info("interview round on problem %s terminated: %s", row["id"], why)
         else:
             raise TeachError("start or terminate")
@@ -1635,13 +1714,24 @@ class DsaCoach:
     def _mock_row(self, problem_id: int) -> dict | None:
         return self.store.one("SELECT * FROM dsa_mock WHERE problem_id = ? ORDER BY id DESC LIMIT 1", (problem_id,))
 
+    def _mock_ended(self, problem_id: int, code: str) -> None:
+        """The round with the interviewer is over: its last code and its end are kept for the replay."""
+        mock = self._mock_row(problem_id)
+        if mock and not mock["ended"]:
+            replay.snap(self, mock, code)
+            self.store.execute("UPDATE dsa_mock SET ended = ? WHERE id = ?", (self._now(), mock["id"]))
+
     def interviewer(self, problem_id, op: str, text: str = "", code: str = "", verdict: str = "") -> dict:
         """open: the interviewer's first words (fixed, at once). turn: what the candidate said aloud, answered in a sentence or two, as an
         interviewer would: questions and nudges, never the solution. event: a Run or Submit result, answered with a fixed line. score: a
         scorecard on communication, problem solving, coding and testing, once the round is over. open, turn and event need the round on."""
         row = self._row(problem_id)
         body = json.loads(row["body"])
-        if op in ("open", "turn", "event") and not row["iv_at"]:
+        if op == "replay":  # 2026-12-12: the round on one timeline, its quiet moments, and what a strong candidate might have said
+            return {"replay": replay.build(self, row["id"], int(text) if str(text or "").isdigit() else None)}
+        if op == "rounds":
+            return {"rounds": replay.rounds(self, row["id"])}
+        if op in ("open", "turn", "event", "snap") and not row["iv_at"]:
             raise TeachError("the interviewer talks only during an interview round")
         style = self._mock_style(row)
         minutes = INTERVIEW_MINUTES.get(row["level"], 35)
@@ -1654,6 +1744,10 @@ class DsaCoach:
         if mock is None:
             raise TeachError("start the interviewer first")
         turns = json.loads(mock["turns"])
+        if code:
+            replay.snap(self, mock, code)  # the code as it grew, for the replay
+        if op == "snap":
+            return {"ok": True}
         if op == "event":
             own = style.get(verdict) if verdict in ("wrong", "half", "late", "quiet", "accepted") else None
             say = own or self.MOCK_SAY.get(verdict, "")
@@ -2309,12 +2403,13 @@ class DsaCoach:
                      + (" Now Run it, then Submit." if check["compiles"] and check["passed"] == check["total"] else ""))
         if note:
             said += f"\n\n{note}"
-        hinted = live and row["hints_used"] == 0
-        if hinted:
-            self.store.execute("UPDATE dsa_problems SET hints_used = 1 WHERE id = ?", (row["id"],))
+        charged = live and bool(size["lines"])  # a fix is not a hint (2026-12-14): each one that changed the code costs FIX_XP
+        if charged:
+            self.store.execute("UPDATE dsa_problems SET fixes = fixes + 1 WHERE id = ?", (row["id"],))
+            said += f"\n\nThis fix costs {FIX_XP} XP when you solve it."
         self.store.execute("INSERT INTO dsa_chat (problem_id, role, text, at) VALUES (?, 'you', ?, ?)", (row["id"], "Fix the small mistakes in my code", now_iso()))
         self.store.execute("INSERT INTO dsa_chat (problem_id, role, text, at) VALUES (?, 'xenio', ?, ?)", (row["id"], said[:6000], now_iso()))
-        return {"code": fixed if size["lines"] else code, "changed": size["lines"], "changes": changes, "check": check, "counted_as_hint": hinted,
+        return {"code": fixed if size["lines"] else code, "changed": size["lines"], "changes": changes, "check": check, "counted_as_hint": False, "cost": FIX_XP if charged else 0,
                 "problem": self.problem(row["id"])}
 
     def analyze(self, problem_id, code: str, language: str, auto: bool = False) -> dict:
@@ -2726,13 +2821,18 @@ class DsaCoach:
         answers = json.loads(row["answers"] or "{}")
         before = answers.get(str(index)) or {}
         tries = int(before.get("tries", 0)) + 1
-        answers[str(index)] = {"right": right or bool(before.get("right")), "tries": tries, "given": shown}
+        answers[str(index)] = {"right": right or bool(before.get("right")), "tries": tries, "given": shown, "at": self._now()}
         reached = row["reached"] + 1 if right and index == row["reached"] else row["reached"]
         self.store.execute("UPDATE dsa_lessons SET answers = ?, reached = ? WHERE stage = ? AND idea = ?", (json.dumps(answers), reached, key, idea))
+        self._mark_finished(key, idea)
         if reached != row["reached"]:  # the next step: written ahead while this one was read, else now
             self._ensure_step(key, idea, reached)
             self._prefetch(key, idea)
         out = {"right": right, "tries": tries, "result": result, "lesson": self._public_lesson(key, idea, self._lesson_row(key, idea))}
+        if reached != row["reached"] and self._lesson_state(self._lesson_row(key, idea))["state"] == "done":  # the last step: the lesson's XP
+            revealed = sum(1 for a in answers.values() if isinstance(a, dict) and a.get("revealed"))
+            out["lesson_xp"] = max(LESSON_XP_MIN, LESSON_XP - revealed)
+            out["xp"] = self.xp()
         if right:
             out["why"] = check["why"]
         else:
@@ -2773,8 +2873,9 @@ class DsaCoach:
             raise TeachError("try it once first: a wrong answer teaches more than a revealed one")
         body = json.loads(row["body"])
         check = body["steps"][int(index)]["check"]
-        answers[str(index)] = {**answers.get(str(index), {}), "right": True, "revealed": True}
+        answers[str(index)] = {**answers.get(str(index), {}), "right": True, "revealed": True, "at": self._now()}
         self.store.execute("UPDATE dsa_lessons SET answers = ?, reached = ? WHERE stage = ? AND idea = ?", (json.dumps(answers), row["reached"] + 1, key, idea))
+        self._mark_finished(key, idea)
         self._ensure_step(key, idea, row["reached"] + 1)
         self._prefetch(key, idea)
         shown, shown_in = check["answer"] if check["kind"] == "short" else check["options"][int(check["answer"])] if check["kind"] != "code" else "", ""
@@ -2784,8 +2885,17 @@ class DsaCoach:
             if shown_in != "python" and (check.get("solutions") or {}).get(shown_in) != shown:  # kept with the step: instant next time
                 check.setdefault("solutions", {})[shown_in] = shown
                 self.store.execute("UPDATE dsa_lessons SET body = ? WHERE stage = ? AND idea = ?", (json.dumps(body), key, idea))
-        return {"answer": shown, "language": shown_in, "why": check["why"],
-                "lesson": self._public_lesson(key, idea, self._lesson_row(key, idea))}
+        out = {"answer": shown, "language": shown_in, "why": check["why"], "lesson": self._public_lesson(key, idea, self._lesson_row(key, idea))}
+        if self._lesson_state(self._lesson_row(key, idea))["state"] == "done":  # the last step was this one: the lesson's XP
+            revealed = sum(1 for a in answers.values() if isinstance(a, dict) and a.get("revealed"))
+            out["lesson_xp"], out["xp"] = max(LESSON_XP_MIN, LESSON_XP - revealed), self.xp()
+        return out
+
+    def _mark_finished(self, key: str, idea: str) -> None:
+        """The moment a lesson's last step is done, noted once (the heat map shows it on that day)."""
+        row = self._lesson_row(key, idea)
+        if row is not None and not row["finished"] and self._lesson_state(row)["state"] == "done":
+            self.store.execute("UPDATE dsa_lessons SET finished = ? WHERE stage = ? AND idea = ?", (self._now(), key, idea))
 
     def explain_again(self, key: str, idea: str, index: int, question: str = "") -> dict:
         """One step explained again, differently and simpler (a free model first), kept with the step so it is there next time."""
@@ -2951,13 +3061,25 @@ class DsaCoach:
 
     # ---- points and achievements -------------------------------------------------------------------------------------------
 
+    def _lesson_points(self) -> tuple[int, int]:
+        """XP from finished lessons, and how many were finished."""
+        points = done = 0
+        for row in self.store.query("SELECT * FROM dsa_lessons WHERE skipped = 0"):
+            if self._lesson_state(row)["state"] != "done":
+                continue
+            revealed = sum(1 for a in json.loads(row["answers"] or "{}").values() if isinstance(a, dict) and a.get("revealed"))
+            points += max(LESSON_XP_MIN, LESSON_XP - revealed)
+            done += 1
+        return points, done
+
     def xp(self) -> dict:
-        total = int(self.store.one("SELECT COALESCE(SUM(points), 0) AS n FROM dsa_problems")["n"])
+        lesson_points, lessons = self._lesson_points()
+        total = int(self.store.one("SELECT COALESCE(SUM(points), 0) AS n FROM dsa_problems")["n"]) + lesson_points
         index = max(i for i, (need, _) in enumerate(LEVELS) if total >= need)
         nxt = LEVELS[index + 1][0] if index + 1 < len(LEVELS) else None
         counts = {r["level"]: r["n"] for r in self.store.query("SELECT level, COUNT(*) AS n FROM dsa_problems WHERE status = 'solved' GROUP BY level")}
         return {"points": total, "level": index + 1, "title": LEVELS[index][1], "floor": LEVELS[index][0], "next": nxt,
-                "solved": {lvl: int(counts.get(lvl, 0)) for lvl in POINTS}}
+                "solved": {lvl: int(counts.get(lvl, 0)) for lvl in POINTS}, "lessons": lessons, "lesson_points": lesson_points}
 
     def _award(self) -> list[dict]:
         """Achievements just earned, from the record: each once, kept with its day."""
@@ -3032,7 +3154,7 @@ class DsaCoach:
         row = self._row(problem_id)
         self._in_interview(row)
         if row["status"] == "open":
-            self.store.execute("UPDATE dsa_problems SET status = 'revealed' WHERE id = ?", (row["id"],))
+            self.store.execute("UPDATE dsa_problems SET status = 'revealed', seen = 1 WHERE id = ?", (row["id"],))
             self._record(row, 0.0, True, row["code"])
         return self.problem(row["id"])
 
@@ -3049,21 +3171,67 @@ class DsaCoach:
             out[day] = out.get(day, 0) + 1
         return out
 
+    def _lifelines(self) -> dict[str, str]:
+        """Missed days a lifeline covers -> the day the lifeline was spent."""
+        return {r["day"]: r["used"] for r in self.store.query("SELECT day, used FROM dsa_lifelines")}
+
+    def _chain(self, start, met, kept) -> tuple[int, object]:
+        """Walk back from `start` over kept days: the met days counted (a lifeline day bridges, it adds nothing), and the first day not kept."""
+        count, day = 0, start
+        while kept(day):
+            count, day = count + (1 if met(day) else 0), day - timedelta(days=1)
+        return count, day
+
     def streak(self) -> dict:
+        """Days in a row the goal was met. A lifeline (LIFELINES a month) covers a missed day so the streak survives it; covered days bridge
+        the streak but do not add to it. When a streak broke on at most MAX_GAP missed days in the last few days and there are lifelines
+        left this month, `recover` offers to cover them."""
         goal = self.settings()["goal"]
         by_day = self._solved_by_day()
+        covered = self._lifelines()
         today = datetime.fromtimestamp(self._clock()).date()
         met = lambda d: by_day.get(d.isoformat(), 0) >= goal  # noqa: E731
-        current, day = 0, today if met(today) else today - timedelta(days=1)
-        while met(day):
-            current, day = current + 1, day - timedelta(days=1)
+        kept = lambda d: met(d) or d.isoformat() in covered  # noqa: E731
+        current, gap = self._chain(today if kept(today) else today - timedelta(days=1), met, kept)
         best = run = 0
+        days = sorted({datetime.strptime(d, "%Y-%m-%d").date() for d in by_day if by_day[d] >= goal}
+                      | {datetime.strptime(d, "%Y-%m-%d").date() for d in covered})
         previous = None
-        for day_ in sorted(datetime.strptime(d, "%Y-%m-%d").date() for d in by_day if by_day[d] >= goal):
-            run = run + 1 if previous is not None and day_ - previous == timedelta(days=1) else 1
-            best, previous = max(best, run), day_
+        for day_ in days:
+            if previous is None or day_ - previous != timedelta(days=1):
+                run = 0
+            run, previous = run + (1 if met(day_) else 0), day_
+            best = max(best, run)
+        month = today.strftime("%Y-%m")
+        used = sorted(d for d, at in covered.items() if at[:7] == month)
+        left = max(0, LIFELINES - len(used))
+        recover = None
+        missed = []
+        day = gap
+        while not kept(day) and len(missed) <= MAX_GAP:
+            missed.append(day)
+            day -= timedelta(days=1)
+        if missed and len(missed) <= MAX_GAP and (today - missed[0]).days <= RECOVER_WITHIN:
+            before, _ = self._chain(day, met, kept)
+            if before > 0:
+                recover = {"days": sorted(d.isoformat() for d in missed), "cost": len(missed), "streak": before + current,
+                           "possible": len(missed) <= left}
         return {"current": current, "best": max(best, current), "today": by_day.get(today.isoformat(), 0), "goal": goal, "done_today": met(today),
-                "at_risk": current > 0 and not met(today)}
+                "at_risk": current > 0 and not met(today), "lifelines": {"left": left, "per_month": LIFELINES, "used": used,
+                "covered": sorted(covered)}, "recover": recover}
+
+    def recover_streak(self) -> dict:
+        """Spend lifelines on the missed days that broke the streak, when the streak offers it."""
+        offer = self.streak()["recover"]
+        if not offer:
+            raise TeachError("there is no broken streak to recover")
+        if not offer["possible"]:
+            raise TeachError(f"recovering needs {offer['cost']} lifeline{'s' if offer['cost'] != 1 else ''} and "
+                             f"{self.streak()['lifelines']['left']} {'is' if self.streak()['lifelines']['left'] == 1 else 'are'} left this month")
+        used = datetime.fromtimestamp(self._clock()).strftime("%Y-%m-%dT%H:%M:%S")
+        for day in offer["days"]:
+            self.store.execute("INSERT OR IGNORE INTO dsa_lifelines (day, used) VALUES (?, ?)", (day, used))
+        return self.streak()
 
     def status(self) -> dict:
         today = datetime.fromtimestamp(self._clock()).date()
@@ -3115,6 +3283,53 @@ class DsaCoach:
                 "recent": [{"id": r["id"], "title": r["title"], "level": r["level"], "solved_at": r["solved_at"], "source": r["source"]} for r in solved[:8]]}
 
     # ---- reports: the week and the month, from everything recorded ------------------------------------------------------------
+
+    def day(self, day: str) -> dict:
+        """Everything done on one day (2026-12-14, the learner: "if I click a day on the heat map it must show which lesson and whatever
+        progress was completed that day"). Only what the record dates: lesson steps answered before 2026-12-14 carry no time, so for those
+        only the day the lesson was opened is known, and it is said that way."""
+        try:
+            date = datetime.strptime(str(day or ""), "%Y-%m-%d").date()
+        except ValueError:
+            raise TeachError("a day looks like 2026-12-14") from None
+        lo, hi = date.isoformat(), (date + timedelta(days=1)).isoformat()
+        within = lambda at: bool(at) and lo <= str(at)[:10] < hi  # noqa: E731
+        solved = [{"id": r["id"], "title": r["title"], "level": r["level"], "concept": r["concept"], "points": r["points"], "seen": bool(r["seen"]),
+                   "fixes": r["fixes"], "mode": r["mode"], "at": r["solved_at"]}
+                  for r in self.store.query("SELECT * FROM dsa_problems WHERE status = 'solved' AND solved_at >= ? AND solved_at < ? ORDER BY solved_at", (lo, hi))]
+        done = {p["id"] for p in solved}
+        worked = []
+        for r in self.store.query("SELECT p.id, p.title, p.level, p.concept, p.status, COUNT(s.id) AS n, SUM(s.accepted) AS ok FROM dsa_submissions s "
+                                  "JOIN dsa_problems p ON p.id = s.problem_id WHERE s.at >= ? AND s.at < ? GROUP BY p.id ORDER BY MIN(s.at)", (lo, hi)):
+            if r["id"] not in done:
+                worked.append({"id": r["id"], "title": r["title"], "level": r["level"], "concept": r["concept"], "status": r["status"], "submissions": r["n"]})
+        submissions = self.store.one("SELECT COUNT(*) AS n, COALESCE(SUM(accepted), 0) AS ok FROM dsa_submissions WHERE at >= ? AND at < ?", (lo, hi))
+        seconds = int(self.store.one("SELECT COALESCE(SUM(seconds), 0) AS n FROM dsa_time WHERE day = ?", (lo,))["n"])
+        lessons = []
+        for r in self.store.query("SELECT * FROM dsa_lessons WHERE skipped = 0 ORDER BY created"):
+            answers = json.loads(r["answers"] or "{}")
+            steps = sum(1 for a in answers.values() if isinstance(a, dict) and a.get("right") and within(a.get("at")))
+            finished, opened = within(r["finished"]), within(r["created"])
+            if not (steps or finished or opened):
+                continue
+            state = self._lesson_state(r)
+            revealed = sum(1 for a in answers.values() if isinstance(a, dict) and a.get("revealed"))
+            lessons.append({"stage": r["stage"], "idea": r["idea"], "steps_done": steps, "steps": state["steps"], "reached": state["reached"],
+                            "state": state["state"], "finished": finished, "opened": opened,
+                            "xp": max(LESSON_XP_MIN, LESSON_XP - revealed) if finished else 0})
+        drills = [{"id": r["id"], "score": r["score"], "correct": r["correct"], "total": r["total"]}
+                  for r in self.store.query("SELECT * FROM dsa_speed WHERE finished >= ? AND finished < ? ORDER BY finished", (lo, hi))]
+        interviews = [{"id": r["id"], "problem_id": r["problem_id"], "title": r["title"], "outcome": r["outcome"] or "unfinished"}
+                      for r in self.store.query("SELECT m.id, m.problem_id, m.outcome, p.title FROM dsa_mock m JOIN dsa_problems p ON p.id = m.problem_id "
+                                                "WHERE m.started >= ? AND m.started < ? ORDER BY m.started", (lo, hi))]
+        contests = [{"id": r["id"], "score": r["score"], "solved": r["solved"], "rating_before": r["rating_before"], "rating_after": r["rating_after"]}
+                    for r in self.store.query("SELECT * FROM dsa_contests WHERE status = 'done' AND finished >= ? AND finished < ?", (lo, hi))]
+        tests = [{"id": r["id"], "week": r["week"]} for r in self.store.query("SELECT * FROM dsa_tests WHERE finished >= ? AND finished < ?", (lo, hi))]
+        awards = [a["name"] for a in self.awards() if within(a["earned"])]
+        return {"day": lo, "solved": solved, "worked": worked, "submissions": submissions["n"], "accepted": int(submissions["ok"]),
+                "minutes": round(seconds / 60), "lessons": lessons, "drills": drills, "interviews": interviews, "contests": contests, "tests": tests,
+                "awards": awards, "xp": sum(p["points"] for p in solved) + sum(item["xp"] for item in lessons),
+                "empty": not (solved or worked or lessons or drills or interviews or contests or tests or awards or seconds)}
 
     def report(self, period: str = "week") -> dict:
         """What happened in the last 7 (or 30) days against the window before: solves, time, submissions and verdicts, topics, the
@@ -3356,6 +3571,14 @@ _CLASSIC = re.compile(r"^\s*(?:give\s+me\s+)?(?:another|one\s+more|next|an?|toda
 _NUMBER = re.compile(r"^\s*(?:practi[cs]e|solve|do|give\s+me|add)\s+(?:leetcode|lc)\s*#?\s*(?P<n>\d{1,4})(?:\s*[:\-.]?\s*(?P<title>[A-Za-z][\w ()',+\-]{1,90}?))?\s*[.!?]*\s*$", re.IGNORECASE)
 _STATUS = re.compile(rf"^\s*(?:my\s+)?{_DSA}\s+(?:streak|status|progress|roadmap|stats)\s*[.!?]*\s*$|^\s*how\s+am\s+i\s+doing\s+(?:at|in|with)\s+{_DSA}\s*[?.!]*\s*$", re.IGNORECASE)
 _REMIND = re.compile(rf"\b(?:remind\s+me\s+(?:for|about|to\s+do)\s+{_DSA}|(?:set\s+)?(?:my\s+)?{_DSA}\s+reminder(?:\s+(?:to|at|for))?)\s+(?:at\s+|to\s+)?(?P<h>\d{{1,2}})(?::(?P<m>\d{{2}}))?\s*(?P<ap>am|pm)?\b", re.IGNORECASE)
+# "Tell me my DSA report" (2026-12-13: it went to the model, which stalled, then read out the wrong tracker). Speech recognition
+# wrote "DSA" as "dear say" once, so the report also takes the spoken spellings of the three letters.
+_DSA_SAID = rf"(?:{_DSA}|d\.?\s?s\.?\s?a\.?|dear\s+say|coding|problem[\s-]solving)"
+_REPORT = re.compile(rf"^\s*(?:(?:hey\s+)?xenio,?\s+)?(?:(?:can\s+you\s+|please\s+|bro,?\s+)*(?:tell|show|give|send|read)\s+(?:me\s+)?|what'?s\s+|what\s+is\s+)?"
+                     rf"(?:my\s+|the\s+)?(?P<p1>weekly\s+|monthly\s+)?{_DSA_SAID}(?:\s+coach)?\s+(?P<p2>weekly\s+|monthly\s+)?(?:progress\s+)?report"
+                     rf"(?:\s+(?:for\s+)?(?:this|the\s+last|last)\s+(?P<p3>week|month))?(?:\s+(?:please|bro))?\s*[.!?]*\s*$|"
+                     rf"^\s*how\s+(?:did|have)\s+i\s+(?:do|done|been\s+doing)\s+(?:at|in|with)\s+{_DSA_SAID}\s+(?:this|last|the\s+last)\s+(?P<p4>week|month)\s*[?.!]*\s*$",
+                     re.IGNORECASE)
 _LANGUAGE = re.compile(rf"^\s*(?:(?:switch|set|change)\s+(?:my\s+)?{_DSA}\s+(?:language\s+)?to|(?:do|solve)\s+(?:my\s+)?{_DSA}\s+in)\s+(?P<lang>python|c\+\+|cpp|javascript|js|c)\s*[.!?]*\s*$", re.IGNORECASE)
 
 
@@ -3403,6 +3626,9 @@ def parse_dsa_command(text: str) -> dict | None:
         return {"action": "language", "language": hit.group("lang")}
     if _STATUS.match(words):
         return {"action": "status"}
+    if hit := _REPORT.match(words):
+        said = "".join(hit.group(g) or "" for g in ("p1", "p2", "p3", "p4")).lower()
+        return {"action": "report", "period": "month" if "month" in said else "week"}
     if _SHEET.match(words):
         return {"action": "sheet"}
     if hit := _NUMBER.match(words):
@@ -3432,6 +3658,30 @@ def describe(status: dict) -> str:
         lines.append("Your streak ends at midnight unless you solve today's problem.")
     remind = status["settings"]["remind"]
     lines.append(f"Reminder: {remind}." if remind else "No daily reminder yet: say \"remind me for DSA at 9pm\".")
+    return " ".join(lines)
+
+
+def describe_report(r: dict) -> str:
+    """The report in a few plain sentences (said aloud in voice mode): only numbers from the record."""
+    now, before, word = r["now"], r["before"], "week" if r["period"] == "week" else "month"
+    levels = ", ".join(f"{n} {lvl}" for lvl, n in now["by_level"].items() if n)
+    lines = [f"This {word}: {now['solved']} problem{'s' if now['solved'] != 1 else ''} solved" + (f" ({levels})" if levels else "") +
+             f", {now['minutes']} minutes of practice on {now['active_days']} day{'s' if now['active_days'] != 1 else ''}."]
+    if now["submissions"]:
+        lines.append(f"{now['submissions']} submission{'s' if now['submissions'] != 1 else ''}, {now['acceptance']}% accepted"
+                     + (f", {now['first_try']} solved on the first try." if now["first_try"] else "."))
+    if before["solved"] or now["solved"]:
+        diff = now["solved"] - before["solved"]
+        lines.append(f"Last {word}: {before['solved']} solved, so you're " + ("level with it." if diff == 0 else f"{'up' if diff > 0 else 'down'} {abs(diff)}."))
+    streak = r.get("streak") or {}
+    if streak.get("current"):
+        lines.append(f"Streak: {streak['current']} day{'s' if streak['current'] != 1 else ''}" + (", and it needs a solve today." if streak.get("at_risk") else "."))
+    if r["strong"]:
+        lines.append("Strong: " + ", ".join(t["name"] for t in r["strong"][:2]) + ".")
+    if r["weak"]:
+        lines.append("Revise: " + ", ".join(t["name"] for t in r["weak"][:2]) + ".")
+    if r["advice"]:
+        lines.append(r["advice"][0])
     return " ".join(lines)
 
 

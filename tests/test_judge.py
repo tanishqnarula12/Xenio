@@ -249,7 +249,10 @@ class TestXenioHelpsWithTheCode:
         nabh.chat = lambda messages, **kw: (nabh.chats.append(messages), "```cpp\n" + CPP + "```\nCHANGES:\n- line 3: added the missing brace\n- line 5: mm -> m\nNOTE: nothing")[1]
         out = coach.fix(p["id"], BUGGY, "cpp")
         assert out["code"].strip() == CPP.strip() and out["changed"] <= 3 and [c["line"] for c in out["changes"]] == [3, 5]
-        assert out["check"] == {"compiles": True, "passed": 2, "total": 2, "error": ""} and out["counted_as_hint"]
+        assert out["check"] == {"compiles": True, "passed": 2, "total": 2, "error": ""}
+        # 2026-12-14: a fix is no longer a hint (that cost 40% of the XP); each fix costs 2 XP instead
+        assert not out["counted_as_hint"] and out["cost"] == 2 and out["problem"]["fixes"] == 1 and out["problem"]["hints_left"] == len(p["hints"]) + p["hints_left"]
+        assert out["problem"]["worth"] == dsa.POINTS[p["level"]] - 2 and "costs 2 XP" in out["problem"]["chat"][-1]["text"]
         assert out["problem"]["chat"][-1]["text"].startswith("Fixed 2 small mistakes") and out["problem"]["asks"]["problem"] == dsa.ASK_WHILE_OPEN - 1
 
     def test_while_solving_a_fix_that_writes_the_solution_is_refused(self, world):

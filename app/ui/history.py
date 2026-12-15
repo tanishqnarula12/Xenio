@@ -37,11 +37,17 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 
 def title_of(words: str) -> str:
-    """A chat's name: how it began, ending at a word. No model is asked."""
-    line = " ".join(str(words or "").split())
-    if len(line) <= TITLE_CHARS:
-        return line or "New chat"
-    return line[:TITLE_CHARS].rsplit(" ", 1)[0].rstrip(" ,;:-") + "…"
+    """A chat's first name: how it began, tidied (no "bro", "hey", "please", emoticons), ending at a word. No model is asked; a short topic
+    title from a model replaces it after the first answer (app/ui/titles.py)."""
+    from app.ui.titles import provisional
+
+    return provisional(words)
+
+
+# how a chat got its name: from its first words (a model may still name it), by a model, or by the user (never replaced)
+NAMED_FIRST, NAMED_MODEL, NAMED_USER = 0, 1, 2
+KINDS = ("chat", "phantom")
+_EXTRA = {"pinned": "REAL NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'chat'", "named": "INTEGER NOT NULL DEFAULT 0"}
 
 
 def valid_id(chat_id: str) -> bool:
@@ -77,6 +83,10 @@ class ChatHistory:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            have = {r[1] for r in conn.execute("PRAGMA table_info(chats)")}
+            for column, kind in _EXTRA.items():  # 2026-12-15: pinned chats, Phantom Mode chats, model-made names
+                if column not in have:
+                    conn.execute(f"ALTER TABLE chats ADD COLUMN {column} {kind}")
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -102,17 +112,18 @@ class ChatHistory:
     @staticmethod
     def _public(row: sqlite3.Row) -> dict:
         at = lambda seconds: datetime.fromtimestamp(seconds).isoformat(timespec="seconds")  # noqa: E731
-        return {"id": row["id"], "title": row["title"], "created": at(row["created"]), "updated": at(row["updated"]), "messages": row["messages"], "imported": bool(row["imported_from"])}
+        return {"id": row["id"], "title": row["title"], "created": at(row["created"]), "updated": at(row["updated"]), "messages": row["messages"], "imported": bool(row["imported_from"]),
+                "pinned": bool(row["pinned"]), "kind": row["kind"] if row["kind"] in KINDS else "chat"}
 
     def list(self, query: str = "", limit: int = 300) -> list[dict]:
-        """Newest first. A search looks through the words of every chat, not only their names."""
+        """Pinned first (most recently pinned on top), then newest first. A search looks through the words of every chat, not only their names."""
         words = " ".join(str(query or "").split())
         with self._connect() as conn:
             if words:
                 like = "%" + words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-                rows = conn.execute("SELECT * FROM chats WHERE title LIKE ? ESCAPE '\\' OR id IN (SELECT chat_id FROM messages WHERE body LIKE ? ESCAPE '\\') ORDER BY updated DESC LIMIT ?", (like, like, limit)).fetchall()
+                rows = conn.execute("SELECT * FROM chats WHERE title LIKE ? ESCAPE '\\' OR id IN (SELECT chat_id FROM messages WHERE body LIKE ? ESCAPE '\\') ORDER BY pinned > 0 DESC, pinned DESC, updated DESC LIMIT ?", (like, like, limit)).fetchall()
             else:
-                rows = conn.execute("SELECT * FROM chats ORDER BY updated DESC LIMIT ?", (limit,)).fetchall()
+                rows = conn.execute("SELECT * FROM chats ORDER BY pinned > 0 DESC, pinned DESC, updated DESC LIMIT ?", (limit,)).fetchall()
         return [self._public(r) for r in rows]
 
     def exists(self, chat_id: str) -> bool:
@@ -132,8 +143,36 @@ class ChatHistory:
         return row["title"] if row else ""
 
     def retitle(self, chat_id: str, first_words: str) -> None:
+        """The first message was changed: a new first name, and a model may name it again (a name the user gave stays)."""
         with self._lock, self._connect() as conn:
-            conn.execute("UPDATE chats SET title = ? WHERE id = ?", (title_of(first_words), chat_id))
+            conn.execute("UPDATE chats SET title = ?, named = ? WHERE id = ? AND named != ?", (title_of(first_words), NAMED_FIRST, chat_id, NAMED_USER))
+
+    def needs_name(self, chat_id: str) -> bool:
+        """Still named by its first words: a model may give it a proper title."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT named FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        return row is not None and row["named"] == NAMED_FIRST
+
+    def name(self, chat_id: str, title: str, by_user: bool = False) -> bool:
+        """A new name: the user's (always), or a model's (only while the chat still has its first-words name)."""
+        title = " ".join(str(title or "").split())[:TITLE_CHARS + 16]
+        if not title:
+            return False
+        with self._lock, self._connect() as conn:
+            if by_user:
+                return conn.execute("UPDATE chats SET title = ?, named = ? WHERE id = ?", (title, NAMED_USER, chat_id)).rowcount > 0
+            return conn.execute("UPDATE chats SET title = ?, named = ? WHERE id = ? AND named = ?", (title, NAMED_MODEL, chat_id, NAMED_FIRST)).rowcount > 0
+
+    def pin(self, chat_id: str, pinned: bool) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute("UPDATE chats SET pinned = ? WHERE id = ?", (self._clock() if pinned else 0, chat_id)).rowcount > 0
+
+    def mark(self, chat_id: str, kind: str) -> bool:
+        """What sort of chat it is: an ordinary one, or one Phantom Mode ran from. Returns whether it changed."""
+        if kind not in KINDS:
+            return False
+        with self._lock, self._connect() as conn:
+            return conn.execute("UPDATE chats SET kind = ? WHERE id = ? AND kind != ?", (kind, chat_id, kind)).rowcount > 0
 
     def _seq_of(self, conn: sqlite3.Connection, chat_id: str, message_id: str) -> int | None:
         for row in conn.execute("SELECT seq, body FROM messages WHERE chat_id = ? ORDER BY seq", (chat_id,)):
@@ -159,14 +198,15 @@ class ChatHistory:
         """A new chat holding this one up to and including that message; this one is left as it is. None when it is not in this chat."""
         with self._lock, self._connect() as conn:
             seq = self._seq_of(conn, chat_id, message_id)
-            row = conn.execute("SELECT title FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            row = conn.execute("SELECT title, kind, named FROM chats WHERE id = ?", (chat_id,)).fetchone()
             if seq is None or row is None:
                 return None
             bodies = [r["body"] for r in conn.execute("SELECT body FROM messages WHERE chat_id = ? AND seq <= ? ORDER BY seq", (chat_id, seq))]
             new_id = "chat_" + secrets.token_hex(8)
             now = self._clock()
             title = row["title"] if row["title"].startswith("Branch · ") else "Branch · " + row["title"]
-            conn.execute("INSERT INTO chats (id, title, created, updated, messages) VALUES (?,?,?,?,?)", (new_id, title[:TITLE_CHARS + 12], now, now, len(bodies)))
+            conn.execute("INSERT INTO chats (id, title, created, updated, messages, kind, named) VALUES (?,?,?,?,?,?,?)",
+                         (new_id, title[:TITLE_CHARS + 12], now, now, len(bodies), row["kind"], max(row["named"], NAMED_MODEL)))
             conn.executemany("INSERT INTO messages (chat_id, body) VALUES (?,?)", [(new_id, b) for b in bodies])
         return new_id
 

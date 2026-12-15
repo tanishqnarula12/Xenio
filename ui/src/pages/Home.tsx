@@ -359,7 +359,7 @@ export function HomePage() {
             {approvals > 0 && <PendingApprovals compact />}
             <PlansToStart />
           </div>
-          <Composer autoFocus />
+          <Composer autoFocus disclaimer />
         </section>
       </div>
       {layout.side && (

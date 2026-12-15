@@ -31,9 +31,9 @@ def said(role, text):
 
 class TestTheRecord:
     def test_a_chat_is_named_by_how_it_began_ending_at_a_word(self):
-        assert title_of("fix  my\nnotes") == "fix my notes"
+        assert title_of("fix  my\nnotes") == "Fix my notes"
         long = title_of("please explain how the supply and demand of coffee changes when a famous person says it is good for you")
-        assert long.endswith("…") and len(long) <= 66 and long[:-1].split()[-1] in "please explain how the supply and demand of coffee changes when a famous person".split()
+        assert long.startswith("Explain how the supply") and len(long) <= 48 and long.split()[-1] in "explain how the supply and demand of coffee changes when a famous person".split()
 
     def test_newest_first_with_its_messages_in_order(self, store):
         now = [100.0]
@@ -113,7 +113,7 @@ class TestYourOldChats:
         ])])
         assert store.import_hermes(db) == 1
         chat = store.list()[0]
-        assert chat["title"] == "open safari" and chat["imported"] is True
+        assert chat["title"] == "Open safari" and chat["imported"] is True
         words = [(m["role"], m["text"]) for m in store.messages(chat["id"])]
         assert words == [("user", "open safari"), ("assistant", "Done, it is open."), ("user", "read this  please"), ("assistant", "Here.")]
 
@@ -122,7 +122,7 @@ class TestYourOldChats:
         hermes_db(db, [("a", "local", None, [("user", "You are the Backend engineer. Do this."), ("assistant", "ok")]), ("b", "local", None, [("user", "You are XENIO's engineering lead."), ("assistant", "ok")]),
                        ("c", "local", None, [("assistant", "only me")]), ("d", "cron", None, [("user", "a reminder"), ("assistant", "ok")]), ("e", "local", "a", [("user", "a sub task"), ("assistant", "ok")]),
                        ("f", "local", None, [("user", "you are funny"), ("assistant", "thanks")])])
-        assert store.import_hermes(db) == 1 and store.list()[0]["title"] == "you are funny"
+        assert store.import_hermes(db) == 1 and store.list()[0]["title"] == "You are funny"
 
     def test_only_once_and_deleted_ones_stay_deleted(self, store, tmp_path):
         db = tmp_path / "state.db"
@@ -194,7 +194,7 @@ class TestInTheApp:
     def test_a_chat_is_kept_with_both_sides(self, stack):
         talk(stack, "hello there")
         out = stack.ctl.chat_list()
-        assert out["current"] == out["chats"][0]["id"] and out["chats"][0]["title"] == "hello there" and out["chats"][0]["messages"] == 2
+        assert out["current"] == out["chats"][0]["id"] and out["chats"][0]["title"] == "Hello there" and out["chats"][0]["messages"] == 2
         assert [m["text"] for m in stack.ctl.history.messages(out["current"])] == ["hello there", "answer to hello there"]
 
     def test_a_secret_said_by_accident_is_not_kept(self, stack, make_settings):
@@ -215,7 +215,7 @@ class TestInTheApp:
         stack.ctl.new_conversation()
         assert stack.ctl.chat_id is None and stack.ctl.conversation == []
         talk(stack, "two")
-        assert [c["title"] for c in stack.ctl.chat_list()["chats"]] == ["two", "one"]
+        assert [c["title"] for c in stack.ctl.chat_list()["chats"]] == ["Two", "One"]
 
     def test_opening_a_chat_shows_it_and_asks_no_model(self, stack):
         talk(stack, "first chat")
@@ -326,7 +326,7 @@ class TestInTheApp:
         end = time.time() + 3
         while time.time() < end and not ctl.chat_list()["chats"]:
             time.sleep(0.01)
-        assert ctl.chat_list()["chats"][0]["title"] == "an old question"
+        assert ctl.chat_list()["chats"][0]["title"] == "An old question"
         loop.call_soon_threadsafe(loop.stop)
 
 
@@ -362,3 +362,55 @@ class TestOverHttp:
             assert call("GET", "/chats")[1]["chats"] == []
         finally:
             server.stop()
+
+
+class TestProfessionalNamesPinsAndPhantomChats:
+    """2026-12-15: "the chat titles must be professional like Claude and ChatGPT, an option to pin chats, and Phantom Mode chats told apart"."""
+
+    def test_a_first_name_drops_the_chatter(self):
+        from app.ui.titles import provisional
+
+        assert provisional("bro can you fix my heatmap please!! :)") == "Fix my heatmap"
+        assert provisional("hey xenio tell me my dsa report bro") == "Tell me my dsa report"
+        assert provisional("hello there") == "Hello there" and provisional("bro!!") == "Bro" and provisional("") == "New chat"
+
+    def test_a_models_title_is_checked_before_it_is_used(self):
+        from app.ui.titles import tidy
+
+        assert tidy('"Heatmap Day Details."') == "Heatmap Day Details" and tidy("Title: Python Async Debugging\nmore") == "Python Async Debugging"
+        assert tidy("") is None and tidy("see https://x.y") is None and tidy("word " * 20) is None
+
+    def test_after_the_first_answer_a_model_names_it_once_and_never_over_your_own_name(self, stack, monkeypatch):
+        from app.ui import titles
+
+        asked = []
+        monkeypatch.setattr(titles, "make_title", lambda first, reply: asked.append((first, reply)) or "Heatmap Day Details")
+        talk(stack, "bro make the heatmap days clickable")
+        chat_id = stack.ctl.chat_id
+        end = time.time() + 3
+        while time.time() < end and stack.ctl.history.title(chat_id) != "Heatmap Day Details":
+            time.sleep(0.01)
+        assert stack.ctl.history.title(chat_id) == "Heatmap Day Details" and asked == [("bro make the heatmap days clickable", "answer to bro make the heatmap days clickable")]
+        talk(stack, "and again")
+        assert len(asked) == 1  # once per chat
+        stack.ctl.chat_rename(chat_id, "My heatmap work")
+        stack.ctl.history.name(chat_id, "A model's name")  # a model never replaces the user's
+        assert stack.ctl.history.title(chat_id) == "My heatmap work"
+        with pytest.raises(UiError):
+            stack.ctl.chat_rename(chat_id, "   ")
+
+    def test_pinned_chats_come_first_and_phantom_chats_are_marked(self, stack):
+        talk(stack, "first one")
+        first = stack.ctl.chat_id
+        stack.ctl.new_conversation()
+        talk(stack, "second one")
+        second = stack.ctl.chat_id
+        assert [c["id"] for c in stack.ctl.chat_list()["chats"]] == [second, first]
+        stack.ctl.chat_pin(first, True)
+        chats = stack.ctl.chat_list()["chats"]
+        assert [c["id"] for c in chats] == [first, second] and chats[0]["pinned"] and not chats[1]["pinned"]
+        stack.ctl.chat_pin(first, False)
+        assert [c["id"] for c in stack.ctl.chat_list()["chats"]] == [second, first]
+        stack.ctl.phantom_changed({"session": {"status": "running"}})  # Phantom Mode started from the open chat
+        kinds = {c["id"]: c["kind"] for c in stack.ctl.chat_list()["chats"]}
+        assert kinds == {second: "phantom", first: "chat"}

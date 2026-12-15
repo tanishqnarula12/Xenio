@@ -51,6 +51,10 @@ _BYE = r"(?:bye(?: bye)?|goodbye|good night|see you(?: later)?|later|talk (?:to 
 # "okay", "sure", "no" also answer a question - they only close the conversation when XENIO asked none
 _SOFT = r"(?:ok(?:ay)?|cool|great|perfect|nice|awesome|alright|all right|got it|sure|fine|no(?:pe)?|nothing(?: else)?)"
 _CLOSER = re.compile(rf"^(?:(?:{_THANKS}|{_DONE}|{_STOP}|{_BYE}|{_SOFT})(?: |$))+$")
+# An apology on its own (2026-12-13: "Sorry." went to the model, or was refused as too short): a short reply, no model
+_SORRY = r"(?:(?:oh |oops |whoops )?(?:i'?m |so |really |very )*sorry(?: (?:about|for) (?:that|this))?|my bad|my mistake|apologies|oops|whoops|excuse me|pardon me)"
+_COURTESY = re.compile(rf"^(?:(?:{_SORRY}|{_THANKS}|{_SOFT})(?: |$))+$")
+_HAS_SORRY = re.compile(rf"(?:^| )(?:{_SORRY})(?: |$)")
 _HAS_HARD = re.compile(rf"(?:^| )(?:{_THANKS}|{_DONE}|{_STOP}|{_BYE})(?: |$)")
 _REPLY_FOR = (  # each reply is pre-synthesized (app/voice/live.py SHORT_REPLIES)
     (re.compile(rf"\b(?:{_BYE})\b"), "Bye for now."),
@@ -97,7 +101,8 @@ def too_many_words(text: str, speech_s: float) -> bool:
 
 
 def classify_utterance(text: str, name: str = "Xenio", *, after_question: bool = False) -> str:
-    """"noise" (ignore it), "closer" (end the conversation) or "request" (send it to Hermes).
+    """"noise" (ignore it), "closer" (end the conversation), "courtesy" (an apology: a short reply, keep listening) or
+    "request" (send it to Hermes).
     ``after_question``: XENIO's last reply asked something, so "okay", "sure" or "no" is an answer."""
     words = _words(text)
     if words in _NOISE or words.startswith(_NOISE_PREFIXES) or not any(ch.isalnum() for ch in words):
@@ -107,9 +112,16 @@ def classify_utterance(text: str, name: str = "Xenio", *, after_question: bool =
     core = re.sub(rf"(?:^| )(?:hey )?[xz]{re.escape(name.lower()[1:-1])}\w?$", "", core).strip()
     if not core:
         return "noise"
+    if _HAS_SORRY.search(core) and _COURTESY.match(core):
+        return "courtesy"
     if _CLOSER.match(core) and not (after_question and not _HAS_HARD.search(core)):
         return "closer"
     return "request"
+
+
+def courtesy_reply(text: str) -> str:
+    """What XENIO says to an apology (pre-synthesized, app/voice/live.py SHORT_REPLIES)."""
+    return "No worries."
 
 
 def closing_reply(text: str) -> str:

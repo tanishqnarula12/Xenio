@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from app.hermes.client import ToolActivity
 from app.language.detect import Intent, detect_language, parse_command, parse_form_command, parse_image_command, parse_teach_command, parse_ui_command
 from app.logging_setup import event
+from app.media import STARTS_MUSIC, music_started
 from app.safety import policy
 from app.safety.policy import Decision, PathPolicy, RiskLevel
 
@@ -226,6 +227,8 @@ class FastPath:
                 actions.append(ToolActivity(f"fast-{i}", f"fast: {step.title}", "fast", "completed"))
                 done.append(step.title + (" (verified)" if result.get("verified") else ""))
                 event(log, "FAST_PATH_ACTION", action=step.decision.action, ok=True, ms=int((time.monotonic() - t0) * 1000))
+                if step.decision.action in STARTS_MUSIC:
+                    music_started()
             except Exception as exc:  # noqa: BLE001 - every failure is reported, never hidden
                 why = _reason(exc)
                 sentences.append(say["fail"].format(why=why))
@@ -378,7 +381,7 @@ class FastPath:
     async def _dsa(self, command: dict) -> FastReply | None:
         """The DSA coach in the chat (app/teacher/dsa.py): today's problem as a card to code in, another one, the streak, the reminder,
         the language. Writing a new problem takes a few seconds; everything else is instant. If it cannot be done, the reply says why."""
-        from app.teacher.dsa import coach, describe
+        from app.teacher.dsa import coach, describe, describe_report
         from app.teacher.engine import TeachError
 
         started = time.monotonic()
@@ -398,6 +401,8 @@ class FastPath:
                 return f"Your DSA problems now start in {settings['languages'].get(settings['language'], settings['language'])}.", []
             if action == "status":
                 return describe(dsa.status()), []
+            if action == "report":  # the Reports page's numbers, in words, and a card that opens the page
+                return describe_report(dsa.report(command["period"])), [{"kind": "dsa_report", "id": command["period"]}]
             if action == "sheet":
                 problem = dsa.next_from_sheet()
             elif action == "classic":

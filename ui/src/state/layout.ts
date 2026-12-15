@@ -6,6 +6,8 @@ import { useSyncExternalStore } from "react";
 
 export interface Layout {
   sidebar: "open" | "rail";
+  /** on the Chat page the menu folds to its rail so the chat list is the one sidebar, as in Claude (2026-12-15); its own choice there */
+  chatSidebar: "open" | "rail";
   side: boolean;
   sideWidth: number;
   orbStep: number;
@@ -19,7 +21,7 @@ export const SIDE_MIN = 280;
 export const SIDE_MAX = 560;
 const KEY = "xenio.layout";
 const DEFAULTS: Layout = {
-  sidebar: "open", side: true, sideWidth: 340, orbStep: DEFAULT_ORB_STEP,
+  sidebar: "open", chatSidebar: "rail", side: true, sideWidth: 340, orbStep: DEFAULT_ORB_STEP,
   folded: ["home-schedules", "home-activity", "home-system"],
 };
 
@@ -27,6 +29,7 @@ function clean(raw: Partial<Layout>): Layout {
   const l = { ...DEFAULTS, ...raw };
   return {
     sidebar: l.sidebar === "rail" ? "rail" : "open",
+    chatSidebar: l.chatSidebar === "open" ? "open" : "rail",
     side: l.side !== false,
     sideWidth: Math.round(Math.min(SIDE_MAX, Math.max(SIDE_MIN, Number(l.sideWidth) || DEFAULTS.sideWidth))),
     orbStep: Math.min(ORB_STEPS.length - 1, Math.max(0, Math.round(Number(l.orbStep) || 0))),

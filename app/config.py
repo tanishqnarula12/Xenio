@@ -142,6 +142,9 @@ class TTSSettings:
     max_retries: int
     voice_hi: str = "hf_alpha"  # V5.5: replies in Devanagari are spoken with a Hindi voice
     voice_de: str = ""  # no German voice exists on nabh (Kokoro) or in this Windows: German replies are shown, not spoken
+    engine: str = "auto"  # 2026-12-15: "auto" = Kokoro on this Mac for English when its model is there, else remote; "local"; "remote"
+    local_dir: str = ""   # where the local Kokoro model is (XENIO's data folder/models/kokoro-int8-multi-lang-v1_0)
+    speed: float = 1.0    # the local voice's speed
 
     @property
     def configured(self) -> bool:
@@ -387,7 +390,12 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
         max_retries=r.int("TTS_MAX_RETRIES", 2),
         voice_hi=r.str("TTS_VOICE_HI", "hf_alpha"),
         voice_de=r.str("TTS_VOICE_DE"),
+        engine=r.str("TTS_ENGINE", "auto").lower(),
+        local_dir=str(data_dir / "models" / "kokoro-int8-multi-lang-v1_0"),
+        speed=r.float("TTS_SPEED", 1.0, minimum=0.5, maximum=2.0),
     )
+    if tts.engine not in ("auto", "local", "remote"):
+        raise ConfigError("TTS_ENGINE must be auto, local or remote")
     if tts.response_format != "wav":
         raise ConfigError("TTS_FORMAT must be 'wav' (XENIO plays WAV/PCM without extra codecs)")
 

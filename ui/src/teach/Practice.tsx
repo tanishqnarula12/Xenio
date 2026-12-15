@@ -1,9 +1,9 @@
 import {
-  ArrowLeft, Award, BarChart3, Braces, Briefcase, Bug, CalendarClock, Footprints, Code2, History, Maximize2, Minimize2, ShieldAlert, Timer, Brain, Check, ChevronLeft, ChevronRight, CircleDashed, Clock, ExternalLink, Eye, FileText, Flame, Lightbulb, ListChecks, Lock,
+  ArrowLeft, Award, BarChart3, Braces, Briefcase, Bug, CalendarClock, Footprints, Code2, History, Maximize2, Minimize2, ShieldAlert, Timer, Brain, Check, ChevronLeft, ChevronRight, CircleDashed, Clock, ExternalLink, Eye, FileText, Flame, Heart, Lightbulb, ListChecks, Lock,
   Gauge, Map as MapIcon, MessageSquareCode, Play, RotateCcw, Search, Send, Shuffle, Sparkles, Swords, Target, TriangleAlert, Undo2, WandSparkles, X, Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { DsaComplexity, DsaInterviewResult, DsaListItem, DsaProblem, DsaStatus } from "../api/types";
+import type { DsaComplexity, DsaInterviewResult, DsaListItem, DsaProblem, DsaRecover, DsaStatus } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useReveal } from "../components/Reveal";
 import { RichText } from "../components/RichText";
@@ -16,9 +16,12 @@ import { TeachSolve } from "./TeachSolve";
 import { Ring } from "../profile/CodingProfile";
 import { exampleCases, FILE_EXT, KIND_WORDS, PASTE_MAX, useDsaSession, type DsaSession } from "./Dsa";
 import { ExplainBack } from "./ExplainBack";
+import { DayDetail, dayName } from "./DayDetail";
 import { DsaReports } from "./DsaReports";
 import { DsaRoadmap } from "./DsaRoadmap";
 import { ContestPage } from "./Contest";
+import { ReplayPage } from "./Replay";
+import { SpeedDrillPage } from "./SpeedDrill";
 import { Interviewer, MockScorecard, microphoneReady } from "./Interviewer";
 import { unlockAudio } from "../voice/audio";
 import { MistakeJournal, ResolveList, WeekPlan } from "./DsaJournal";
@@ -81,11 +84,11 @@ function rowsFor(tab: string, data: DsaStatus, mine: DsaListItem[]): Row[] {
   }));
 }
 
-function ProblemList() {
+function ProblemList({ initial = null }: { initial?: string | null }) {
   const { app } = useApp();
   const status = useResource((s) => app.api.dsa(s), ["learning"]);
   const list = useResource((s) => app.api.dsaProblems(s), ["learning"]);
-  const [tab, setTab] = useState<string | null>(null);
+  const [tab, setTab] = useState<string | null>(initial === "reports-month" ? "reports" : initial);
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("");
   const [state, setState] = useState("");
@@ -104,6 +107,8 @@ function ProblemList() {
   const current = tab ?? "teach";
   const [busy, setBusy] = useState(false);
   const [focus, setFocus] = useState(false);  // a Teach & Solve lesson open: the header, tabs and progress cards step aside
+  const [pickedDay, setPickedDay] = useState<string | null>(null);  // a heat-map day picked: what was done that day shows under it
+  const saved = useMemo(() => new Set(data?.streak.lifelines?.covered ?? []), [data]);  // missed days a lifeline covered
   const change = async (payload: Record<string, unknown>) => {
     setBusy(true); setError(null);
     try {
@@ -188,9 +193,10 @@ function ProblemList() {
             </button>
           ))}
         </div>
+        <a className="px-contest" href={href("practice", "speed")}><Zap size={14} aria-hidden="true" /> Speed drill</a>
         <a className="px-contest" href={href("practice", "contest")}><Swords size={14} aria-hidden="true" /> Contest</a>
       </div>
-      {week ? <WeekPlan go={go} /> : resolves ? <ResolveList go={go} queue={queueUp} /> : journal ? <MistakeJournal go={go} queue={queueUp} /> : reports ? <DsaReports /> : roadmap ? <DsaRoadmap data={data} busy={busy} change={change} /> : current === "teach" ? <TeachSolve start={start} open={go} onFocus={setFocus} /> : <>
+      {week ? <WeekPlan go={go} /> : resolves ? <ResolveList go={go} queue={queueUp} /> : journal ? <MistakeJournal go={go} queue={queueUp} /> : reports ? <DsaReports initial={initial === "reports-month" ? "month" : "week"} /> : roadmap ? <DsaRoadmap data={data} busy={busy} change={change} /> : current === "teach" ? <TeachSolve start={start} open={go} onFocus={setFocus} /> : <>
 
       <div className="px-filters">
         <label className="px-search"><Search size={14} aria-hidden="true" /><span className="sr-only">Search problems</span>
@@ -254,9 +260,15 @@ function ProblemList() {
             <span className="meta tabular">best {data.streak.best}</span>
           </div>
           <p className={`meta ${data.streak.at_risk ? "px-risk" : ""}`}>{data.streak.done_today ? "Today is done. See you tomorrow." : data.streak.at_risk ? "Solve one today to keep it alive." : `Today: ${data.streak.today} of ${data.streak.goal}`}</p>
-          <div className="px-cal" role="img" aria-label={`Solves over the last ${data.heat.length} days`}>
-            {data.heat.map((d) => <span key={d.day} title={`${d.day}: ${d.solved} solved${d.solved >= 5 ? " · on fire" : ""}`} className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""}`}>{d.solved >= 5 && <Flame size={10} aria-hidden="true" />}</span>)}
+          {data.streak.recover && <StreakRescue recover={data.streak.recover} left={data.streak.lifelines?.left ?? 0} busy={busy}
+            onRecover={() => change({ action: "dsa_recover_streak" })} />}
+          {data.streak.lifelines && <Lifelines {...data.streak.lifelines} />}
+          <div className="px-cal" role="group" aria-label={`Solves over the last ${data.heat.length} days: pick a day to see what you did`}>
+            {data.heat.map((d) => <button type="button" key={d.day} title={`${d.day}: ${d.solved} solved${d.solved >= 5 ? " · on fire" : ""}${saved.has(d.day) ? " · covered by a lifeline" : ""}`} aria-label={`${dayName(d.day)}: ${d.solved} solved${saved.has(d.day) ? ", covered by a lifeline" : ""}`}
+              aria-pressed={pickedDay === d.day} onClick={() => setPickedDay((v) => v === d.day ? null : d.day)}
+              className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""} ${pickedDay === d.day ? "is-picked" : ""} ${saved.has(d.day) ? "is-saved" : ""}`}>{d.solved >= 5 ? <Flame size={10} aria-hidden="true" /> : saved.has(d.day) && <Heart size={9} aria-hidden="true" />}</button>)}
           </div>
+          {pickedDay && <DayDetail day={pickedDay} onClose={() => setPickedDay(null)} />}
         </section>
 
         <section className="px-card">
@@ -289,7 +301,7 @@ function ProblemList() {
           <div className="px-writing__card">
             <span className="px-spinner" aria-hidden="true" />
             <strong>{writing}</strong>
-            <p className="meta">First time: XENIO's model is writing it and its tests are being run (10–20 seconds). After this it opens at once.</p>
+            <p className="meta">First time: XENIO's model is writing it and its tests are being run (usually under 30 seconds, up to a minute or two when the models are busy). After this it opens at once.</p>
           </div>
         </div>
       )}
@@ -332,6 +344,10 @@ function Description({ s }: { s: DsaSession }) {
         {p.status === "solved" && <span className="px-tag px-tag--ok"><Check size={12} aria-hidden="true" /> Solved</span>}
         {p.status === "revealed" && <span className="px-tag">Solution seen · back for review</span>}
         {p.points > 0 && <span className="px-tag px-tag--xp">+{p.points} XP</span>}
+        {p.status !== "solved" && p.worth !== undefined && (
+          <span className="px-tag" title={p.seen ? "You saw the solution: solving it yourself still counts, for 30% of the XP" : "Hints cost 40% once; each fix costs 2 XP"}>
+            Worth {p.worth} XP{p.seen ? " · solution seen" : ""}</span>
+        )}
       </p>
       {p.source && (
         <p className="px-desc__source">
@@ -410,7 +426,7 @@ function Solution({ s, walk }: { s: DsaSession; walk: () => void }) {
       <div className="px-desc px-locked">
         <Lock size={28} aria-hidden="true" />
         <h2 className="px-pane-h">The solution opens when you finish</h2>
-        <p className="meta">Solve it, or give up on it: showing the solution ends the problem with no XP, and its idea comes back for review tomorrow.</p>
+        <p className="meta">Solve it, or look at it now: after seeing the solution you can still solve it yourself, and it counts, for 30% of the XP.</p>
         {!s.over && <button type="button" className="btn btn--quiet" disabled={s.busy !== null} onClick={() => s.setConfirming(true)}><Eye size={14} aria-hidden="true" /> Show the solution anyway</button>}
       </div>
     );
@@ -516,7 +532,7 @@ function Ask({ s }: { s: DsaSession }) {
       </div>
       <div className="px-ask__quick">
         <button type="button" className="px-chip px-chip--fix" disabled={s.busy !== null || out || !s.code.trim()} onClick={() => void s.fixCode()}>
-          <WandSparkles size={12} aria-hidden="true" /> Fix small mistakes in my code</button>
+          <WandSparkles size={12} aria-hidden="true" /> Fix small mistakes in my code{live ? " (−2 XP)" : ""}</button>
         {(live ? ASK_OPEN : ASK_OVER).map((q) => <button key={q} type="button" className="px-chip" disabled={s.busy !== null || out} onClick={() => {
           if (q.endsWith("…")) { setText(q.slice(0, -1)); box.current?.focus(); } else send(q);  // a chip that starts a sentence: you finish it
         }}>{q}</button>)}
@@ -788,10 +804,28 @@ function clock(seconds: number): string {
 }
 
 function Submissions({ s }: { s: DsaSession }) {
+  const { app } = useApp();
   const list = s.problem.submissions ?? [];
   const words = VERDICT_WORDS;
+  const [rounds, setRounds] = useState<{ id: number; started: string; hire: string; level: string; outcome: string }[]>([]);
+  useEffect(() => {  // the interview rounds with the interviewer, each with its replay (2026-12-12)
+    let live = true;
+    (app.api.changeLearning({ action: "dsa_interviewer", id: s.problem.id, op: "rounds" }) as unknown as Promise<{ rounds: typeof rounds }>)
+      .then((r) => { if (live) setRounds(r.rounds ?? []); }, () => undefined);
+    return () => { live = false; };
+  }, [app, s.problem.id]);
   return (
     <div className="px-desc">
+      {rounds.length > 0 && (
+        <section className="px-rounds" aria-label="Interview rounds">
+          <h2 className="px-pane-h"><Briefcase size={16} aria-hidden="true" /> Interview rounds</h2>
+          <ul>{rounds.map((r) => (
+            <li key={r.id}><a href={href("practice", `replay-${s.problem.id}-${r.id}`)}>Watch the replay</a>
+              <span className="meta"> · {new Date(r.started).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                {r.outcome ? ` · ${r.outcome}` : ""}{r.hire ? ` · ${r.hire}` : ""}</span></li>
+          ))}</ul>
+        </section>
+      )}
       <h2 className="px-pane-h"><History size={16} aria-hidden="true" /> Submissions</h2>
       {list.length === 0 ? <p className="meta">Nothing submitted yet. Every submission is kept here, with its verdict.</p> : (
         <table className="px-subs">
@@ -1153,7 +1187,7 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
               </select>
               <span className="meta px-code__name">main.{FILE_EXT[s.language] ?? "txt"}</span>
               {!guarded && s.functionStyle && <button type="button" className="px-fixbtn" disabled={s.busy !== null || !s.code.trim()} onClick={() => { setLeft("ask"); void s.fixCode(); }}
-                title="XENIO fixes small mistakes (typos, brackets, off-by-one) and writes the fix into your code"><WandSparkles size={13} aria-hidden="true" /> Fix small mistakes</button>}
+                title="XENIO fixes small mistakes (typos, brackets, off-by-one) and writes the fix into your code. Each fix costs 2 XP."><WandSparkles size={13} aria-hidden="true" /> Fix small mistakes <span className="px-cost">−2 XP</span></button>}
               {s.functionStyle && !locked && <button type="button" className="px-icon" disabled={s.busy !== null || !s.code.trim()} onClick={() => void s.formatCode()}
                 title="Format my code neatly (no model, nothing is run)" aria-label="Format my code"><Braces size={14} aria-hidden="true" /></button>}
               {s.canUndo && !locked && <button type="button" className="px-icon" onClick={s.undoFix} title="Undo XENIO's fix" aria-label="Undo XENIO's fix"><Undo2 size={14} aria-hidden="true" /></button>}
@@ -1165,7 +1199,8 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
                 <div className="term__edit-area">
                   <pre className="term__code term__code--under" aria-hidden="true"><code>{highlight(s.code, s.language)}{"\n"}</code></pre>
                   <textarea aria-label="Your code" value={s.code} spellCheck={false} autoCapitalize="off" autoCorrect="off"
-                    onChange={(e) => s.edit(e.target.value)} onKeyDown={s.onKey} onPaste={s.onPaste} onDrop={s.onDrop} />
+                    onChange={(e) => s.edit(e.target.value)} onKeyDown={s.onKey} onPaste={s.onPaste} onDrop={s.onDrop}
+                    onScroll={(e) => { const box = e.currentTarget; if (box.scrollTop || box.scrollLeft) { box.scrollTop = 0; box.scrollLeft = 0; } }} />
                 </div>
               </div>
             </div>
@@ -1179,7 +1214,7 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
         </div>
       </div>
       {(s.error || error) && <div className="px-toast"><ErrorNote message={(s.error || error)!} /></div>}
-      {moving && <div className="px-writing" role="status"><div className="px-writing__card"><span className="px-spinner" aria-hidden="true" /><strong>{moving}</strong><p className="meta">Opening it. The first time takes 10–20 seconds (the model writes it, then its tests are run); after that, at once.</p></div></div>}
+      {moving && <div className="px-writing" role="status"><div className="px-writing__card"><span className="px-spinner" aria-hidden="true" /><strong>{moving}</strong><p className="meta">Opening it. The first time usually takes under 30 seconds, up to a minute or two when the models are busy (the model writes it, then its tests are run); after that, at once.</p></div></div>}
       {asking && (
         <div className="scrim" onClick={() => setAsking(false)}>
           <div className="dialog px-iv-dialog" role="dialog" aria-modal="true" aria-labelledby="px-iv-h" onClick={(e) => e.stopPropagation()}>
@@ -1215,7 +1250,9 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
               <li><Sparkles size={14} aria-hidden="true" /> {judgedNow?.flags.length ? `Not counted: ${judgedNow.why}.` : judgedNow?.solved_now ? `${judgedNow.points} XP${judgedNow.interview_bonus ? ", with the ×1.25 interview bonus" : ""}.` : "Solved before: a practice round, no XP."}</li>
             </ul>
             {mockRound && <MockScorecard problemId={p.id} />}
-            <div className="dialog__actions"><button type="button" className="btn btn--primary" autoFocus onClick={() => { setIvResult(null); setMockRound(false); }}>Done</button></div>
+            <div className="dialog__actions">
+              {mockRound && <a className="btn btn--quiet" href={href("practice", `replay-${p.id}`)} onClick={() => { setIvResult(null); setMockRound(false); }}>Watch the replay</a>}
+              <button type="button" className="btn btn--primary" autoFocus onClick={() => { setIvResult(null); setMockRound(false); }}>Done</button></div>
           </div>
         </div>
       )}
@@ -1230,7 +1267,9 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
             <p>The round ended because {ended.why}{ended.seconds ? `, after ${clock(ended.seconds)}` : ""}. It does not count.</p>
             <p className="meta">Your code is kept. Keep practising, or start a new round: it has to be done in one sitting, in full screen.</p>
             {mockRound && <MockScorecard problemId={p.id} />}
-            <div className="dialog__actions"><button type="button" className="btn btn--primary" autoFocus onClick={() => { setEnded(null); setMockRound(false); }}>OK</button></div>
+            <div className="dialog__actions">
+              {mockRound && <a className="btn btn--quiet" href={href("practice", `replay-${p.id}`)} onClick={() => { setEnded(null); setMockRound(false); }}>Watch the replay</a>}
+              <button type="button" className="btn btn--primary" autoFocus onClick={() => { setEnded(null); setMockRound(false); }}>OK</button></div>
           </div>
         </div>
       )}
@@ -1241,7 +1280,7 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
       {s.confirming && (
         <ConfirmDialog title="Show the solution?" confirmLabel="Show it" onCancel={() => s.setConfirming(false)}
           onConfirm={() => { s.setConfirming(false); void s.reveal().then(() => setLeft("solution")); }}
-          body="This ends the problem without credit: the idea comes back for review tomorrow. A hint may get you there instead." />
+          body="You can still solve it after: typed by you, it counts as solved, for 30% of the XP. The idea also comes back for review tomorrow. A hint keeps more of the XP." />
       )}
     </div>
   );
@@ -1278,9 +1317,39 @@ export function ContestProblem({ id }: { id: number }) {
   return <Workspace key={problem.id} first={problem} contest />;
 }
 
+/** This month's lifelines as hearts: each one covers a missed day so the streak survives it. They refill on the 1st. */
+function Lifelines({ left, per_month }: { left: number; per_month: number }) {
+  return (
+    <p className="px-lives meta" aria-label={`${left} of ${per_month} streak lifelines left this month`}>
+      <span className="px-lives__hearts" aria-hidden="true">
+        {Array.from({ length: per_month }, (_, i) => <Heart key={i} size={13} className={i < left ? "is-full" : ""} />)}
+      </span>
+      {left} of {per_month} lifelines left this month
+    </p>
+  );
+}
+
+/** The streak broke on one or two recent missed days: offer to cover them with lifelines. */
+function StreakRescue({ recover, left, busy, onRecover }: { recover: DsaRecover; left: number; busy: boolean; onRecover: () => void }) {
+  const days = recover.days.map((d) => dayName(d)).join(" and ");
+  const lives = `${recover.cost} lifeline${recover.cost === 1 ? "" : "s"}`;
+  return (
+    <div className="px-rescue" role="status">
+      <p><Heart size={14} aria-hidden="true" /> Your {recover.streak}-day streak broke: you missed {days}.</p>
+      {recover.possible
+        ? <button type="button" className="btn btn--primary px-rescue__go" disabled={busy} onClick={onRecover}>Recover streak · uses {lives}</button>
+        : <p className="meta">Recovering needs {lives} and {left === 0 ? "none are" : `only ${left} is`} left this month. They refill on the 1st.</p>}
+    </div>
+  );
+}
+
 export function PracticePage({ param }: { param: string | null }) {
   if (param === "contest") return <ContestPage />;
+  if (param === "speed") return <SpeedDrillPage />;
+  const replay = param ? /^replay-(\d{1,9})(?:-(\d{1,9}))?$/.exec(param) : null;
+  if (replay) return <ReplayPage problemId={Number(replay[1])} mockId={replay[2] ? Number(replay[2]) : null} />;
   const id = param && /^\d{1,9}$/.test(param) ? Number(param) : null;
+  if (param === "reports" || param === "reports-month") return <ProblemList key={param} initial={param} />;  // from the chat's report card
   return id ? <OneProblem id={id} /> : <ProblemList />;
 }
 

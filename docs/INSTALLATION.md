@@ -46,6 +46,19 @@ The defaults use [nabh.cloud](https://nabh.cloud), whose key also runs the War R
 speech endpoint works: change `STT_API_URL`, `STT_MODEL`, `TTS_API_URL`, `TTS_MODEL` and `TTS_VOICE`. Every other
 setting in `.env.example` is optional and documented there. `.env` is git-ignored; never commit it.
 
+**Optional: a voice that runs on your Mac.** English replies can be spoken by Kokoro on the Mac itself, which starts
+speaking sooner and does not depend on the speech service being fast. Download the model (about 185 MB, from the
+sherpa-onnx project's official release) into XENIO's data folder:
+
+```bash
+mkdir -p ~/.local/share/xenio/models && cd ~/.local/share/xenio/models
+curl -fLO https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2
+tar xjf kokoro-int8-multi-lang-v1_0.tar.bz2 && rm kokoro-int8-multi-lang-v1_0.tar.bz2
+```
+
+XENIO uses it on its next start when it is there (`TTS_ENGINE=auto`); other languages still use the remote voice.
+`TTS_VOICE=af_heart` is the most natural-sounding English voice. If you set `XENIO_DATA_DIR`, put `models/` there instead.
+
 ## 4. Hermes Agent
 
 Install [Hermes Agent](https://github.com/NousResearch/hermes-agent) and check it works with `hermes status`. Then

@@ -6,7 +6,6 @@ import { useApp, useAppState } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { BackupSection } from "./Backup";
-import { VoiceIdSection } from "./VoiceId";
 
 const INTEGRATIONS: { name: string; checks: string[]; what: string; needs: string }[] = [
   { name: "Hermes Agent", checks: ["Hermes", "Model"], what: "XENIO's reasoning engine and its model", needs: "Hermes installed; a model provider" },
@@ -294,7 +293,6 @@ export function SettingsPage() {
           onChange={(e) => void save({ speak_replies: e.target.checked })} /> Speak every reply aloud {!tts && <span className="meta">(speech output is not set up)</span>}</label>
         <p className="meta">Replies to what you say are always spoken when speech output works; this adds typed requests.</p>
       </Section>
-      <VoiceIdSection engine={Boolean(voice?.engine)} />
       <BackupSection />
       <Section title="Text size" id="set-text">
         <fieldset className="choices">

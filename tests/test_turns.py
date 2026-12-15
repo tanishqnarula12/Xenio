@@ -408,3 +408,15 @@ def test_while_working_xenio_says_something_fitting_and_never_the_same_thing_twi
     assert all(s in ("On it.", "Sure, doing that now.", "Coming right up.", "Alright.") for s in said)  # fits an action
     assert all(said[i] not in said[max(0, i - 3):i] for i in range(len(said)))  # none of the last three again
     assert len(set(bank.acknowledgment("why is the sky blue?") for _ in range(4))) == 4  # a question gets its own words
+
+
+def test_an_apology_is_a_courtesy_not_a_request():
+    """2026-12-13: "Sorry." went to the model, or was refused as too short to tell."""
+    from app.voice.turns import courtesy_reply
+
+    for said in ("Sorry.", "Sorry Xenio.", "Oh, I'm so sorry.", "My bad.", "Oops, sorry about that.", "Sorry, thank you."):
+        assert classify_utterance(said) == "courtesy", said
+    assert courtesy_reply("Sorry.") == "No worries."
+    assert classify_utterance("Sorry, open Safari.") == "request"
+    assert classify_utterance("Why are you sorry?") == "request"
+    assert classify_utterance("Thank you.") == "closer"  # thanks still closes the conversation

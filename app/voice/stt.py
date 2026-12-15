@@ -62,6 +62,21 @@ _NEAREST = {"ur": "hi", "pa": "hi", "ne": "hi", "mr": "hi", "bn": "hi", "gu": "h
             "lb": "de", "da": "de", "sv": "de", "no": "de", "nn": "de", "yi": "de"}
 
 
+SHORT_CLIP_S = 2.0  # a follow-up this short in a stray language gets one more try in English (see _transcribe_once)
+
+
+def _wav_seconds(audio: bytes) -> float | None:
+    """The length of a WAV recording, or None when it is not one."""
+    import io
+    import wave
+
+    try:
+        with wave.open(io.BytesIO(audio)) as w:
+            return w.getnframes() / float(w.getframerate() or 1)
+    except (wave.Error, EOFError, ValueError):
+        return None
+
+
 def _language_of(response: httpx.Response) -> str:
     try:
         payload = response.json()
@@ -164,6 +179,17 @@ class OpenAICompatibleSTT(STTProvider):
         if detect and detected and detected not in s.languages:
             near = _NEAREST.get(detected) in s.languages
             if self.strict_language and not near:
+                # Measured 2026-12-13: "Thank you." (0.6 s) came back as Vietnamese and was dropped. A short clip gets one
+                # more try in the first expected language, kept only when it is a short courtesy ("thank you", "sorry",
+                # "okay", "stop"): that is never sent to the model, so a misheard sound can do nothing with it.
+                seconds = _wav_seconds(audio_data)
+                if seconds is not None and seconds <= SHORT_CLIP_S and not language:
+                    from app.voice.turns import classify_utterance
+
+                    again = await self._transcribe_once(audio_data, filename, content_type, prompt, language=s.languages[0])
+                    if classify_utterance(again) in ("closer", "courtesy"):
+                        event(log, "STT kept a short courtesy heard as another language", detected=detected, seconds=round(seconds, 2))
+                        return again
                 event(log, "STT heard another language in a follow-up; ignored", detected=detected)
                 self.last_language = detected
                 return ""

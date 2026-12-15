@@ -268,3 +268,30 @@ async def test_bare_stop_is_ignored_while_xenio_talks(make_settings):
     a.set_state(State.SPEAKING)
     a.feed_frame(np.zeros(1280, dtype=np.int16))
     assert not a.interrupted
+
+
+def _wav(seconds):
+    import numpy as np
+
+    from app.voice.audio import encode_wav
+
+    return encode_wav(np.zeros(int(16000 * seconds), dtype=np.int16), 16000)
+
+
+async def test_a_short_thank_you_heard_as_another_language_is_kept_in_a_follow_up():
+    """2026-12-13: "Thank you." (0.6 s) came back as Vietnamese in a follow-up and was dropped."""
+    transport, seen = mock_stt([("Cảm ơn.", "vi"), ("Thank you.", "en")])
+    stt = OpenAICompatibleSTT(stt_settings(), transport=transport)
+    stt.strict_language = True
+    assert await stt.transcribe(_wav(0.7)) == "Thank you." and seen[1]["language"] == "en"
+
+
+async def test_a_short_clip_in_another_language_is_still_dropped_unless_it_is_a_courtesy():
+    transport, seen = mock_stt([("Os nomes", "pt"), ("Delete the files.", "en")])  # a request: never kept this way
+    stt = OpenAICompatibleSTT(stt_settings(), transport=transport)
+    stt.strict_language = True
+    assert await stt.transcribe(_wav(0.7)) == ""
+    transport, seen = mock_stt([("Os nomes dos arquivos", "pt")])  # a long clip: no second try at all
+    stt = OpenAICompatibleSTT(stt_settings(), transport=transport)
+    stt.strict_language = True
+    assert await stt.transcribe(_wav(3.0)) == "" and len(seen) == 1

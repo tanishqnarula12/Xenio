@@ -38,6 +38,23 @@ _YT_HIT = re.compile(rb'"videoRenderer":\{"videoId":"([\w-]{11})".{0,3000}?"titl
 _YT_CLIENT_VERSION = "2.20251015.01.00"
 VOLUME_STEP = 10
 
+# 2026-12-16 ("xenio is catching up the song sounds also"): after "play X" the follow-up microphone opened while the song began and
+# sent its lyrics to the model as requests. Starting music now ends the conversation: the wake word opens the microphone again.
+STARTS_MUSIC = frozenset({"media.play_track", "media.play", "media.next", "media.previous"})
+_music_started = 0.0
+
+
+def music_started(action: str = "", clock=time.monotonic) -> None:
+    """Note that music just started (called with a finished action's name; only actions that start music count)."""
+    global _music_started
+    if not action or action in STARTS_MUSIC:
+        _music_started = clock()
+
+
+def music_started_since(moment: float) -> bool:
+    """Whether music was started at or after `moment` (a time.monotonic() reading)."""
+    return _music_started > 0 and _music_started >= moment
+
 # "play X on spotify" / "X youtube par chalao" / "spiele X auf Spotify"
 _SERVICE_HINT = re.compile(r"\s+(?:on|in|from|auf|par|pe|per)\s+(?P<s>spotify|youtube(?: music)?|apple music|yt)$|"
                            r"\s+(?P<s2>spotify|youtube) (?:par|pe)$", re.IGNORECASE)

@@ -72,7 +72,8 @@ export function TeachSolve({ start, open, onFocus }: { start: Start; open: (id: 
           <div className={`ts-step ${step.learned ? "is-done" : "is-now"}`}>
             <span className="ts-step__n" aria-hidden="true">{step.learned ? <Check size={14} /> : "1"}</span>
             <div className="ts-step__body">
-              <h3>Build the core idea {lesson.steps > 0 && <span className="meta tabular">{Math.min(lesson.reached, lesson.steps)} of {lesson.steps} steps</span>}</h3>
+              <h3>Build the core idea {lesson.steps > 0 && <span className="meta tabular">{Math.min(lesson.reached, lesson.steps)} of {lesson.steps} steps</span>}
+                {lesson.state === "done" ? <span className="px-tag px-tag--xp">XP earned</span> : lesson.state !== "skipped" && <span className="meta"> · finish it for up to 10 XP</span>}</h3>
               <p className="meta">Small steps: XENIO teaches one idea, you try one quick exercise (a choice, true or false, predict a value, or a few lines of code), and only then the next idea.</p>
               <div className="ts-actions">
                 <button type="button" className={`btn btn--small ${step.learned ? "btn--quiet" : "btn--primary"}`} onClick={() => setLearning(true)}>
@@ -273,7 +274,8 @@ function LessonStep({ index, step, current, ask, onLesson, language, onContinue,
     setBusy(kind); setError(null);
     try { then(await ask({ index, ...payload }) as never); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   };
-  const answer = (value: unknown) => run("answer", { action: "dsa_lesson_answer", answer: value }, (out: DsaLessonAnswer) => { setFeedback(out); onLesson(out.lesson); });
+  const [lessonXp, setLessonXp] = useState<number | null>(null);  // 2026-12-14: finishing a lesson earns XP
+  const answer = (value: unknown) => run("answer", { action: "dsa_lesson_answer", answer: value }, (out: DsaLessonAnswer) => { setFeedback(out); if (out.lesson_xp) setLessonXp(out.lesson_xp); onLesson(out.lesson); });
   const tries = step.answered?.tries ?? 0;
   const why = c.why ?? feedback?.why;
   const key = KEY_IDEA.exec(step.teach);
@@ -347,6 +349,7 @@ function LessonStep({ index, step, current, ask, onLesson, language, onContinue,
               <CodeBox code={code} language={lang} onChange={setCode} label={`Code for step ${index + 1}`} readOnly={right} />
               {!right && <button type="button" className="btn btn--primary btn--small" disabled={busy !== null || !code.trim()} onClick={() => void answer({ code, language: lang })}>
                 <Play size={13} aria-hidden="true" /> Check my code</button>}
+              {lessonXp !== null && <p className="ts-xp" role="status"><Check size={14} aria-hidden="true" /> Lesson complete: +{lessonXp} XP</p>}
               {feedback?.result && !feedback.right && (
                 <div className="ts-result">
                   <p className="ts-wrong"><X size={14} aria-hidden="true" /> {feedback.result.verdict === "compile" ? "It doesn't compile yet" : `${feedback.result.passed} of ${feedback.result.total} tests passed`}</p>
@@ -376,7 +379,7 @@ function LessonStep({ index, step, current, ask, onLesson, language, onContinue,
             </div>
           )}
           {!right && tries >= 2 && current && (
-            <button type="button" className="btn btn--quiet btn--small" disabled={busy !== null} onClick={() => void run("reveal", { action: "dsa_lesson_reveal", ...(c.kind === "code" ? { language: lang } : {}) }, (out: { answer: string; language?: string; lesson: DsaLesson }) => { setRevealed(out.answer); setRevealedIn(out.language || "python"); onLesson(out.lesson); })}>
+            <button type="button" className="btn btn--quiet btn--small" disabled={busy !== null} onClick={() => void run("reveal", { action: "dsa_lesson_reveal", ...(c.kind === "code" ? { language: lang } : {}) }, (out: { answer: string; language?: string; lesson: DsaLesson; lesson_xp?: number }) => { setRevealed(out.answer); setRevealedIn(out.language || "python"); if (out.lesson_xp) setLessonXp(out.lesson_xp); onLesson(out.lesson); })}>
               Show me the answer and move on</button>
           )}
           {error && <ErrorNote message={error} />}

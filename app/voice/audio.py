@@ -579,6 +579,11 @@ class LiveSpeaker:
         with self._lock:
             return bool(self._queue)
 
+    def queued_seconds(self) -> float:
+        """How much speech is handed over and not yet played (the next sentence may wait this long for its audio)."""
+        with self._lock:
+            return sum(len(e.samples) - e.pos for e in self._queue) / self._rate
+
     def echo_possible(self, holdoff: float = 0.1) -> bool:
         return self.playing or time.monotonic() - self.finished_at < holdoff + self._tail
 

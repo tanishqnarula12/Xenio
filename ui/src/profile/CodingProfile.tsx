@@ -8,6 +8,7 @@ import { Button, ErrorNote, IconButton } from "../components/ui";
 import { useApp } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
+import { DayDetail, dayName } from "../teach/DayDetail";
 import { bestAwards, LEVEL_COLOR, renderCard, TIER_COLOR, tierOf, type Tier } from "./shareCard";
 
 const TIER_WORDS: Record<Tier, string> = { bronze: "Bronze", silver: "Silver", gold: "Gold", legend: "Legendary" };
@@ -117,6 +118,7 @@ function YearHeat({ year }: { year: DsaProfile["year"] }) {
     return { cells, months, cols };
   }, [year]);
   const total = year.reduce((n, d) => n + d.solved, 0);
+  const [picked, setPicked] = useState<string | null>(null);
   return (
     <div className="cp-heat">
       <p className="cp-heat__title"><strong className="tabular">{total}</strong> solve{total === 1 ? "" : "s"} in the past year</p>
@@ -124,14 +126,17 @@ function YearHeat({ year }: { year: DsaProfile["year"] }) {
         <div className="cp-heat__months" style={{ gridTemplateColumns: `repeat(${cols}, var(--cp-cell))` }} aria-hidden="true">
           {months.map((m) => <span key={`${m.col}-${m.name}`} style={{ gridColumn: `${m.col + 1} / span 3` }}>{m.name}</span>)}
         </div>
-        <div className="cp-heat__grid" role="img" aria-label={`${total} problems solved in the past year`}>
+        <div className="cp-heat__grid" role="group" aria-label={`${total} problems solved in the past year: pick a day to see what you did`}>
           {cells.map((d, i) => d
-            ? <span key={d.day} title={`${d.day}: ${d.solved} solved${d.solved >= 5 ? " · on fire" : ""}`} className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""}`}
-                style={{ animationDelay: `${Math.min(i, 400) * 2}ms` }}>{d.solved >= 5 && <Flame size={11} aria-hidden="true" />}</span>
+            ? <button type="button" key={d.day} title={`${d.day}: ${d.solved} solved${d.solved >= 5 ? " · on fire" : ""}`} aria-label={`${dayName(d.day)}: ${d.solved} solved`}
+                aria-pressed={picked === d.day} onClick={() => setPicked((v) => v === d.day ? null : d.day)}
+                className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""} ${picked === d.day ? "is-picked" : ""}`}
+                style={{ animationDelay: `${Math.min(i, 400) * 2}ms` }}>{d.solved >= 5 && <Flame size={11} aria-hidden="true" />}</button>
             : <span key={`pad-${i}`} className="cp-heat__day is-pad" />)}
         </div>
       </div>
       <div className="cp-heat__legend meta" aria-hidden="true">Less {[0, 1, 2, 3, 4].map((n) => <span key={n} className={`cp-heat__day lvl-${n}`} />)} More</div>
+      {picked && <DayDetail day={picked} onClose={() => setPicked(null)} />}
     </div>
   );
 }

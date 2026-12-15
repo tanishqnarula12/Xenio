@@ -7,6 +7,7 @@ import { useApp, useAppState } from "../state/context";
 import { setLayout, useLayout } from "../state/layout";
 import { BOTTOM_PAGES, href, PAGES, type PageId } from "../state/router";
 import { initials } from "../profile/CodingProfile";
+import { LevelUpCelebration, useXpChange, XpGain } from "../teach/LevelUp";
 import { useResource } from "../state/useResource";
 import { XenioMark } from "./XenioMark";
 import { Composer, PendingApprovals, Transcript } from "./Conversation";
@@ -93,6 +94,7 @@ function SidebarFooter({ page, rail }: { page: PageId; rail: boolean }) {
   const profile = useResource((s) => app.api.dsaProfile(s), ["learning"], []);
   const name = profile.data?.handle || "Your profile";
   const level = profile.data ? `Lv ${profile.data.xp.level} · ${profile.data.xp.title}` : "Profile";
+  const change = useXpChange(profile.data?.xp);  // 2026-12-14: XP gained and level ups, seen as they happen
   return (
     <div className="sidebar-foot">
       <a href={href("profile")} className={`me-chip ${page === "profile" ? "me-chip--current" : ""}`} aria-current={page === "profile" ? "page" : undefined}
@@ -104,7 +106,9 @@ function SidebarFooter({ page, rail }: { page: PageId; rail: boolean }) {
           <strong>{name}</strong>
           <span>{level}</span>
         </span>
+        <XpGain amount={change.gained} tick={change.tick} />
       </a>
+      {change.level && <LevelUpCelebration xp={change.level} onClose={change.clearLevel} />}
       <a href={href("settings")} className={`icon-btn sidebar-foot__gear ${page === "settings" ? "is-current" : ""}`} aria-label="Settings" title="Settings"
         aria-current={page === "settings" ? "page" : undefined}>
         <Settings size={17} aria-hidden="true" />
@@ -113,16 +117,22 @@ function SidebarFooter({ page, rail }: { page: PageId; rail: boolean }) {
   );
 }
 
+/** The menu as an icon rail: the viewer's choice, kept apart for the Chat page (folded there by default, so the chat list is the one sidebar). */
+function railOn(layout: ReturnType<typeof useLayout>, page: PageId): boolean {
+  return (page === "chat" ? layout.chatSidebar : layout.sidebar) === "rail";
+}
+
 function TopBar({ page, onMenu }: { page: PageId; onMenu: () => void }) {
   const label = PAGES.find((p) => p.id === page)?.label ?? "";
   const layout = useLayout();
-  const rail = layout.sidebar === "rail";
+  const rail = railOn(layout, page);
+  const key = page === "chat" ? "chatSidebar" : "sidebar";
   return (
     <header className="topbar">
       <button type="button" className="menu-btn" onClick={onMenu} aria-label="Show navigation">Menu</button>
       <IconButton className="sidebar-toggle" label={rail ? "Expand the sidebar" : "Collapse the sidebar"}
         icon={rail ? PanelLeftOpen : PanelLeftClose} aria-pressed={rail}
-        onClick={() => setLayout({ sidebar: rail ? "open" : "rail" })} />
+        onClick={() => setLayout({ [key]: rail ? "open" : "rail" })} />
       <p className="topbar__where" aria-hidden="true">{label}</p>
       <div className="topbar__right">
         <div id="topbar-slot" className="topbar__slot" />{/* a page's own buttons (the chat's) */}
@@ -234,7 +244,7 @@ function FloatingAssistant() {
 export function Shell({ page, children }: { page: PageId; children: ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const demo = useAppState((s) => s.snapshot?.demo ?? false);
-  const rail = useLayout().sidebar === "rail";
+  const rail = railOn(useLayout(), page);
   useEffect(() => { setNavOpen(false); }, [page]);
   return (
     <div className={`shell ${navOpen ? "shell--nav-open" : ""} ${rail ? "shell--rail" : ""}`}>

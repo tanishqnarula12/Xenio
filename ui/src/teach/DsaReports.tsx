@@ -156,9 +156,9 @@ function Levels({ now }: { now: DsaPeriod }) {
   );
 }
 
-export function DsaReports() {
+export function DsaReports({ initial = "week" }: { initial?: "week" | "month" }) {
   const { app } = useApp();
-  const [period, setPeriod] = useState<"week" | "month">("week");
+  const [period, setPeriod] = useState<"week" | "month">(initial);
   const report = useResource((s) => app.api.dsaReport(period, s), ["learning"], [period]);
   const r = report.data;
   if (!r) return report.error ? <ErrorNote message={report.error} /> : <Loading what="your report" />;
@@ -247,5 +247,35 @@ export function DsaReports() {
         </section>
       )}
     </div>
+  );
+}
+
+/** The report as a card in the chat (2026-12-13: "tell me my DSA report"): the headline numbers, and the full page one click away. */
+export function DsaReportCard({ period }: { period: "week" | "month" }) {
+  const { app } = useApp();
+  const report = useResource((s) => app.api.dsaReport(period, s), ["learning"], [period]);
+  const r = report.data;
+  if (!r) return report.error ? <ErrorNote message={report.error} /> : <Loading what="your report" />;
+  const { now, before } = r;
+  const diff = now.solved - before.solved;
+  const tiles: [string, string, string][] = [
+    ["Solved", String(now.solved), before.solved || now.solved ? `${diff > 0 ? "+" : ""}${diff} vs last ${period}` : ""],
+    ["Practice", minutesText(now.minutes), `${now.active_days} day${now.active_days === 1 ? "" : "s"}`],
+    ["Accepted", now.acceptance === null ? "–" : `${now.acceptance}%`, `${now.submissions} submission${now.submissions === 1 ? "" : "s"}`],
+    ["Streak", `${r.streak.current} day${r.streak.current === 1 ? "" : "s"}`, r.streak.at_risk ? "needs a solve today" : ""],
+  ];
+  return (
+    <section className="rp-card-chat" aria-label={`Your DSA report, this ${period}`}>
+      <div className="rp-card-chat__tiles">
+        {tiles.map(([label, value, sub]) => (
+          <div key={label} className="rp-card-chat__tile"><span className="meta">{label}</span><b className="tabular">{value}</b>{sub && <span className="meta">{sub}</span>}</div>
+        ))}
+      </div>
+      {(r.strong.length > 0 || r.weak.length > 0) && (
+        <p className="meta">{r.strong.length > 0 && <>Strong: {r.strong.slice(0, 2).map((t) => t.name).join(", ")}. </>}
+          {r.weak.length > 0 && <>Revise: {r.weak.slice(0, 2).map((t) => t.name).join(", ")}.</>}</p>
+      )}
+      <a className="btn btn--quiet" href={href("practice", period === "month" ? "reports-month" : "reports")}><TrendingUp size={14} aria-hidden="true" /> Open the full report</a>
+    </section>
   );
 }

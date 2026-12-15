@@ -109,6 +109,28 @@ def test_play_a_song_opens_exactly_one_tab(fast):
     assert reply.text.startswith("Opened Imagine Dragons - Believer") and "YouTube" in reply.text
 
 
+def test_starting_music_is_noted_so_the_microphone_does_not_hear_the_song_as_requests(fast):
+    """2026-12-16: "xenio is catching up the song sounds also": after "play X" the follow-up microphone sent the lyrics as requests.
+    A turn that starts music now ends the conversation (app/voice/assistant.py asks music_started_since)."""
+    import time
+
+    from app import media
+
+    before = time.monotonic()
+    run(fast.handle("what time is it"))
+    run(fast.handle("volume up"))
+    assert not media.music_started_since(before)  # no music started: the conversation goes on
+    run(fast.handle("play believer by imagine dragons"))
+    assert media.music_started_since(before)
+    later = time.monotonic()
+    assert not media.music_started_since(later)
+    run(fast.handle("agla gaana"))  # the next track starts music too
+    assert media.music_started_since(later)
+    later = time.monotonic()
+    run(fast.handle("pause"))
+    assert not media.music_started_since(later)
+
+
 def test_open_spotify_and_play_lets_spotify_play_it(fast):
     fast.music.service = "spotify"
     reply = run(fast.handle("open spotify and play believer"))

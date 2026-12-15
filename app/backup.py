@@ -1,7 +1,7 @@
 """Backups of XENIO's own data to the owner's Google Drive, encrypted on this Mac first.
 
 What is kept: the learning databases (solves, re-solves, mistakes, lessons, learned memory), chats, personal tasks and
-reminders, meetings, the Foundry, Voice ID, settings, pictures and uploads. What is NOT: sign-ins and secrets (the Google
+reminders, meetings, the Foundry, settings, pictures and uploads. What is NOT: sign-ins and secrets (the Google
 token, the vault and the profile vault, which XENIO's policy treats as secrets), logs, downloaded models, caches.
 
 How: each SQLite database is copied with SQLite's own backup (consistent while XENIO runs), everything goes into one
@@ -53,7 +53,7 @@ UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 TIMEOUT = 120
 
 DATABASES = ("learning.db", "learned.db", "chats.db", "personal.db", "meetings.db")
-FILES = ("voiceid.json", "sources.jsonl", "model_choice.json", "proactive_state.json", "engineering_roles.toml")
+FILES = ("sources.jsonl", "model_choice.json", "proactive_state.json", "engineering_roles.toml")
 FOLDERS = ("foundry", "images", "uploads", "ui")
 NEVER = {"google_token.json", "profile_vault.db", "vault", ".env"}  # secrets: never in a backup, sealed or not
 

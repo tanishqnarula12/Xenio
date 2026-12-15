@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type Cl
 import type { Message, ToolActivity, UploadedFile } from "../api/types";
 import { ImageCard } from "../images/ImageCard";
 import { DsaCard } from "../teach/Dsa";
+import { DsaReportCard } from "../teach/DsaReports";
 import { LessonCard } from "../teach/LessonView";
 import { useApp, useAppState } from "../state/context";
 import { friendlyTool } from "../orb/machine";
@@ -154,7 +155,8 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
       {message.text ? <RichText text={shown} /> : !message.cancelled && <p className="meta">No answer came back.</p>}
       {!writing && message.attachments?.map((card) => (card.kind === "lesson" ? <LessonCard key={`l${card.id}`} id={Number(card.id)} />
         : card.kind === "dsa" ? <DsaCard key={`d${card.id}`} id={Number(card.id)} />
-        : card.kind === "brief" ? <BriefCard key={`b${card.id}`} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
+        : card.kind === "brief" ? <BriefCard key={`b${card.id}`} />
+        : card.kind === "dsa_report" ? <DsaReportCard key={`r${card.id}`} period={card.id === "month" ? "month" : "week"} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
       {!writing && !!actions.length && <ul className="actions" aria-label="What XENIO did">{actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
       {!writing && !!message.sources?.length && <Sources sources={message.sources} searched={searched} />}
       {!writing && <AnswerTools message={message} last={last} busy={busy} />}
@@ -339,7 +341,8 @@ function titleCase(phrase: string): string {
  * quiet: the quick chat's composer - typed requests are answered on screen only (XENIO still speaks spoken ones).
  * idleHint replaces the line under the box while nothing is being heard or said.
  */
-export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoFocus?: boolean; quiet?: boolean; idleHint?: ReactNode }) {
+export function Composer({ autoFocus = false, quiet = false, idleHint, disclaimer = false }: { autoFocus?: boolean; quiet?: boolean; idleHint?: ReactNode; disclaimer?: boolean }) {
+  const brand = useAppState((s) => s.snapshot?.name ?? "Xenio").toUpperCase();
   const { app } = useApp();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -477,6 +480,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint }: { autoF
           : wakePhrase ? <>Say <strong>“{wakePhrase}”</strong> or press the microphone to talk{speakReplies ? " \u00b7 replies are spoken" : ""}</>
           : speakReplies ? <><Volume2 size={13} aria-hidden="true" /> Replies are spoken aloud</> : "Enter to send, Shift+Enter for a new line"}
       </p>
+      {disclaimer && <p className="composer__disclaimer">{brand} can make mistakes. Check important info.</p>}
     </form>
     </>
   );

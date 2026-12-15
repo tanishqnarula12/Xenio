@@ -1,0 +1,21 @@
+name: Feature idea
+description: Something XENIO should do, or do better.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: How it could work. Mention anything it should never do without asking you.
+  - type: textarea
+    id: else
+    attributes:
+      label: Anything else
+      description: Other tools that do this well, screenshots, links.

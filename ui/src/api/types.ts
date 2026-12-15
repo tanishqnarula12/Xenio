@@ -149,7 +149,7 @@ export interface VoiceInfo {
   problem?: string | null;
 }
 
-export interface ChatSummary { id: string; title: string; created: string; updated: string; messages: number; imported: boolean; }
+export interface ChatSummary { id: string; title: string; created: string; updated: string; messages: number; imported: boolean; pinned?: boolean; kind?: "chat" | "phantom"; }
 
 export interface Message {
   id: string;
@@ -167,7 +167,7 @@ export interface Message {
   /** what the reply offers to do next: buttons under the newest one */
   next?: string[];
   /** cards made in this turn: a lesson, a picture */
-  attachments?: { kind: "lesson" | "image" | "dsa" | "brief"; id: number | string }[];
+  attachments?: { kind: "lesson" | "image" | "dsa" | "brief" | "dsa_report"; id: number | string }[];
   /** files the user added to this message */
   files?: { id: string; name: string; size: number; kind: string }[];
   at: string;
@@ -728,6 +728,7 @@ export interface VaultState { exists: boolean; touch_available: boolean; touch_r
 /** The DSA coach (app/teacher/dsa.py, 2026-12-08) */
 export interface DsaProblem {
   id: number;
+  seen?: boolean; fixes?: number; worth?: number;  // 2026-12-14: the solution was shown; fixes used (2 XP each); what solving it now earns
   day: string;
   kind: "daily" | "review" | "extra" | "test";
   stage: string;
@@ -840,7 +841,7 @@ export interface DsaLessonStep { title: string; teach: string; check: DsaLessonC
 /** the step-by-step lesson on one pattern: only the steps reached so far are sent */
 export interface DsaLesson { state: DsaLessonState["state"]; reached: number; stage_key: string; idea: string; title: string; hook: string; steps: DsaLessonStep[]; total: number; recap: string[] }
 export interface DsaLessonAnswer {
-  right: boolean; tries: number; why?: string; hint?: string; lesson: DsaLesson;
+  right: boolean; tries: number; why?: string; hint?: string; lesson: DsaLesson; lesson_xp?: number; xp?: unknown;
   result: { verdict: string; passed: number; total: number; compile_error: string; failing: { stdin: string; expected: string; got: string; error: string } | null } | null;
 }
 export interface DsaPathStep {
@@ -858,7 +859,7 @@ export interface DsaComplexity { time: string; space: string; why: string; expec
 
 /** XENIO's small fix, written into the editor (with what changed and how it does on the examples) */
 export interface DsaFixResult {
-  code: string; changed: number; changes: { line: number; what: string }[]; counted_as_hint: boolean; problem: DsaProblem;
+  code: string; changed: number; changes: { line: number; what: string }[]; counted_as_hint: boolean; cost?: number; problem: DsaProblem;
   check: { compiles: boolean; passed: number; total: number; error: string } | null;
 }
 
@@ -867,7 +868,13 @@ export interface DsaAskResult { ok: boolean; reply: string; counted_as_hint: boo
 export interface DsaXp { points: number; level: number; title: string; floor: number; next: number | null; solved?: Record<"Easy" | "Medium" | "Hard", number> }
 export interface DsaAward { key: string; name: string; what: string; earned?: string | null }
 
-export interface DsaStreak { current: number; best: number; today: number; goal: number; done_today: boolean; at_risk: boolean }
+export interface DsaLifelines { left: number; per_month: number; used: string[]; covered: string[] }
+/** A streak broken on 1-2 recent missed days: lifelines can cover them (`possible` when enough are left this month). */
+export interface DsaRecover { days: string[]; cost: number; streak: number; possible: boolean }
+export interface DsaStreak {
+  current: number; best: number; today: number; goal: number; done_today: boolean; at_risk: boolean;
+  lifelines?: DsaLifelines; recover?: DsaRecover | null;
+}
 
 export interface DsaStage {
   key: string;
@@ -936,6 +943,17 @@ export interface DsaTest {
   id: number; week: string; minutes: number; started: string | null; finished: string | null; seconds_left: number | null; focus: string[];
   problems: { id: number; title: string; level: string; status: string; concept: string; points: number }[]; solved: number; total: number; score: number;
 }
+export interface DsaDay {
+  day: string; empty: boolean; xp: number; minutes: number; submissions: number; accepted: number;
+  solved: { id: number; title: string; level: string; concept: string; points: number; seen: boolean; fixes: number; mode: string; at: string }[];
+  worked: { id: number; title: string; level: string; concept: string; status: string; submissions: number }[];
+  lessons: { stage: string; idea: string; steps_done: number; steps: number; reached: number; state: string; finished: boolean; opened: boolean; xp: number }[];
+  drills: { id: number; score: number; correct: number; total: number }[];
+  interviews: { id: number; problem_id: number; title: string; outcome: string }[];
+  contests: { id: number; score: number; solved: number; rating_before: number; rating_after: number }[];
+  tests: { id: number; week: string }[];
+  awards: string[];
+}
 export interface DsaReport {
   period: "week" | "month"; from: string; to: string; now: DsaPeriod; before: DsaPeriod; daily: { day: string; solved: number; minutes: number }[];
   strong: DsaTopic[]; weak: DsaTopic[]; mistakes: { id: number; title: string; level: string; concept: string; status: string; what: string[]; feedback: string }[];
@@ -962,14 +980,6 @@ export interface DsaSubmitResult {
 
 export interface DsaExplainResult { ok: boolean; understood: boolean; complexity_right: boolean; feedback: string; points: number; awards: DsaAward[]; xp: DsaXp; problem: DsaProblem }
 
-// Voice ID (app/voice/voiceid.py): XENIO acts only on its owner's voice
-export type VoiceIdOp = "status" | "sample" | "finish" | "restart" | "test" | "on" | "off" | "forget";
-export interface VoiceIdVerdict { kind: "you" | "not_you" | "unsure" | "error" | "off"; score: number | null; why: string }
-export interface VoiceIdStatus {
-  enrolled: boolean; enabled: boolean; threshold: number; enrolled_at: string; configured: boolean;
-  samples: number; needed: number; phrases: string[]; min_seconds: number;
-  agree?: number[]; seconds?: number; test?: VoiceIdVerdict;
-}
 
 // Backups to Google Drive (app/backup.py): sealed on the Mac with the owner's passphrase, which never comes back here
 export type BackupOp = "status" | "passphrase" | "daily" | "now" | "connect";

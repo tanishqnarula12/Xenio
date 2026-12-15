@@ -108,7 +108,7 @@ def data(tmp_path):
     with sqlite3.connect(d / "learning.db") as c:
         c.execute("create table solves (title text)")
         c.execute("insert into solves values ('Two Sum')")
-    (d / "voiceid.json").write_text('{"voiceprint": [1]}')
+    (d / "model_choice.json").write_text('{"model": [1]}')
     (d / "images").mkdir()
     (d / "images" / "a.png").write_bytes(b"png")
     # secrets that must never leave: the Google sign-in, the vault, the profile vault
@@ -142,7 +142,7 @@ def service(data, secret=PASS, scopes=(DRIVE_SCOPE,), clock=time.time):
 def test_pack_holds_the_data_and_never_a_secret(data):
     archive, manifest = B.pack(data)
     names = tarfile.open(fileobj=io.BytesIO(archive)).getnames()
-    assert {"learning.db", "voiceid.json", "images/a.png", "foundry/foundry.db", "manifest.json"} <= set(names)
+    assert {"learning.db", "model_choice.json", "images/a.png", "foundry/foundry.db", "manifest.json"} <= set(names)
     assert "foundry/figma.json" not in names and "foundry/servers.json" not in names  # owner-only or token-named: secrets
     assert not [n for n in names if "google_token" in n or "vault" in n or n.startswith("logs")]
     assert b"SECRET" not in archive and "learning.db" in manifest["files"]
@@ -245,13 +245,13 @@ def test_restore_puts_it_back_and_keeps_todays_files_aside(data, drive, tmp_path
     blob = next(f["blob"] for f in drive.files.values() if not f.get("folder"))
     with sqlite3.connect(data / "learning.db") as c:
         c.execute("delete from solves")
-    (data / "voiceid.json").write_text("{}")
+    (data / "model_choice.json").write_text("{}")
     out = B.restore(data, blob, PASS)
     with sqlite3.connect(data / "learning.db") as c:
         assert c.execute("select title from solves").fetchall() == [("Two Sum",)]
-    assert json.loads((data / "voiceid.json").read_text()) == {"voiceprint": [1]}
+    assert json.loads((data / "model_choice.json").read_text()) == {"model": [1]}
     aside = Path(out["aside"])
-    assert (aside / "voiceid.json").read_text() == "{}"  # the restore can be undone
+    assert (aside / "model_choice.json").read_text() == "{}"  # the restore can be undone
     assert (data / "google_token.json").read_text() == '{"refresh_token": "SECRET-REFRESH"}'  # sign-ins untouched
     assert not list(data.glob(".restore-*"))
 
@@ -260,10 +260,10 @@ def test_restore_with_the_wrong_passphrase_changes_nothing(data, drive):
     s = service(data)
     s.run()
     blob = next(f["blob"] for f in drive.files.values() if not f.get("folder"))
-    before = (data / "voiceid.json").read_text()
+    before = (data / "model_choice.json").read_text()
     with pytest.raises(B.BackupError):
         B.restore(data, blob, "wrong passphrase!")
-    assert (data / "voiceid.json").read_text() == before and not list(data.glob(".restore-*"))
+    assert (data / "model_choice.json").read_text() == before and not list(data.glob(".restore-*"))
 
 
 # ---- Settings, through the server --------------------------------------------------------------------------------------------

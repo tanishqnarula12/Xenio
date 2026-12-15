@@ -3,8 +3,8 @@
 
 import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
-  Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
-  RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, BackupOp, BackupStatus, VoiceIdOp, VoiceIdStatus, WorkspaceProject, XenioEvent,
+  Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaDay, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
+  RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, BackupOp, BackupStatus, WorkspaceProject, XenioEvent,
 } from "./types";
 
 export type ActivityKind = "all" | "requests" | "engineering" | "approvals" | "scheduled" | "changes" | "system";
@@ -71,6 +71,7 @@ export interface XenioApi {
   dsaProfile(signal?: AbortSignal): Promise<DsaProfile>;
   dsaProblems(signal?: AbortSignal): Promise<{ problems: DsaListItem[] }>;
   dsaReport(period: "week" | "month", signal?: AbortSignal): Promise<DsaReport>;
+  dsaDay(day: string, signal?: AbortSignal): Promise<DsaDay>;
   changeLearning(change: Record<string, unknown>): Promise<LearningResult>;
   cancel(): Promise<{ cancelled: boolean }>;
   phantomAnswer(id: string, go: boolean): Promise<{ ok: boolean; go: boolean }>;
@@ -100,7 +101,8 @@ export interface XenioApi {
   meetingTranscript(meeting?: string): Promise<{ meeting: { id: string; title: string } | null; lines: import("./types").MeetingLine[]; items?: import("./types").MeetingItem[] }>;
   newConversation(): Promise<{ ok: boolean }>;
   chats(query: string, signal?: AbortSignal): Promise<{ chats: import("./types").ChatSummary[]; current: string | null }>;
-  changeChat(id: string, action: "open" | "delete"): Promise<{ ok: boolean }>;
+  changeChat(id: string, action: "open" | "delete" | "pin" | "unpin"): Promise<{ ok: boolean }>;
+  renameChat(id: string, title: string): Promise<{ ok: boolean; title: string }>;
   deleteAllChats(): Promise<{ ok: boolean; removed: number }>;
   editMessage(message: string, text: string): Promise<{ turn: string }>;
   regenerate(message: string): Promise<{ turn: string }>;
@@ -151,7 +153,6 @@ export interface XenioApi {
   voiceListen(): Promise<{ listening: boolean }>;
   voiceFinish(): Promise<{ finished: boolean }>;
   voiceLevel(signal?: AbortSignal): Promise<{ level: number; phase: string | null }>;
-  voiceId(op: VoiceIdOp): Promise<VoiceIdStatus>;
   backup(op: BackupOp, extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus>;
   brief(fresh?: boolean, signal?: AbortSignal): Promise<import("./types").DailyBriefData>;
   briefOp(op: import("./types").BriefOp, extra?: Partial<import("./types").BriefSettings>): Promise<import("./types").DailyBriefData | { ok: boolean }>;
@@ -248,6 +249,7 @@ export class HttpApi implements XenioApi {
   dsa(signal?: AbortSignal) { return this.request<DsaStatus>("GET", "/learning/dsa", { signal }); }
   dsaProblem(id: number, signal?: AbortSignal) { return this.request<DsaProblem>("GET", `/learning/dsa/${id}`, { signal }); }
   dsaReport(period: "week" | "month", signal?: AbortSignal) { return this.request<DsaReport>("GET", `/learning/dsa/report/${period}`, { signal }); }
+  dsaDay(day: string, signal?: AbortSignal) { return this.request<DsaDay>("GET", `/learning/dsa/day/${encodeURIComponent(day)}`, { signal }); }
   dsaProblems(signal?: AbortSignal) { return this.request<{ problems: DsaListItem[] }>("GET", "/learning/dsa/problems", { signal }); }
   dsaProfile(signal?: AbortSignal) { return this.request<DsaProfile>("GET", "/learning/dsa/profile", { signal }); }
   changeLearning(change: Record<string, unknown>) {
@@ -319,7 +321,8 @@ export class HttpApi implements XenioApi {
   }
   newConversation() { return this.request<{ ok: boolean }>("POST", "/chat/new", { body: {}, timeout: 70_000 }); }
   chats(query: string, signal?: AbortSignal) { return this.request<{ chats: import("./types").ChatSummary[]; current: string | null }>("GET", `/chats?q=${encodeURIComponent(query)}`, { signal }); }
-  changeChat(id: string, action: "open" | "delete") { return this.request<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}`, { body: { action } }); }
+  changeChat(id: string, action: "open" | "delete" | "pin" | "unpin") { return this.request<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}`, { body: { action } }); }
+  renameChat(id: string, title: string) { return this.request<{ ok: boolean; title: string }>("POST", `/chats/${encodeURIComponent(id)}`, { body: { action: "rename", title } }); }
   deleteAllChats() { return this.request<{ ok: boolean; removed: number }>("POST", "/chats", { body: { action: "delete_all" } }); }
   editMessage(message: string, text: string) { return this.request<{ turn: string }>("POST", "/chat/edit", { body: { message, text }, timeout: 30_000 }); }
   regenerate(message: string) { return this.request<{ turn: string }>("POST", "/chat/regenerate", { body: { message }, timeout: 30_000 }); }
@@ -433,10 +436,6 @@ export class HttpApi implements XenioApi {
   }
   backup(op: BackupOp, extra: { passphrase?: string; on?: boolean } = {}) {
     return op === "status" ? this.request<BackupStatus>("GET", "/backup") : this.request<BackupStatus>("POST", "/backup", { body: { op, ...extra } });
-  }
-  voiceId(op: VoiceIdOp) {  // a phrase is read aloud on XENIO's microphone: up to 40 s
-    return op === "status" ? this.request<VoiceIdStatus>("GET", "/voice/id")
-      : this.request<VoiceIdStatus>("POST", "/voice/id", { body: { op }, timeout: 60_000 });
   }
 
   subscribe(since: number, onEvent: (event: XenioEvent) => void, onStatus: (status: StreamStatus) => void): () => void {

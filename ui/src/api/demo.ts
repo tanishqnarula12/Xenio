@@ -3,7 +3,7 @@
 // is ever mixed with a real XENIO's data (the real client is chosen at start-up, never both).
 
 import type { StreamStatus, XenioApi } from "./client";
-import type { Agent, Approval, AssistantSnapshot, Message, RunDetail, RunSummary, Snapshot, BackupOp, BackupStatus, VoiceIdOp, VoiceIdStatus, XenioEvent } from "./types";
+import type { Agent, Approval, AssistantSnapshot, Message, RunDetail, RunSummary, Snapshot, BackupOp, BackupStatus, XenioEvent } from "./types";
 
 const now = () => new Date().toISOString().slice(0, 19);
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString().slice(0, 19);
@@ -187,6 +187,7 @@ export class DemoApi implements XenioApi {
   async changeMemory(): Promise<{ ok: boolean; store: string; action: string }> { throw new Error("memory cannot be changed in demo mode"); }
   async chats() { return { chats: [], current: null }; }
   async changeChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
+  async renameChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
   async deleteAllChats() { return { ok: true, removed: 0 }; }
   async editMessage(): Promise<never> { throw new Error("editing is not available in demo mode"); }
   async regenerate(): Promise<never> { throw new Error("a new answer is not available in demo mode"); }
@@ -205,6 +206,7 @@ export class DemoApi implements XenioApi {
   async lesson(): Promise<never> { throw new Error("lessons are not available in demo mode"); }
   async dsa(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaReport(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
+  async dsaDay(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaProblems(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaProfile(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaProblem(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
@@ -255,10 +257,6 @@ export class DemoApi implements XenioApi {
     if (op !== "status") throw new Error("backups are not available in demo mode");
     return { drive: false, account: "", drive_problem: "Google is not connected", passphrase: false, daily: true, running: false, connecting: false,
       last_ok: "", last_name: "", last_size: 0, last_error: "", last_try: "", keep: 14, backups: [] };
-  }
-  async voiceId(op: VoiceIdOp): Promise<VoiceIdStatus> {
-    if (op !== "status") throw new Error("Voice ID is not available in demo mode");
-    return { enrolled: false, enabled: false, threshold: 0.6, enrolled_at: "", configured: false, samples: 0, needed: 3, phrases: [], min_seconds: 1 };
   }
 
   subscribe(_since: number, onEvent: (event: XenioEvent) => void, onStatus: (status: StreamStatus) => void) {

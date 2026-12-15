@@ -2696,7 +2696,7 @@ def classify_teach_tool(a: dict, user_message: str | None = None, paths: PathPol
     recorded only if the learner really gave it (``user_message``, from the guard), because mastery comes from these and nothing else."""
     a = a if isinstance(a, dict) else {}
     action = str(a.get("action") or "status").lower()
-    if action in ("status", "mistakes", "review", "search_material", "hint", "reveal"):
+    if action in ("status", "mistakes", "review", "search_material", "hint", "reveal", "dsa_report"):
         return read(f"teach.{action}", f"look up your learning record ({action})")
     if action == "answer" and user_message is not None and not said_by_user(str(a.get("answer") or ""), user_message):
         return blocked("teach.answer", "record an answer", "only what the learner really said counts: pass their exact words from this message in 'answer', or wait for them to answer")

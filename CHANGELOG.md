@@ -6,6 +6,21 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **Streak lifelines.** Two a month: when a streak breaks on one or two recent missed days, "Recover streak" covers
+  them. Covered days keep the streak alive without adding to it, and show as hearts on the heat map.
+- **A voice that runs on the Mac.** English replies are spoken by Kokoro through sherpa-onnx (optional ~185 MB model,
+  see docs/INSTALLATION.md); other languages and any local failure use the remote voice. Remote streams now start
+  playing only once enough audio is buffered to play through without stalls.
+- **Chats with real titles**, written by a model after the first reply, plus pin, rename, and Phantom chats kept apart.
+  "XENIO can make mistakes. Check important info." under the composer on Home and Chat.
+- **What you did on a day:** click any heat-map day for its lessons, solves, drills, interviews and XP.
+- **Speed drills, interview replay, and a DSA report in the chat.** Finished lessons give XP; a solve after seeing the
+  solution earns 30%; "fix my code" costs 2 XP. A new level-up animation.
+- Issue and pull request templates, a code of conduct, and a social preview image (`docs/assets/social-preview.png`).
+
+### Removed
+- Voice ID, at the user's request.
+
 - **Project notes in `XENIO.md`.** Every agent reads a project's notes first (`XENIO.md`, or `AGENTS.md` / `CLAUDE.md`
   in your own repositories), so nobody rediscovers the basics or undoes a decision. After a job on a project XENIO made,
   it updates how the project starts, how it is tested and what was decided. The "Your notes" section is yours alone.
@@ -64,6 +79,13 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - Django projects' own tests are found and run; a multi-line `.xenio-run` start script runs as a whole.
 
 ### Fixed
+- **XENIO heard songs as requests.** After "play X", the follow-up microphone opened while the song began and sent its
+  lyrics to the model. A turn that starts music now ends the conversation; "Hey XENIO" opens the microphone again.
+- **The code editor's caret drifted off the line** in long or wide code: the textarea scrolled on its own inside the
+  scrolling editor. It is now as large as the code, so the caret always sits on the highlighted line.
+- **A new problem could take minutes** when the first model hung: after 20 s the next model is asked too and the first
+  good answer is used.
+- **CI's dependency audit failed** on `cryptography` 47.0.0 (seven advisories): now 50.0.2.
 - **XENIO quit unexpectedly on every start.** The window could open before the orb app had finished starting, and
   reaching for the orb panel that did not exist yet crashed it. What XENIO says while the orb is starting now waits for
   it, and the window code checks the panel is there.
