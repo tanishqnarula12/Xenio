@@ -21,7 +21,7 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - Issue and pull request templates, a code of conduct, and a social preview image (`docs/assets/social-preview.png`).
 
 ### Removed
-- Voice ID, at the user's request.
+- Voice ID (recognising who is speaking). Everyone who can reach the microphone can talk to XENIO again; approvals still guard every risky action.
 
 - **Project notes in `XENIO.md`.** Every agent reads a project's notes first (`XENIO.md`, or `AGENTS.md` / `CLAUDE.md`
   in your own repositories), so nobody rediscovers the basics or undoes a decision. After a job on a project XENIO made,
