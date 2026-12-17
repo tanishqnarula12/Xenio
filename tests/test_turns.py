@@ -385,6 +385,43 @@ async def test_a_follow_up_needs_as_much_speech_as_words(make_settings):
     assert hermes.messages
 
 
+async def test_a_turn_you_started_never_acts_on_words_whisper_filled_in(make_settings):
+    """2026-12-16: 0.8 s of speech after the page's button came back as an 11-word sentence nobody said."""
+    a, lines, hermes = make_assistant(make_settings, ["I'm going to show you what I'm going to show you."])
+    a._last_speech_s = 0.8
+    assert await a.handle_utterance(SPEECH[: 20_000]) is True
+    assert hermes.messages == [] and f"XENIO: {MSG_STT_FAILED}" in lines  # asked again, not acted on
+    a, lines, hermes = make_assistant(make_settings, ["Open the downloads folder in Finder please."])
+    a._last_speech_s = 1.4  # a quick but real request
+    await a.handle_utterance(SPEECH[: 32_000])
+    assert hermes.messages
+
+
+async def test_one_word_then_a_pause_waits_for_the_rest():
+    """2026-12-16: a pause after the first word ended the turn; only "What?" was heard."""
+    async def transcribe(audio):
+        return "What?"
+
+    rec = _recorder(patience=2.0)
+    early = EarlyTranscriber(transcribe, end_seconds=0.8, patience_seconds=2.0)
+    ended = await _feed(rec, early, [LOUD] * 5 + [QUIET] * 40)
+    assert ended is not None and (ended - 5) * 0.08 >= 1.2 - 0.01  # not at 0.8 s: one word is rarely the whole request
+
+    async def stop(audio):
+        return "Stop."
+
+    rec = _recorder(patience=2.0)
+    early = EarlyTranscriber(stop, end_seconds=0.8, patience_seconds=2.0)
+    ended = await _feed(rec, early, [LOUD] * 5 + [QUIET] * 40)
+    assert ended is not None and (ended - 5) * 0.08 < 1.2  # "stop" still ends at once
+
+
+def test_whisper_is_told_xenios_own_words(make_settings):
+    from app.voice.assistant import STT_WORDS
+
+    assert "DSA" in STT_WORDS and "LeetCode" in STT_WORDS
+
+
 def test_a_loud_room_keeps_the_microphone_shut_until_the_wake_word(make_settings):
     a, _lines, _hermes = make_assistant(make_settings, [])
     a._noise_floor, a._last_noise = 262.0, 260.0  # a quiet room, measured
@@ -420,3 +457,17 @@ def test_an_apology_is_a_courtesy_not_a_request():
     assert classify_utterance("Sorry, open Safari.") == "request"
     assert classify_utterance("Why are you sorry?") == "request"
     assert classify_utterance("Thank you.") == "closer"  # thanks still closes the conversation
+
+
+async def test_each_early_transcript_is_handed_on_before_the_turn_ends():
+    """The real-time agent plans on what was said so far (app.realtime: Skydive starts while you are still talking)."""
+    heard = []
+
+    async def transcribe(audio):
+        return "search for headphones"
+
+    rec = _recorder()
+    early = EarlyTranscriber(transcribe, end_seconds=0.55, patience_seconds=1.6, on_early=heard.append)
+    ended = await _feed(rec, early, [LOUD] * 10 + [QUIET] * 30)
+    assert heard == ["search for headphones"]  # once, at the first pause
+    assert ended is not None

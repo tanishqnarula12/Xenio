@@ -133,10 +133,10 @@
 .home-orb { margin: var(--s-1) 0 var(--s-3); }
 .home-state { font-size: var(--t-display); font-weight: 650; letter-spacing: -0.03em; line-height: 1.05; }
 .home-state { font-size: var(--t-title); }
-.home-sentence { color: var(--ink-2); margin-top: var(--s-2); max-width: 46ch; }
+.home-sentence { color: var(--ink-2); margin-top: var(--s-2); max-width: 46ch; font-size: var(--t-heading); }
 .home-background, .home-wake { margin-top: var(--s-2); }
 .home-wake { color: var(--xenon); opacity: 0.85; }
-.orb-size { display: flex; gap: 2px; margin-top: var(--s-2); opacity: 0.45; transition: opacity var(--d-base) var(--ease-out); }
+.orb-size { display: flex; gap: 2px; margin-top: var(--s-2); opacity: 0; transition: opacity var(--d-base) var(--ease-out); }  /* shown on hover or keyboard focus only */
 .home-hero:hover .orb-size, .orb-size:focus-within { opacity: 1; }
 .orb-size .icon-btn { width: 28px; height: 28px; }
 
@@ -148,6 +148,37 @@
 .home-chat__scroll { --picture-h: 22vh; } /* the orb keeps its place on Home: the Chat page shows a picture at full size */
 .home-chat__scroll:has(.image-card, .lesson-card) { max-height: 40vh; }
 .home-chat .composer { margin-top: var(--s-3); }
+/* the notification centre: a bell with the unread count; its panel drops over the conversation */
+.notes { position: relative; }
+.notes__bell { position: relative; }
+.notes__count { position: absolute; top: 3px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--xenon); color: var(--ink-inverse); font-size: 0.6875rem; font-weight: 700; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums; pointer-events: none; }
+.notes__panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(380px, calc(100vw - 32px));
+  max-height: min(460px, 60vh); display: flex; flex-direction: column; background: var(--surface-3); border: 1px solid var(--hairline);
+  border-radius: var(--r-panel); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45); outline: none;
+  animation: notes-in var(--d-base) var(--ease-out); transform-origin: top right; }
+.notes__panel.is-up { top: auto; bottom: calc(100% + 6px); transform-origin: bottom right; max-height: min(460px, calc(100vh - 160px)); }
+@keyframes notes-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.notes__head { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-2); }
+.notes__title { font-weight: 650; margin-right: auto; }
+.notes__action { font-size: var(--t-meta); color: var(--xenon); background: none; border: 0; padding: 4px 6px; border-radius: var(--r-control); cursor: pointer; }
+.notes__action:hover { background: var(--xenon-wash); }
+.notes__action:focus-visible { outline: 2px solid var(--xenon); outline-offset: 1px; }
+.notes__list { list-style: none; margin: 0; padding: 0 var(--s-2) var(--s-2); overflow-y: auto; overscroll-behavior: contain; }
+.notes__item { display: flex; gap: var(--s-2); padding: var(--s-2); border-radius: var(--r-control); text-align: left; }
+.notes__item + .notes__item { margin-top: 2px; }
+.notes__item.is-unread { background: var(--wash); }
+.notes__icon { flex: none; margin-top: 3px; color: var(--ink-3); }
+.notes__item.is-unread .notes__icon { color: var(--xenon); }
+.notes__item.is-high .notes__icon { color: var(--attention); }
+.notes__body { min-width: 0; }
+.notes__line { font-size: var(--t-body); line-height: var(--lh-tight); }
+.notes__message { color: var(--ink-2); font-size: var(--t-meta); margin-top: 3px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.notes__meta { color: var(--ink-3); font-size: 0.75rem; margin-top: 4px; }
+.notes__empty { display: flex; gap: var(--s-2); align-items: flex-start; color: var(--ink-2); font-size: var(--t-meta); padding: 0 var(--s-3) var(--s-3); }
+@media (prefers-reduced-motion: reduce) { .notes__panel { animation: none; } }
 /* what needs the user stays in view above the message box, however long the conversation gets */
 .decision-tray { display: grid; gap: var(--s-2); max-height: 45%; overflow-y: auto; margin-top: var(--s-2); }
 .decision-tray:empty { display: none; }
@@ -179,6 +210,17 @@
 /* ---- conversation ------------------------------------------------------------------------------------------------ */
 .transcript { display: flex; flex-direction: column; gap: 26px; width: 100%; max-width: 760px; margin-inline: auto; } /* a reading column: long lines are tiring to read */
 .transcript__empty { color: var(--ink-3); padding: var(--s-2) 0 var(--s-4); }
+/* Home before the first message (2026-12-16): things to try, one click each */
+.home-try { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2); padding: var(--s-2) 0 var(--s-3); }
+.home-try__chip { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 14px; text-align: left; font: inherit; font-size: var(--t-body);
+  color: var(--ink); background: var(--wash); border: 1px solid var(--hairline); border-radius: var(--r-panel); cursor: pointer;
+  transition: background var(--d-base) var(--ease-out), border-color var(--d-base) var(--ease-out), transform var(--d-base) var(--ease-out); }
+.home-try__chip svg { color: var(--xenon); flex: none; }
+.home-try__chip:hover { background: var(--xenon-wash); border-color: rgba(169, 200, 255, 0.32); }
+.home-try__chip:active { transform: scale(0.98); }
+.home-try__chip:focus-visible { outline: 2px solid var(--xenon); outline-offset: 2px; }
+@media (max-width: 560px) { .home-try { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .home-try__chip { transition: none; } .home-try__chip:active { transform: none; } }
 .msg { max-width: 100%; }
 .msg--user { align-self: flex-end; max-width: 85%; background: var(--surface-3); border-radius: 14px 14px 4px 14px; padding: var(--s-2) var(--s-3); }
 .msg--user .meta { display: block; margin-top: 2px; }
@@ -210,7 +252,11 @@
 .sources__list a:hover { background: var(--surface-2); }
 .sources__site { color: var(--ink-3); font-size: 0.92em; }
 .sources__title { color: var(--ink); }
-.live-tools { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-bottom: var(--s-2); }
+/* what XENIO is doing, one step a line as it happens (hands mode: "Click Riya", "Type “hi”"), newest last */
+.live-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 var(--s-2); padding: 0; list-style: none; }
+.live-tools > li { animation: live-step-in .22s var(--ease-out) both; }
+@keyframes live-step-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .live-tools > li { animation: none; } }
 .pending-approvals { display: grid; gap: var(--s-3); margin-bottom: var(--s-4); }
 
 .composer { display: grid; gap: var(--s-2); margin-top: var(--s-4); width: 100%; max-width: 760px; margin-inline: auto; }
@@ -448,14 +494,14 @@
 /* the orb on its own, floating like a pet: no card, the orb, and a Liquid Glass deck under it (real glass from the helper) */
 .orb-view.orb-view--pet, .orb-view.orb-view--pet body { background: transparent; }
 .orb-view--pet .pet { margin-left: auto; margin-right: auto; } /* centred in its window, which stays put around the orb */
-.pet { position: relative; width: 232px; height: 222px; color: #fff; }
+.pet { position: relative; width: 232px; height: 222px; color: #fff; margin: 0 auto; } /* centred: while the window catches up with a new width the orb stays put (no jump when the chat closes) */
 .pet__orb { position: absolute; left: 0; top: 0; width: 232px; height: 232px; display: grid; place-items: center; pointer-events: none; }
 .pet__orb > .orb { grid-area: 1 / 1; }
 .pet .orb--glow::before { display: none; } /* its bloom reaches past the window's edge and showed as a blurred box: the orb's own glow is drawn inside its canvas */
 /* only the sphere itself takes the pointer: click to talk, drag to carry it; the space around it stays yours */
 .pet__hit { grid-area: 1 / 1; width: 128px; height: 128px; border-radius: 50%; cursor: grab; pointer-events: auto; touch-action: none; }
 .pet__hit:active { cursor: grabbing; }
-.pet__deck { position: absolute; left: 50%; width: 228px; height: 48px; margin-left: -114px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; border-radius: 24px; }
+.pet__deck { position: absolute; left: 50%; width: 140px; height: 48px; margin-left: -70px; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; border-radius: 24px; }
 .pet__handle { position: absolute; left: 50%; top: 50%; width: 40px; height: 6px; margin: -3px 0 0 -20px; border-radius: 3px; background: rgba(255,255,255,.22); transition: opacity .2s ease; pointer-events: none; }
 .pet--native .pet__handle { background: transparent; } /* the helper draws it in glass */
 .pet--open .pet__handle { opacity: 0; }
@@ -3569,3 +3615,64 @@ button.cp-heat__day:focus-visible, button.cp-heat__day.is-picked { outline: none
 /* the line every assistant carries, under the box on Chat and Home only (2026-12-15) */
 .composer__disclaimer { margin: 0; text-align: center; font-size: 0.6875rem; color: var(--ink-3); opacity: .75; letter-spacing: .01em; }
 .chat-page .composer__foot:has(> .sr-only:only-child) { display: none; }
+
+/* Hands mode button (Skydive-style): a soft blob with XENIO's cursor; glows while hands mode listens */
+.hands-btn { width: 34px; height: 32px; display: inline-grid; place-items: center; border-radius: 10px; color: var(--ink-3);
+  transition: color var(--d-fast) var(--ease-out), background-color var(--d-fast) var(--ease-out); }
+.hands-btn:hover:not(:disabled) { color: var(--ink); background: var(--surface-3); }
+.hands-btn:focus-visible { outline: 2px solid var(--xenon); outline-offset: 2px; }
+.hands-icon__blob { fill: currentColor; opacity: 0.45; transform-origin: 12px 12px; }
+.hands-icon__cursor { fill: var(--ink-inverse); stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
+.hands-btn--on { color: var(--xenon-strong); background: var(--xenon-wash); }
+.hands-btn--on .hands-icon__blob { opacity: 0.9; fill: var(--xenon); animation: hands-breathe 1.8s var(--ease-out) infinite alternate; }
+@keyframes hands-breathe { from { transform: scale(0.9); } to { transform: scale(1.04); } }
+@media (prefers-reduced-motion: reduce) { .hands-btn--on .hands-icon__blob { animation: none; } }
+
+/* hands mode under the orb (Skydive-style): a small "Listening ■" pill, then the words heard or the short answer */
+.pet__hands { width: 320px; margin-top: 6px; display: flex; flex-direction: column; align-items: center; gap: 10px; color: #fff;
+  animation: pet-line-in .3s cubic-bezier(.2,.9,.25,1) both; }
+.pet__hands-pill { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 5px 0 12px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 500; background: rgba(40,42,50,.86); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 6px 18px -6px rgba(0,0,0,.6);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+/* a question waiting for a yes, inside the glass orb (never the old dark panel) */
+.pet__ask { margin: 8px auto 0; width: calc(100% - 16px); padding: 10px 12px; border-radius: 18px; color: #fff;
+  background: rgba(40,42,50,.86); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 8px 22px -8px rgba(0,0,0,.6);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); animation: live-step-in .22s var(--ease-out) both; }
+.pet__ask .ov-approval { margin: 0; padding: 0; background: none; }
+.pet__ask .ov-approval__what { color: #fff; }
+.pet__ask .ov-approval__note, .pet__ask .ov-more { color: rgba(255,255,255,.7); margin: 4px 0 0; font-size: 11.5px; }
+@media (prefers-reduced-motion: reduce) { .pet__ask { animation: none; } }
+.pet__hands-stop { width: 20px; height: 20px; border: 0; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #111; cursor: pointer; }
+.pet__hands-stop svg { fill: currentColor; }
+.pet__hands-stop:focus-visible { outline: 2px solid rgba(255,255,255,.8); outline-offset: 2px; }
+.pet__hands-stop:active { transform: scale(.92); }
+.pet__hands-line { max-width: 300px; padding: 6px 12px; border-radius: 12px; font-size: 15px; line-height: 1.35; text-align: center;
+  text-shadow: 0 1px 3px rgba(0,0,0,.55); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pet:not(.pet--native) .pet__hands-line { background: rgba(20,22,30,.55); }
+@media (prefers-reduced-motion: reduce) { .pet__hands { animation: none; } }
+
+/* hands mode in the top-right corner: a pill with a turning aura (off: faint; on: glowing, saying what it does) */
+@property --aura-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.hands-aura { position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 8px; height: 32px;
+  padding: 0 14px 0 11px; border: 0; border-radius: 999px; background: var(--surface-2); color: var(--ink-2);
+  font: 500 13px/1 var(--font-ui, inherit); cursor: pointer; white-space: nowrap;
+  transition: color var(--d-fast) var(--ease-out), background-color var(--d-fast) var(--ease-out), transform .12s var(--ease-out); }
+.hands-aura__ring { position: absolute; inset: -1.5px; z-index: -1; border-radius: inherit; padding: 1.5px;
+  background: conic-gradient(from var(--aura-turn), #7cc4ff, #b48cff, #ff8ad8, #ffd27a, #7cf0c6, #7cc4ff);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  opacity: .35; animation: aura-turn 6s linear infinite; transition: opacity var(--d-fast) var(--ease-out), filter var(--d-fast) var(--ease-out); }
+.hands-aura__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3);
+  transition: background-color var(--d-fast) var(--ease-out), box-shadow var(--d-fast) var(--ease-out); }
+.hands-aura:hover:not(:disabled) { color: var(--ink); }
+.hands-aura:hover:not(:disabled) .hands-aura__ring { opacity: .7; }
+.hands-aura:active:not(:disabled) { transform: scale(.97); }
+.hands-aura:focus-visible { outline: 2px solid var(--xenon); outline-offset: 3px; }
+.hands-aura:disabled { opacity: .5; cursor: default; }
+.hands-aura--on { color: var(--ink); background: var(--surface-3); }
+.hands-aura--on .hands-aura__ring { opacity: 1; filter: drop-shadow(0 0 6px rgba(180,140,255,.55)); animation-duration: 3s; }
+.hands-aura--on .hands-aura__dot { background: #7cf0c6; box-shadow: 0 0 0 3px rgba(124,240,198,.18); animation: aura-dot 1.6s var(--ease-out) infinite alternate; }
+.hands-aura--working .hands-aura__ring { animation-duration: 1.4s; }
+.hands-aura__label { font-variant-numeric: tabular-nums; }
+@keyframes aura-turn { to { --aura-turn: 360deg; } }
+@keyframes aura-dot { from { box-shadow: 0 0 0 2px rgba(124,240,198,.12); } to { box-shadow: 0 0 0 5px rgba(124,240,198,.28); } }
+@media (prefers-reduced-motion: reduce) { .hands-aura__ring, .hands-aura--on .hands-aura__dot { animation: none; } }

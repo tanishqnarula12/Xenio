@@ -47,9 +47,15 @@ final class AuraOverlay {
 
     // MARK: the glow
 
-    func show(label: String) {
+    /// Whether the glow around the screen's edge is drawn (XENIO_AURA_GLOW=0 turns it off). The cursor and the island
+    /// (what XENIO is doing, with Stop) always show: they are how you see it working.
+    var glowOn = true
+
+    func show(label: String, glow: Bool = true) {
         let panel = window ?? makeWindow()
         setLabel(label)
+        glowOn = glow
+        for layer in [rim, halo, cometRim] { layer.isHidden = !glow }  // the edge glow only; ring is its mask
         guard !on else { return }
         on = true
         if let screen = screenForAura() { place(panel, on: screen) }
@@ -76,7 +82,7 @@ final class AuraOverlay {
             ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
             panel.animator().alphaValue = 1
         }
-        dust.birthRate = 1
+        dust.birthRate = glowOn ? 1 : 0
     }
 
     func hide() {
@@ -268,21 +274,29 @@ final class AuraOverlay {
         path.addLine(to: CGPoint(x: 13.6, y: -13.4))
         path.closeSubpath()
         arrow.path = path
-        arrow.fillColor = colors[1]
+        // black, with a crisp white edge and a soft glow: it reads on a white page and on a dark one alike
+        arrow.fillColor = NSColor(calibratedWhite: 0.04, alpha: 1).cgColor
         arrow.strokeColor = NSColor.white.cgColor
-        arrow.lineWidth = 1.6
+        arrow.lineWidth = 1.8
         arrow.lineJoin = .round
-        arrow.shadowColor = colors[0]
-        arrow.shadowRadius = 8
-        arrow.shadowOpacity = 0.9
+        arrow.shadowColor = colors[2]
+        arrow.shadowRadius = 7
+        arrow.shadowOpacity = 0.95
         arrow.shadowOffset = .zero
+        arrow.setAffineTransform(CGAffineTransform(scaleX: 1.2, y: 1.2))
         cursor.addSublayer(arrow)
         tag.string = "XENIO"
         tag.font = NSFont.systemFont(ofSize: 10, weight: .bold)
         tag.fontSize = 10
         tag.alignmentMode = .center
         tag.foregroundColor = NSColor.white.cgColor
-        tag.backgroundColor = colors[1].copy(alpha: 0.92)
+        tag.backgroundColor = NSColor(calibratedWhite: 0.05, alpha: 0.94).cgColor
+        tag.borderColor = colors[2].copy(alpha: 0.9)
+        tag.borderWidth = 1
+        tag.shadowColor = colors[2]
+        tag.shadowRadius = 5
+        tag.shadowOpacity = 0.7
+        tag.shadowOffset = .zero
         tag.cornerRadius = 7
         tag.frame = CGRect(x: 12, y: -36, width: 46, height: 15)
         tag.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
@@ -292,7 +306,9 @@ final class AuraOverlay {
 
     /// Glides to a place on the screen (screen pixels from the top-left of the main display, as XENIO's hands report
     /// them) and shows what it does there: a ripple for a press, an outline for typing, a soft sweep for reading.
-    func moveCursor(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, action: String) {
+    /// `fast`: the real-time agent acts within milliseconds, so its cursor lands in about a quarter of a second
+    /// (a stiff, well-damped spring) instead of the leisurely glide used to narrate slower work.
+    func moveCursor(x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, action: String, fast: Bool = false) {
         if !on { show(label: "") }
         guard let panel = window else { return }
         let primary = NSScreen.screens.first?.frame.height ?? panel.frame.height
@@ -308,8 +324,8 @@ final class AuraOverlay {
         let glide = CASpringAnimation(keyPath: "position")
         glide.fromValue = NSValue(point: from)
         glide.toValue = NSValue(point: local)
-        glide.damping = 17
-        glide.stiffness = 140
+        glide.damping = fast ? 34 : 17
+        glide.stiffness = fast ? 520 : 140
         glide.mass = 1
         glide.duration = glide.settlingDuration
         CATransaction.begin()
@@ -326,7 +342,7 @@ final class AuraOverlay {
             cursor.opacity = 1
             cursor.add(appear, forKey: "appear")
         }
-        let arrive = min(0.55, glide.settlingDuration * 0.45)
+        let arrive = fast ? min(0.2, glide.settlingDuration * 0.4) : min(0.55, glide.settlingDuration * 0.45)
         DispatchQueue.main.asyncAfter(deadline: .now() + arrive) { [weak self] in
             guard let self, self.on else { return }
             switch action {
@@ -352,9 +368,13 @@ final class AuraOverlay {
         let ring = CAShapeLayer()
         ring.path = CGPath(ellipseIn: CGRect(x: -16, y: -16, width: 32, height: 32), transform: nil)
         ring.position = point
-        ring.fillColor = colors[0].copy(alpha: 0.18)
-        ring.strokeColor = colors[0]
-        ring.lineWidth = 2
+        ring.fillColor = colors[2].copy(alpha: 0.22)
+        ring.strokeColor = NSColor(calibratedWhite: 0.05, alpha: 0.9).cgColor  // dark edge: seen on light pages too
+        ring.lineWidth = 2.2
+        ring.shadowColor = colors[2]
+        ring.shadowRadius = 6
+        ring.shadowOpacity = 0.9
+        ring.shadowOffset = .zero
         root.insertSublayer(ring, below: cursor)
         let grow = CABasicAnimation(keyPath: "transform.scale")
         grow.fromValue = 0.3

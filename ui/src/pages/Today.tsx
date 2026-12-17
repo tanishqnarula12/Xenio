@@ -200,6 +200,12 @@ function SettingsDialog({ s, close, save }: { s: BriefSettings; close: () => voi
           <input type="time" aria-label="Brief time" value={s.time} disabled={busy || !s.on} onChange={(e) => e.target.value && void change({ time: e.target.value })} />
         </div>
         <div className="td-settings__row">
+          <span><strong>When I first open XENIO</strong><span className="meta">The first time each day after 6 AM, it is read to me without asking</span></span>
+          <label className="switch"><input type="checkbox" role="switch" checked={s.on_open ?? true} disabled={busy || !s.on}
+            aria-label={`Brief when I first open XENIO: ${(s.on_open ?? true) ? "on" : "off"}`}
+            onChange={() => void change({ on_open: !(s.on_open ?? true) })} /><span className="switch__track" aria-hidden="true" /></label>
+        </div>
+        <div className="td-settings__row">
           <span><strong>Read it out loud</strong><span className="meta">On XENIO's voice, when it is running</span></span>
           <label className="switch"><input type="checkbox" role="switch" checked={s.speak} disabled={busy} aria-label={`Read it out loud: ${s.speak ? "on" : "off"}`}
             onChange={() => void change({ speak: !s.speak })} /><span className="switch__track" aria-hidden="true" /></label>

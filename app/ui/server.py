@@ -495,8 +495,15 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.save_ui_settings(self._payload()))
             if method == "POST" and route == "/voice/listen":
                 return self._json(200, ctl.voice_listen())
+            if method == "POST" and route == "/voice/hands":
+                return self._json(200, ctl.voice_hands(bool(self._payload().get("on"))))
             if method == "POST" and route == "/voice/finish":
                 return self._json(200, ctl.voice_finish())
+            if method == "GET" and route == "/notifications":
+                return self._json(200, ctl.notifications_op("list", {}))
+            if method == "POST" and route == "/notifications":
+                p = self._payload()
+                return self._json(200, ctl.notifications_op(str(p.get("op") or ""), p))
             if method == "GET" and route == "/brief":
                 return self._json(200, ctl.brief_op("get", {"fresh": q("fresh") == "1"}))
             if method == "POST" and route == "/brief":

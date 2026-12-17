@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="#watch-it-work">Demo</a> ·
+  <a href="#reflex">Reflex</a> ·
   <a href="#the-war-room">The War Room</a> ·
   <a href="#xenio-code">XENIO Code</a> ·
   <a href="#the-dsa-coach">DSA coach</a> ·
@@ -61,6 +62,19 @@ Talk naturally. XENIO handles the voice, your desktop, approvals and the interfa
 - **Developers**: a coding agent in the terminal and in VS Code, and a team of agents that builds, tests and reviews whole apps.
 - **Students preparing for coding interviews**: a DSA coach that teaches each pattern, judges your code on your Mac and keeps you consistent.
 - **People who care about control**: risky actions wait for your yes, agents never see your passwords, and the interface stays on your Mac.
+
+## Reflex
+
+**Say it, and it happens on your Mac, right away.** Reflex is XENIO's real-time mode. Turn it on with the glowing button in the top-right corner of XENIO, then just talk: "open my messages and reply to Riya that I'm on my way", "put these two tabs side by side", "like this reel", "draw a red line across the canvas". XENIO moves its own black cursor and does it while you watch. It never talks back: you get a short line of text under the orb, and the orb shows each step as it happens.
+
+- **Fast:** XENIO reads the screen through the Mac's accessibility tree, not screenshots. The model writes one command per line, and each line runs while the next is still being written. In our test app the first action started about 90 ms after the plan began, and a short request took about 2.3 s from start to finish.
+- **Accurate:** every click carries the control's name as well as its number, so a click lands on the right thing or doesn't happen at all. XENIO looks at the screen again after anything changes it, and checks that the work is really done before it says so. Closing a tab or window names what will close first. It won't send a message you didn't ask for.
+- **Anything you can do with a mouse:** clicks, typing, dragging, any app's menus ("View > Enter Full Screen"), arranging windows, drawing and editing. Long jobs are split into parts and checked off one by one.
+- **Asks only when it matters:** deleting and paying wait for your "yes". Everything else just happens. Press Esc or move your mouse to pause it.
+- **One model, chosen for this job:** Reflex runs on the model that did best in our tests (DeepSeek V4.1 Flash), set apart from the chat's model picker. You can change it in Settings.
+- **Only your requests:** sound from your Mac (a video, a reel) is never taken as a command.
+
+<sub>Measured on XENIO's own test app: 10/10 short tasks and 6/6 long multi-step tasks, the long ones in 12–31 s. Everyday use in Safari and other apps is newer and still being tuned.</sub>
 
 ## The War Room
 
@@ -276,6 +290,7 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Feature | Status |
 |---|---|
 | Voice, chat through Hermes, fast path, desktop control | Used daily on macOS |
+| Reflex (real-time control of your Mac) | **Verified in XENIO's test app** (10/10 short tasks, 6/6 long ones). Now in daily use on real apps; a few flows (like comparing prices across a shop's pages) still need work |
 | War Room: full-stack apps (backend, database, page, tests) | **Verified in real runs** with real models, then checked by hand. Not every run ends verified: when the checks still fail after three rounds, XENIO says so plainly instead of calling it done. |
 | XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
 | Tests of agent-written code in the macOS sandbox | Verified, including escape attempts (home folder, SSH keys, network, secrets) |
@@ -331,6 +346,7 @@ More: [security model](docs/SECURITY_MODEL.md) · [prompt-injection defenses](do
 app/                 assistant, orchestration, safety, voice, tools, integrations
 app/foundry/         the War Room: engine, agent runtime, sandbox, connectors, GitHub, Figma bridge
 app/engineering/     isolated workspaces, tests, reviews
+app/realtime/        Reflex: the real-time screen agent (planner, executor, screen reader, cursor)
 app/ui/              local API, events, approvals, and UI controller
 ui/                  React + TypeScript interface
 native/              Swift helpers (orb, hands, vault) and the Figma plugin

@@ -9,6 +9,7 @@ mouse and keyboard stay yours the whole time. It shows only where XENIO really a
 from __future__ import annotations
 
 import logging
+import os
 import time
 from urllib.parse import urlsplit
 
@@ -81,7 +82,10 @@ class Aura:
         self._last_step = self._clock()
         if not self.on or label != self.label:
             self.on, self.label = True, label
-            self._tell({"type": "aura", "on": True, "label": label})
+            command = {"type": "aura", "on": True, "label": label}
+            if os.environ.get("XENIO_AURA_GLOW", "1") == "0":
+                command["glow"] = False  # the cursor and the line still show; only the edge glow is left off
+            self._tell(command)
 
     def step(self, seen: dict) -> str:
         """One reported step: the line says it, and the cursor goes where it happens (if the hands said where)."""
@@ -92,8 +96,11 @@ class Aura:
             where = (round(rect[0]), round(rect[1]), round(rect[2]), round(rect[3]), cursor_action(str(seen.get("action") or "")))
             if where != self._last_cursor:
                 self._last_cursor = where
-                self._tell({"type": "agentCursor", "x": where[0], "y": where[1], "w": where[2], "h": where[3], "action": where[4],
-                            "label": "XENIO"})
+                command = {"type": "agentCursor", "x": where[0], "y": where[1], "w": where[2], "h": where[3], "action": where[4],
+                           "label": "XENIO"}
+                if seen.get("fast"):
+                    command["speed"] = "fast"  # the real-time agent: a quick glide that lands with the action
+                self._tell(command)
         return label
 
     def end(self) -> None:

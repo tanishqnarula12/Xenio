@@ -34,6 +34,10 @@ export interface AssistantSnapshot {
   phantom?: PhantomState | null;
   /** a meeting being captured on this Mac (app/meetings/capture.py) */
   meeting?: MeetingCapture | null;
+  /** hands mode (the chat's hands button): always listening, XENIO acts on the screen, short text replies */
+  hands?: boolean;
+  /** in hands mode: the words heard so far of what the user is saying */
+  heard?: string | null;
 }
 
 export interface MeetingLine {
@@ -664,6 +668,9 @@ export interface UiSettings {
   wake_word?: boolean;
   desktop_notifications?: boolean;
   voice_approvals?: boolean;
+  speak_notifications?: boolean;
+  talk_back?: boolean;
+  realtime_model?: string;
   orb_overlay?: boolean;
   orb_overlay_mode?: "active" | "always";
   summon_shortcut?: "triple_space" | "ctrl_option_space" | "off";
@@ -1026,7 +1033,7 @@ export interface BriefDsa extends BriefSection {
   rating?: number; level?: { level: number; title: string };
 }
 export interface BriefThing { kind: "meeting" | "task" | "streak" | "dsa" | "plan" | "resolve" | "open"; title: string; why: string; href: string; action: string }
-export interface BriefSettings { on: boolean; time: string; speak: boolean; name: string }
+export interface BriefSettings { on: boolean; time: string; speak: boolean; name: string; on_open?: boolean }
 export interface DailyBriefData {
   made: string; day: string; date: string; part: "morning" | "afternoon" | "evening" | "night"; name: string;
   lines: string[]; one_thing: BriefThing; spoken: string; took?: number; cached?: boolean; seen: boolean; settings: BriefSettings;
@@ -1039,4 +1046,9 @@ export interface DailyBriefData {
     heads_up?: BriefSection & { items?: { tone: "warn" | "info"; text: string; href: string }[] };
   };
 }
-export type BriefOp = "settings" | "seen" | "speak";
+export type BriefOp = "settings" | "seen" | "speak" | "opened";
+export interface NotificationItem {
+  id: number; title: string; message: string; priority: "low" | "normal" | "high"; source: string; created: string;
+  action_required: boolean; read: boolean;
+}
+export interface NotificationCentre { items: NotificationItem[]; unread: number; available: boolean }

@@ -255,3 +255,12 @@ def test_denied_automation_names_the_setting(monkeypatch):
     monkeypatch.setattr("sys.platform", "darwin")
     with pytest.raises(MediaError, match="Automation"):
         Music(runner=denied).control("pause")
+
+
+def test_real_time_steps_read_plainly_in_the_chat():
+    from app.fastpath import step_title
+
+    assert step_title("click #9", "Riya") == "Click Riya"
+    assert step_title('type #13 "Meeting is at 5\\n"', "Message...") == "Type “Meeting is at 5” in Message..."
+    assert step_title('open "Messages"') == "Open Messages"
+    assert ":" not in step_title('type "at 5:30"', "Note: title")  # the chat reads text before a colon as a tool name

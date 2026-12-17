@@ -2,7 +2,7 @@
  * Used on Today and on Home. */
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useApp } from "../state/context";
+import { useApp, useAppState } from "../state/context";
 import { Speaker } from "../voice/audio";
 
 export function PlayBrief({ text, auto, compact = false }: { text: string; auto: boolean; compact?: boolean }) {
@@ -23,6 +23,15 @@ export function PlayBrief({ text, auto, compact = false }: { text: string; auto:
     }
   };
   useEffect(() => () => speaker.current.stop(), []);
+  // XENIO started talking (a reply, a reminder): the page stops, so two voices never play at once (2026-12-16)
+  // Only a start counts: pressing Play while XENIO talks quiets XENIO (the server hushes it), not the page.
+  const talking = useAppState((s) => s.assistant?.state === "SPEAKING");
+  const wasTalking = useRef(talking);
+  useEffect(() => {
+    const started = talking && !wasTalking.current;
+    wasTalking.current = talking;
+    if (started && state === "playing") { speaker.current.stop(); setState("idle"); }
+  }, [talking, state]);
   return (
     <div className="td-play-wrap">
       <button type="button" className={`td-play is-${state} ${auto ? "td-play--hint" : ""} ${compact ? "td-play--compact" : ""}`} onClick={() => void play()}

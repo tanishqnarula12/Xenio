@@ -335,3 +335,43 @@ def test_quiet_requests_are_answered_on_screen_only(stack):  # noqa: F811
     assert call(stack.server, "PUT", "/api/v1/settings", {"orb_summon_mode": "type"})[0] == 422  # the removed mode
     stack.ctl._settings_file.write_text('{"orb_summon_mode": "type", "speak_replies": "loud"}')  # saved by an older XENIO
     assert stack.ctl.ui_settings()["orb_summon_mode"] == "choose" and stack.ctl.ui_settings()["speak_replies"] is True
+
+
+# ---- hands mode (the chat's hands button, Skydive-style) ---------------------------------------------------------
+
+def test_hands_button_listens_shows_the_words_and_stays_quiet(stack):  # noqa: F811
+    engine = engine_for(stack)
+    status, body, _ = call(stack.server, "POST", "/api/v1/voice/hands", {"on": True})
+    assert status == 200 and body == {"hands": True}
+    assert engine.hands and engine.state is State.RECORDING  # listening at once, no wake word
+    assert not engine._talks()  # replies are text only
+    status, snap, _ = call(stack.server, "GET", "/api/v1/snapshot")
+    assert snap["assistant"]["hands"] is True
+    stack.loop.call_soon_threadsafe(engine._early_heard, "open messages")
+    assert wait_for(lambda: stack.ctl.state.heard == "open messages")  # the words so far, under the orb
+    fast = getattr(stack.ctl.orchestrator, "fast", None)
+    assert fast is None or fast.hands is True
+    status, body, _ = call(stack.server, "POST", "/api/v1/voice/hands", {"on": False})
+    assert status == 200 and body == {"hands": False}
+    assert not engine.hands and stack.ctl.state.hands is False
+    status, snap, _ = call(stack.server, "GET", "/api/v1/snapshot")
+    assert "hands" not in snap["assistant"]
+
+
+def test_talk_back_setting_reaches_the_engine(stack):  # noqa: F811
+    engine = engine_for(stack)
+    assert engine.talk_back is False  # the default: XENIO works quietly
+    stack.ctl.save_ui_settings({"talk_back": True})
+    assert engine.talk_back is True and engine._talks()
+
+
+def test_hands_mode_never_speaks_not_even_a_question():
+    import asyncio
+
+    from app.voice.assistant import VoiceAssistant
+
+    engine = VoiceAssistant.__new__(VoiceAssistant)
+    said = []
+    engine.tts = type("T", (), {"synthesize": lambda self, t: said.append(t)})()
+    engine.hands = True
+    assert asyncio.run(engine.speak("Which two things should I put in split mode?")) is True and said == []

@@ -262,7 +262,8 @@ function LiveText({ text, turn }: { text: string; turn: string }) {
   return <RichText text={useReveal(text, turn, true)} />;
 }
 
-export function Transcript({ limit, quiet = false }: { limit?: number; quiet?: boolean }) {
+/** `empty`: what shows before the first message (Home offers things to try). */
+export function Transcript({ limit, quiet = false, empty }: { limit?: number; quiet?: boolean; empty?: ReactNode }) {
   const conversation = useAppState((s) => s.conversation);
   const streaming = useAppState((s) => s.streaming);
   const arrived = useAppState((s) => s.arrived);
@@ -302,7 +303,7 @@ export function Transcript({ limit, quiet = false }: { limit?: number; quiet?: b
   }, [present]);
 
   if (!shown.length && !streaming) {
-    return <p className="transcript__empty">Ask XENIO anything, or tell it what to do on your Mac.</p>;
+    return empty ?? <p className="transcript__empty">Ask XENIO anything, or tell it what to do on your Mac.</p>;
   }
   return (
     <div className="transcript" ref={box}>
@@ -366,6 +367,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   const engine = voiceInfo?.engine === true;
   const sttReady = engine || (voiceInfo?.stt ?? false);
   const listening = voice.listening || assistant?.voice === "listening";
+  const hands = assistant?.hands === true;
   const transcribing = voice.transcribing || assistant?.voice === "transcribing";
   const speaking = voice.speaking || assistant?.voice === "speaking";
   const wakePhrase = voiceInfo?.wake ? titleCase(voiceInfo.wake_phrase ?? "hey xenio") : null;
@@ -473,7 +475,8 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
         </div>
       </div>
       <p className="meta composer__foot">
-        {listening ? "Listening… stop talking to send, or press the microphone again."
+        {hands ? <>Reflex is on: just say it and XENIO does it on your Mac. Esc or moving your mouse pauses it.</>
+          : listening ? "Listening… stop talking to send, or press the microphone again."
           : transcribing ? "Turning your words into text…"
           : speaking ? "Speaking. Say \u201cXenio, stop\u201d or press the speaker button to stop."
           : idleHint ? idleHint

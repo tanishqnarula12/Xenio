@@ -111,6 +111,8 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     var meetingTap: AnyObject?  // MeetingTap (macOS 13+): the meeting's sound, only while the user has started it
     var resizing = false  // the corner grip is held: the window follows the mouse, not the page's (older) sizes
     var glassViews: [NSView] = []  // Liquid Glass behind the page's deck, where the page asks for it
+    var glassSurface = false  // the floating orb (no card): its empty, see-through parts let clicks through
+    var passMonitors: [Any] = []
     var musicTap: AnyObject?  // music mode: the orb moves with what the Mac is playing
 
     // shortcut
@@ -127,6 +129,7 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     var appURL: URL?
     var appFocused = false  // while it is in front, the orb steps aside: the window shows everything
     var wantPanel = false  // what the orb page last asked for (shown or hidden)
+    var keepPanel = false  // hands mode or a question: the orb stays on screen even over XENIO's own window
     var typedFrom: NSRunningApplication?  // the app you were in when a chat took the keyboard: it gets it back
 
     // location
@@ -146,6 +149,7 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         applyShortcut("triple_space")
+        watchPassThrough()
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openWindowFromOutside), name: openWindowNotice, object: nil)
         launched = true
         let early = waiting
@@ -208,10 +212,15 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             sendAway()
         case "show":
             wantPanel = true
-            resize(to: dimension(body), show: !appFocused || panel.keyable, anchor: body["anchor"] as? String)
+            keepPanel = (body["keep"] as? Bool) ?? false
+            if (body["anchor"] as? String) == "top-center" && !panel.isVisible {
+                setSurface(glass: true)  // the floating orb: glass before it is first seen, never the dark card first
+            }
+            resize(to: dimension(body), show: !appFocused || panel.keyable || keepPanel, anchor: body["anchor"] as? String)
         case "size":
             if resizing { break }
-            resize(to: dimension(body), show: panel.isVisible, anchor: body["anchor"] as? String)
+            keepPanel = (body["keep"] as? Bool) ?? false
+            resize(to: dimension(body), show: panel.isVisible || (keepPanel && wantPanel), anchor: body["anchor"] as? String)
         case "hide":
             wantPanel = false
             panel.orderOut(nil)
@@ -270,7 +279,7 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             openMissionControl()
         case "aura":
             if (body["on"] as? Bool) == true {
-                aura.show(label: (body["label"] as? String) ?? "")
+                aura.show(label: (body["label"] as? String) ?? "", glow: (body["glow"] as? Bool) ?? true)
                 aura.setLabel((body["label"] as? String) ?? "")
             } else {
                 aura.hide()
@@ -296,7 +305,8 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
                 break
             }
             func n(_ key: String) -> CGFloat { CGFloat((body[key] as? NSNumber)?.doubleValue ?? 0) }
-            aura.moveCursor(x: n("x"), y: n("y"), w: n("w"), h: n("h"), action: (body["action"] as? String) ?? "click")
+            aura.moveCursor(x: n("x"), y: n("y"), w: n("w"), h: n("h"), action: (body["action"] as? String) ?? "click",
+                            fast: (body["speed"] as? String) == "fast")
         default:
             break
         }
@@ -378,25 +388,77 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         var origin = old.origin
         if anchorRight { origin.x = old.maxX - new.width }
         if anchorTop { origin.y = old.maxY - new.height }
-        if anchor == "top-center" && panel.isVisible {
+        if anchor == "top-center" {
             // the floating orb: it stays exactly where it is and the page grows around it, in the same frame (an
-            // animated frame would slide the orb sideways while the page lays out at the new width)
+            // animated frame would slide the orb sideways while the page lays out at the new width) - also when it is
+            // first shown, so the orb appears where it was left
             origin = NSPoint(x: (old.midX - new.width / 2).rounded(), y: old.maxY - new.height)
             size = new
+            let wasHidden = !panel.isVisible
             panel.setFrame(clamp(NSRect(origin: origin, size: new)), display: true)
-            if show && !panel.isVisible { panel.orderFrontRegardless() }
+            if show && wasHidden {
+                panel.orderFrontRegardless()
+                nudgeShown()
+            }
             return
         }
         size = new
         let frame = clamp(NSRect(origin: origin, size: new))
+        if !panel.isVisible {
+            // first seen (2026-12-18: the very first hands mode showed an empty panel): the right size at once, no slide
+            // from a frame nobody saw, then the page lays out again at that size
+            panel.setFrame(frame, display: true)
+            if show {
+                panel.orderFrontRegardless()  // over the user's app, without taking the focus
+                nudgeShown()
+            }
+            return
+        }
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.18
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(frame, display: true)
         }
-        if show && !panel.isVisible {
-            panel.orderFrontRegardless()  // over the user's app, without taking the focus
+    }
+
+    /// Just shown after being hidden: the page was throttled, so it is told twice (the second after it has laid out)
+    /// to measure itself and draw - the first hands mode showed an empty glass orb otherwise.
+    func nudgeShown() {
+        for delay in [0.12, 0.45] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.web.evaluateJavaScript("window.dispatchEvent(new Event('resize'))", completionHandler: nil)
+                self?.web.needsDisplay = true
+            }
         }
+    }
+
+    /// 2026-12-18: the floating orb's panel is wider than what it draws (Reflex's pill, the thread), and its see-through
+    /// parts took the clicks meant for what is under them (Reflex's own button in XENIO's top-right corner could not be
+    /// clicked on most pages: the first click turned it on, the next hit the orb's Stop). Now only the orb and its glass
+    /// catch the mouse; everywhere else in the panel, clicks go to the window underneath.
+    func watchPassThrough() {
+        guard passMonitors.isEmpty else { return }
+        let follow: (NSEvent) -> Void = { [weak self] _ in self?.updatePassThrough() }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown], handler: follow) {
+            passMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown], handler: { event in
+            follow(event)
+            return event
+        }) { passMonitors.append(local) }
+    }
+
+    func updatePassThrough() {
+        guard let panel, let content = panel.contentView, panel.isVisible, glassSurface, !panel.keyable, !resizing,
+              dragMonitor == nil else {
+            if panel?.ignoresMouseEvents == true { panel.ignoresMouseEvents = false }
+            return
+        }
+        let point = content.convert(panel.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)  // flipped: y from the top
+        let orb = NSRect(x: (content.bounds.width - 232) / 2, y: 0, width: 232, height: 222)  // the page's PET_W x PET_H
+        let onGlass = glassViews.contains { $0.alphaValue > 0.01 && $0.frame.insetBy(dx: -8, dy: -8).contains(point) }
+        let through = !(orb.contains(point) || onGlass)
+        if panel.ignoresMouseEvents != through { panel.ignoresMouseEvents = through }
     }
 
     /// The orb alone, floating (glass): no card behind it, only the orb and the Liquid Glass the page asks for.
@@ -404,6 +466,8 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     func setSurface(glass: Bool) {
         guard let content = panel.contentView else { return }
         content.layer?.backgroundColor = glass ? NSColor.clear.cgColor : graphite.cgColor
+        glassSurface = glass
+        if !glass { panel.ignoresMouseEvents = false }
         content.layer?.cornerRadius = glass ? 0 : 24
         web.setValue(!glass, forKey: "drawsBackground")
         web.underPageBackgroundColor = glass ? .clear : graphite
@@ -698,7 +762,8 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         } else if window === appWindow {
             appFocused = true
             spaceTap?.setPaused(true)
-            if let panel, !panel.keyable { panel.orderOut(nil) }  // Mission Control shows everything; an open quick chat stays
+            // Mission Control shows everything; an open quick chat, hands mode and a question stay
+            if let panel, !panel.keyable, !keepPanel { panel.orderOut(nil) }
         }
     }
 

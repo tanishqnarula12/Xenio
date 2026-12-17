@@ -1,4 +1,4 @@
-import { ArrowRight, MessagesSquare, MessageSquarePlus, Minus, PanelRightClose, Pause, Play, Plus, Sunrise } from "lucide-react";
+import { ArrowRight, CalendarDays, Code2, Music2, Sparkles, MessagesSquare, MessageSquarePlus, Minus, PanelRightClose, Pause, Play, Plus, Sunrise } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
@@ -11,6 +11,7 @@ import { ORB_STEPS, SIDE_MAX, SIDE_MIN, setLayout, toggleFolded, useLayout } fro
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { activityLine } from "./activityText";
+import { greeting } from "./Chat";
 import { PlayBrief } from "./PlayBrief";
 
 /** The daily brief at the top of "At a glance": today's one thing, and a way into Today. Quietly absent until it loads. */
@@ -144,6 +145,7 @@ function PickUp() {
   const brief = useResource((s) => app.api.context("", s), ["runs", "tasks"]);
   const w = brief.data?.work[0];
   const summary = !brief.data ? null : brief.data.ambiguous ? "several pieces of work" : w ? w.request : "nothing recorded";
+  if (brief.data && !brief.data.ambiguous && !w && !brief.data.project) return null;  // nothing to pick up: no empty card at the top
   return (
     <Section title="Pick up where you left off" id="home-pickup" fold={{ ...fold, summary }}
       action={w ? <a className="link" href={href("orchestration", w.run)}>The run</a> : undefined}>
@@ -239,13 +241,35 @@ function SystemSummary() {
   );
 }
 
+/** Before the first message: a few things XENIO really does, one click each (every one is a phrase XENIO's fast path or chat
+ * already understands). */
+const TRY: { text: string; icon: typeof Sparkles }[] = [
+  { text: "Read me my daily brief", icon: CalendarDays },
+  { text: "Give me today's DSA problem", icon: Code2 },
+  { text: "Play some lo-fi focus music", icon: Music2 },
+  { text: "What can you do?", icon: Sparkles },
+];
+
+function TryThese() {
+  const { app } = useApp();
+  return (
+    <div className="home-try" role="group" aria-label="Things to try">
+      {TRY.map(({ text, icon: Icon }) => (
+        <button type="button" key={text} className="home-try__chip" onClick={() => void app.send(text, "text", false)}>
+          <Icon size={14} aria-hidden="true" /> {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The orb takes the room it has: beside the conversation when Home is wide enough, above it otherwise. It grows when
  * the side panel or the sidebar is put away; the viewer's size choice (ORB_STEPS) is a share of that room.
  */
 const LATEST = 2; // Home shows the latest exchange; the Chat page has all of it
 
-function useStage(ref: RefObject<HTMLDivElement | null>, step: number, room_for: "orb" | "talk" | "card"): { size: number } {
+function useStage(ref: RefObject<HTMLDivElement | null>, step: number, room_for: "orb" | "talk" | "card", hero?: RefObject<HTMLElement | null>): { size: number } {
   const [stage, setStage] = useState({ size: 300 });
   useLayoutEffect(() => {
     const el = ref.current;
@@ -255,18 +279,26 @@ function useStage(ref: RefObject<HTMLDivElement | null>, step: number, room_for:
       const h = el.clientHeight || window.innerHeight - 56;
       // the orb has the page until there is something to read under it, and steps back for a picture or a lesson
       const room = Math.min(w - 32, h * (room_for === "card" ? 0.14 : room_for === "talk" ? 0.34 : 0.52));
-      const size = Math.round(Math.max(room_for === "card" ? 84 : 120, room * (ORB_STEPS[step] ?? 1)));
+      // never more than the hero has left once its words are in: a clipped orb or a cut-off line looks broken (2026-12-16)
+      const box = hero?.current;
+      let fits = Infinity;
+      if (box) {
+        const words = Array.from(box.children).filter((c) => !c.classList.contains("home-orb")).reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0);
+        fits = box.clientHeight - words - 40;  // the orb's margins and the gaps between lines
+      }
+      const size = Math.round(Math.max(room_for === "card" ? 84 : 96, Math.min(fits, room * (ORB_STEPS[step] ?? 1))));
       setStage((s) => (s.size === size ? s : { size }));
     };
     measure();
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(el);
+    if (hero?.current) observer?.observe(hero.current);
     window.addEventListener("resize", measure);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [ref, step, room_for]);
+  }, [ref, step, room_for, hero]);
   return stage;
 }
 
@@ -310,10 +342,12 @@ export function HomePage() {
   const root = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLDivElement>(null);
   const roomFor = useAppState((s) => (s.conversation.slice(-LATEST).some((m) => m.attachments?.length) ? "card" : s.conversation.length || s.streaming ? "talk" : "orb"));
-  const stage = useStage(main, layout.orbStep, roomFor);
+  const heroRef = useRef<HTMLElement>(null);
+  const stage = useStage(main, layout.orbStep, roomFor, heroRef);
   useGsap(root, (r) => { arrive(".home-side .section", r, 0.06); }, [layout.side]);
   const background = assistant?.background;
   const paused = Boolean(assistant?.paused);
+  const hello = greeting();
 
   const newConversation = () => void app.api.newConversation().catch((e: Error) =>
     app.store.notify({ tone: "danger", title: "Could not start a new conversation", message: e.message }));
@@ -322,13 +356,13 @@ export function HomePage() {
     <div className={`home ${layout.side ? "" : "home--focus"}`} ref={root}
       style={{ "--side-w": `${layout.sideWidth}px` } as CSSProperties}>
       <div className="home-main" ref={main}>
-        <section className="home-hero" aria-labelledby="home-state">
+        <section className="home-hero" aria-labelledby="home-state" ref={heroRef}>
           <div className="home-orb">
             <Orb state={orb.state} label={orb.label} size={stage.size} detail={detail} reducedMotion={reduced} level={orb.level}
               agents={orb.agents} interactive />
           </div>
           <h1 className="home-state" id="home-state" aria-live="polite">{orb.label}</h1>
-          <p className="home-sentence">{orb.sentence}</p>
+          <p className="home-sentence">{orb.state === "IDLE" ? `${hello}${/[?!]$/.test(hello) ? "" : "."} What should we work on?` : orb.sentence}</p>
           {background?.state && orb.state !== background.state && (
             <p className="meta home-background">
               In the background: {background.agents ? `${background.agents} agent${background.agents > 1 ? "s" : ""} working` : "the team is planning"}
@@ -352,14 +386,14 @@ export function HomePage() {
             <IconButton label="New conversation" icon={MessageSquarePlus} onClick={newConversation} />
           </div>
           <div className="home-chat__scroll">
-            <Transcript limit={LATEST} />
+            <Transcript limit={LATEST} empty={<TryThese />} />
           </div>
           <div className="decision-tray" aria-label="Needs your decision">
             <GrantChip />
             {approvals > 0 && <PendingApprovals compact />}
             <PlansToStart />
           </div>
-          <Composer autoFocus disclaimer />
+          <Composer autoFocus disclaimer idleHint={<span className="sr-only">Enter to send, Shift+Enter for a new line.</span>} />
         </section>
       </div>
       {layout.side && (

@@ -95,7 +95,7 @@ def test_made_once_a_morning_at_the_chosen_time(tmp_path):
     clock = Clock(datetime(2026, 12, 11, 7, 30).astimezone())
     calls = []
     b = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: calls.append(1) or dsa()}, clock=clock)
-    assert b.settings() == {"on": True, "time": "08:00", "speak": True, "name": ""}
+    assert b.settings() == {"on": True, "time": "08:00", "speak": True, "name": "", "on_open": True}
     assert not b.due()  # before 8
     clock.t += 45 * 60
     assert b.due()
@@ -109,6 +109,25 @@ def test_made_once_a_morning_at_the_chosen_time(tmp_path):
     b.set_settings({"on": False})
     clock.t += 17 * 3600
     assert not b.due()
+
+
+def test_the_first_open_after_6_am_reads_the_brief_once_a_day(tmp_path):
+    """2026-12-16: "after every morning 6 am whenever i open xenio" the brief comes without asking."""
+    clock = Clock(datetime(2026, 12, 11, 5, 30).astimezone())
+    b = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: dsa()}, clock=clock)
+    assert not b.due_on_open()  # 5:30 AM is still last night
+    clock.t += 40 * 60
+    assert b.due_on_open()  # 6:10
+    b.mark_delivered()
+    assert not b.due_on_open() and not b.due()  # opened again, and the 8 AM one: not a second time today
+    clock.t += 24 * 3600 - 9 * 60  # 6:01 the next day
+    assert b.due_on_open()
+    clock.t += 16 * 3600  # 22:01: still the first open of that day
+    assert b.due_on_open()
+    b.set_settings({"on_open": False})
+    assert not b.due_on_open() and b.settings()["on_open"] is False
+    b.set_settings({"on_open": True, "on": False})
+    assert not b.due_on_open()  # the brief switched off: nothing on open either
 
 
 def test_a_brief_is_kept_for_ten_minutes_unless_refreshed(tmp_path):
@@ -164,6 +183,30 @@ def test_the_brief_through_the_server(stack, tmp_path):  # noqa: F811
     assert call(stack.server, "POST", "/api/v1/brief", {"op": "seen"})[0] == 200
     assert call(stack.server, "GET", "/api/v1/brief")[1]["seen"] is True
     assert call(stack.server, "GET", "/api/v1/brief", token=False)[0] == 401
+
+
+def test_opening_xenio_reads_the_brief_once_on_xenios_voice(stack, tmp_path):  # noqa: F811
+    import threading
+    from types import SimpleNamespace
+
+    said, done = [], threading.Event()
+
+    async def announce(text):
+        said.append(text)
+        done.set()
+        return True
+
+    stack.ctl._daily_brief = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: dsa()}, clock=Clock(NINE))
+    stack.ctl.voice = SimpleNamespace(announce=announce, hush=lambda: None)
+    try:
+        status, body, _ = call(stack.server, "POST", "/api/v1/brief", {"op": "opened"})
+        assert status == 200 and body == {"started": True}
+        assert done.wait(5) and said[0].startswith("Good")
+        assert call(stack.server, "POST", "/api/v1/brief", {"op": "opened"})[1] == {"started": False}  # a reload: not again
+        assert len(said) == 1
+        assert any(e["type"] == "brief.ready" for e in stack.hub.since(0)[0])
+    finally:
+        stack.ctl.voice = None
 
 
 # ---- asked for in words ----------------------------------------------------------------------------------------------------

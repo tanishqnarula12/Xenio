@@ -34,8 +34,8 @@ log = logging.getLogger("xenio.phantom")
 
 NAME = "Phantom Mode"
 OFFER_SECONDS = 30
-POLL_SECONDS = 2.0       # how often the chat is read while it is quiet
-POLL_ACTIVE_S = 1.0      # right after they wrote, or while they type: their next message is likely soon
+POLL_SECONDS = 1.0       # how often the chat is read while it is quiet (a read costs ~50 ms: measured 2026-12-17)
+POLL_ACTIVE_S = 0.4      # right after they wrote, or while they type: their next message is likely soon
 POLL_IDLE_S = 4.0        # after two quiet minutes
 QUIET_AFTER_S = 120.0
 DEFAULT_MINUTES, MAX_MINUTES = 20, 120
@@ -480,6 +480,13 @@ class Phantom:
             raise PhantomError("say what to tell it")
         s.guidance.append(text)
         s.question, s.caught = "", False
+        if s.kind == "task" and s.status not in ("waiting_for_you", "flagged"):
+            try:  # the real-time agent at work on the task: it takes the words at once, mid-step
+                from app import realtime
+
+                realtime.runtime().steer(text)
+            except Exception:  # noqa: BLE001
+                pass
         if s.out_of_messages:  # your answer to "keep going?": another round of messages
             s.max_messages, s.out_of_messages = s.sent + DEFAULT_MESSAGES, False
         if s.status in ("waiting_for_you", "flagged"):

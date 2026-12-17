@@ -68,6 +68,8 @@ class AssistantState:
     phantom: dict | None = None  # Phantom Mode: its 30-second offer, or the session running (app/live/phantom.py)
     meeting: dict | None = None  # a meeting being captured: its state, time and sources (app/meetings/capture.py)
     running: dict = field(default_factory=dict)  # the tool calls under way in this turn: id -> (name, phase)
+    hands: bool = False  # hands mode (the chat's hands button): always listening, the screen agent acts, text replies
+    heard: str = ""  # in hands mode: the words heard so far of what the user is saying (shown under the orb)
     clock: object = time.monotonic
 
     def derive(self) -> str:
@@ -100,7 +102,7 @@ class AssistantState:
                 "approvals": self.approvals, "turn": self.turn, "tool": self.tool or None,
                 "error": self.error or None, "background": dict(self.background), "voice": self.voice or None,
                 "voice_since": int(self.voice_since) or None, "action": self.action, "phantom": self.phantom,
-                "meeting": self.meeting}
+                "meeting": self.meeting, **({"hands": True, "heard": self.heard or None} if self.hands else {})}
 
     # ---- transitions (each returns nothing; the controller publishes the new snapshot) -------------------------
 

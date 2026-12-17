@@ -152,10 +152,13 @@ export interface XenioApi {
   speak(text: string, signal?: AbortSignal): Promise<ArrayBuffer>;
   voiceListen(): Promise<{ listening: boolean }>;
   voiceFinish(): Promise<{ finished: boolean }>;
+  voiceHands(on: boolean): Promise<{ hands: boolean }>;
   voiceLevel(signal?: AbortSignal): Promise<{ level: number; phase: string | null }>;
   backup(op: BackupOp, extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus>;
   brief(fresh?: boolean, signal?: AbortSignal): Promise<import("./types").DailyBriefData>;
   briefOp(op: import("./types").BriefOp, extra?: Partial<import("./types").BriefSettings>): Promise<import("./types").DailyBriefData | { ok: boolean }>;
+  notifications(signal?: AbortSignal): Promise<import("./types").NotificationCentre>;
+  notificationsOp(op: "read" | "clear", ids?: number[]): Promise<import("./types").NotificationCentre>;
   subscribe(since: number, onEvent: (event: XenioEvent) => void, onStatus: (status: StreamStatus) => void): () => void;
 }
 
@@ -427,9 +430,16 @@ export class HttpApi implements XenioApi {
   }
   voiceListen() { return this.request<{ listening: boolean }>("POST", "/voice/listen", { body: {} }); }
   voiceFinish() { return this.request<{ finished: boolean }>("POST", "/voice/finish", { body: {} }); }
+  voiceHands(on: boolean) { return this.request<{ hands: boolean }>("POST", "/voice/hands", { body: { on } }); }
   voiceLevel(signal?: AbortSignal) { return this.request<{ level: number; phase: string | null }>("GET", "/voice/level", { signal }); }
   brief(fresh = false, signal?: AbortSignal) {
     return this.request<import("./types").DailyBriefData>("GET", `/brief${fresh ? "?fresh=1" : ""}`, { signal, timeout: 30_000 });
+  }
+  notifications(signal?: AbortSignal) {
+    return this.request<import("./types").NotificationCentre>("GET", "/notifications", { signal });
+  }
+  notificationsOp(op: "read" | "clear", ids?: number[]) {
+    return this.request<import("./types").NotificationCentre>("POST", "/notifications", { body: ids ? { op, ids } : { op } });
   }
   briefOp(op: import("./types").BriefOp, extra: Partial<import("./types").BriefSettings> = {}) {
     return this.request<import("./types").DailyBriefData | { ok: boolean }>("POST", "/brief", { body: { op, ...extra }, timeout: 30_000 });

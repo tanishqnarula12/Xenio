@@ -60,6 +60,18 @@ describe("layout", () => {
     expect(within(side).getByRole("button", { name: "Running now" })).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("Home greets you, offers things to try before the first message, and sends one with a click", async () => {
+    const api = new FakeApi();
+    await renderApp(api);
+    const tries = await screen.findByRole("group", { name: "Things to try" });
+    expect(within(tries).getAllByRole("button")).toHaveLength(4);
+    expect(screen.getByText(/What should we work on\?/)).toBeInTheDocument();
+    expect(screen.queryByText("Ask XENIO anything, or tell it what to do on your Mac.")).not.toBeInTheDocument();
+    await userEvent.click(within(tries).getByRole("button", { name: /today's DSA problem/ }));
+    expect(api.chat).toHaveBeenCalledWith("Give me today's DSA problem", "text", false);
+    expect(screen.getByText("XENIO can make mistakes. Check important info.")).toBeInTheDocument();
+  });
+
   it("makes the orb bigger or smaller, within limits", async () => {
     await renderApp(new FakeApi());
     const bigger = await screen.findByRole("button", { name: "Bigger orb" });

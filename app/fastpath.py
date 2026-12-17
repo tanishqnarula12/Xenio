@@ -20,6 +20,7 @@ Nothing is lost by skipping the model:
 from __future__ import annotations
 
 import asyncio
+import re
 import datetime as dt
 import logging
 import sys
@@ -112,6 +113,10 @@ class _Step:
     say: Callable[[dict], str]
 
 
+_FILLER = re.compile(r"(?:\s+(?:now|please|pls|plz|bro|bhai|yaar|quickly|fast|right now|for me|again|up|real quick|"
+                     r"na|jaldi|on (?:my|the) (?:mac|screen|laptop|computer)|in (?:the )?browser))+[\s.!?]*$", re.I)
+
+
 class _Defer(Exception):
     """This request is not a fast-path request after all: Hermes takes it."""
 
@@ -177,6 +182,9 @@ class FastPath:
         """The reply, or None when Hermes should take the request."""
         if not self.enabled:
             return None
+        resumed = await self._realtime(text, follow_up_only=True)  # "yes" to its question, or "no, the other one"
+        if resumed is not None:
+            return resumed
         from app.daily_brief import parse_brief_command
 
         asked = parse_brief_command(text) if self.brief is not None else None
@@ -199,10 +207,24 @@ class FastPath:
         if picture is not None:
             return await self._image(picture, text)
         ui = parse_ui_command(text)
+        if ui is not None and getattr(self, "hands", False) is True:
+            # hands mode: "click on first reel", "like it", "scroll down" go to the screen agent, which sees the screen
+            # (measured 2026-12-18: the one-shot click asked for a yes on "an unnamed spot" and went to Hermes, 30 s)
+            live = await self._realtime(text)
+            if live is not None:
+                return live
         if ui is not None:
-            return await self._ui(ui, text)
+            done = await self._ui(ui, text)
+            if done is not None:
+                return done
+            return await self._realtime(text)
         intents, complete = parse_command(text)
         if not complete or any(i.kind not in FAST_KINDS for i in intents):
+            live = await self._realtime(text)
+            if live is not None:
+                return live
+            if self.handoff:  # the real-time agent did part of it and handed the rest on
+                return None
             return await self._quick_plan(text)
         lang = detect_language(text).code
         say = _SAY.get(lang, _SAY["en"])
@@ -211,9 +233,18 @@ class FastPath:
             steps = await asyncio.to_thread(self._plan, intents, say)
         except _Defer as exc:
             event(log, "FAST_PATH_DEFERRED", reason=str(exc)[:80])
+            # not an app or site XENIO knows ("open chat" on Instagram, "open YouTube now"): the screen agent does it,
+            # in seconds, instead of the main model's 30-40 s (measured 2026-12-17)
+            live = await self._realtime(text)
+            if live is not None:
+                return live
             return None
         if any(s.decision.blocked or s.decision.level >= RiskLevel.CONFIRM_REQUIRED for s in steps):
             event(log, "FAST_PATH_DEFERRED", reason="needs confirmation")
+            if getattr(self, "hands", False) is True:  # hands mode: the screen agent asks only before risky steps
+                live = await self._realtime(text)
+                if live is not None:
+                    return live
             return None  # Hermes asks the user through the normal confirmation flow
         if any(s.decision.action.startswith("desktop.") for s in steps):
             self.desktop.new_turn()  # a "Xenio stop" from an earlier request no longer applies
@@ -279,6 +310,92 @@ class FastPath:
         title = f"{args['action']} {what}".strip()
         return FastReply(line, True, [ToolActivity("fast-0", f"fast: {title}", "fast", "completed")],
                          f"[XENIO did this itself just now, without you: {title}]", ms)
+
+    async def _realtime(self, text: str, follow_up_only: bool = False) -> FastReply | None:
+        """A job on the screen, done by the real-time agent (app/realtime): it sees the screen continuously, acts as each
+        command is written, and takes corrections while it works. None: not a screen job, or it handed the job on (then
+        ``handoff`` says what it already did)."""
+        if sys.platform != "darwin" or getattr(self, "realtime_enabled", True) is False:
+            return None
+        from app import realtime
+
+        rt = realtime.runtime()
+        follow = rt.follow_up(text)
+        hands = (getattr(self, "hands", False) is True and not realtime.is_question(text)
+                 and not realtime.elsewhere(text))  # reminders, email, music...: XENIO's own tools stay faster
+        if follow is None and (follow_up_only or not (realtime.wants(text) or hands)):
+            return None
+        if rt.agent is None:
+            return None
+        self.handoff = ""
+        rt.bind(desktop=self.desktop, publish=lambda **facts: self.desktop.publish("acting", **facts))
+        task, kwargs = follow or (text, {})
+        shown, tool = self.progress, self.on_tool
+        live = {"n": 0, "open": None}  # each step shows in the chat as it happens: "Click Riya" ... done
+
+        def step(status: str, title: str = "") -> None:
+            if tool is None:
+                return
+            if live["open"] is not None and status != "in_progress":
+                tool(ToolActivity(live["open"][0], live["open"][1], "realtime", status))
+                live["open"] = None
+            if title:
+                if live["open"] is not None:
+                    tool(ToolActivity(live["open"][0], live["open"][1], "realtime", "completed"))
+                live["n"] += 1
+                live["open"] = (f"rt-{id(live)}-{live['n']}", title)
+                tool(ToolActivity(live["open"][0], title, "realtime", "in_progress"))
+
+        def on_event(kind: str, **data) -> None:
+            try:
+                if kind == "say" and data.get("text") and shown is not None:
+                    shown(str(data["text"]) + " ")
+                elif kind == "thinking":
+                    step("in_progress", "Looking at the screen")
+                elif kind == "action":
+                    step("in_progress", step_title(str(data.get("line") or ""), str(data.get("target") or "")))
+                elif kind == "acted":
+                    step("completed")
+                elif kind == "refused":
+                    step("failed")
+                elif kind == "paused":
+                    step("in_progress", "Paused while you use the mouse")
+                elif kind == "resumed":
+                    step("completed")
+                elif kind == "steer":
+                    step("in_progress", "Changing course")
+            except Exception:  # noqa: BLE001 - showing a step must never break the step
+                pass
+
+        rt.on_event = on_event
+        self.desktop.new_turn()  # a "Xenio stop" from an earlier request no longer applies
+        started = time.monotonic()
+        try:
+            result = await rt.run(task, **kwargs)
+        finally:
+            rt.on_event = None
+            step("completed")  # whatever was still showing as running has ended
+        if result is None:
+            return None
+        done = result.done_lines
+        from app.desktop import metrics
+
+        metrics.record("realtime", result.ms, getattr(self.desktop, "_data_dir", None), steps=len(done), turns=result.turns,
+                       status=result.status, first_action_ms=round(result.first_action_ms))
+        event(log, "FAST_PATH", steps=len(done), ok=result.status == "done", ms=int(result.ms), action="realtime",
+              status=result.status, turns=result.turns, first_action_ms=int(result.first_action_ms))
+        if result.status == "handoff" or (result.status == "failed" and not done):
+            event(log, "FAST_PATH_DEFERRED", reason=f"realtime: {result.status} {result.say[:60]}")
+            if done:
+                self.handoff = "[XENIO already did this much of the request itself just now: " + \
+                    "; ".join(done).replace("]", " ")[:400] + "]"
+            return None
+        title = "; ".join(line.split(" -> ")[0] for line in done)[:150] or "looked at the screen"
+        status = "completed" if result.status == "done" else "failed" if result.status in ("failed", "timeout") else "completed"
+        say = result.say or ("Done." if result.status == "done" else "I stopped.")
+        return FastReply(say, True, [ToolActivity("fast-0", f"fast: {title}", "fast", status)],
+                         f"[XENIO did this itself just now, on the screen: {title.replace(']', ' ')}; outcome: {result.status}]",
+                         int((time.monotonic() - started) * 1000))
 
     async def _quick_plan(self, text: str) -> FastReply | None:
         """A job on what is on the screen: the window as JSON, one plan from a fast model, run with no model turn between the steps (app/desktop/quickplan.py)."""
@@ -589,6 +706,7 @@ class FastPath:
     def _open(self, name: str, say: dict) -> _Step:
         from app.desktop.apps import launch_risk
 
+        name = _FILLER.sub("", name).strip() or name  # "YouTube now", "chrome please", "spotify for me bro"
         res = self.desktop.resolve_app(name)
         if res.matches and res.confidence >= APP_CONFIDENCE and not res.ambiguous:
             entry = res.best
@@ -727,3 +845,32 @@ def _fail(exc: Exception) -> dict:
 def _reason(exc: Exception) -> str:
     text = " ".join(str(exc).split()) or type(exc).__name__
     return text[:240]
+
+
+def step_title(line: str, target: str = "") -> str:
+    """A real-time step as the chat shows it: "Click Riya", "Type “hi”", "Press Return" (no colons: the chat reads
+    the text before one as a tool name)."""
+    import re as _re
+
+    verb = (line.split() or [""])[0].lower()
+    quoted = _re.search(r'"(.*)"', line)
+    words = (quoted.group(1) if quoted else "").replace("\\n", "").replace("\n", "").strip()
+    if len(words) > 32:
+        words = words[:31] + "…"
+    name = (target or "").strip()[:40]
+    if verb == "click" or verb == "double_click" or verb == "right_click":
+        title = f"Click {name}" if name else "Click"
+    elif verb == "type":
+        title = f"Type “{words}”" + (f" in {name}" if name else "")
+    elif verb in ("key", "hotkey", "press"):
+        title = "Press " + (line.split(maxsplit=1)[1] if len(line.split()) > 1 else "a key")
+    elif verb == "open":
+        title = f"Open {words or name}"
+    elif verb == "scroll":
+        title = "Scroll " + (line.split()[1] if len(line.split()) > 1 and not line.split()[1].startswith("#") else "")
+    elif verb == "wait":
+        title = "Wait for the page"
+    else:
+        title = (verb.capitalize() + " " + name).strip() or "Working"
+    return title.replace(":", " ").strip()
+

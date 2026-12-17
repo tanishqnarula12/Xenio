@@ -80,6 +80,28 @@ class NotificationCenter:
         for note_id in ids:
             self.store.execute("UPDATE notifications SET delivered = ? WHERE id = ? AND delivered IS NULL", (now_iso(), note_id))
 
+    def centre(self, limit: int = 40) -> dict:
+        """The notification centre: the latest ones not cleared away, newest first, and how many are unread."""
+        rows = self.store.query("SELECT * FROM notifications WHERE cleared IS NULL ORDER BY id DESC LIMIT ?", (limit,))
+        unread = self.store.query("SELECT COUNT(*) AS n FROM notifications WHERE cleared IS NULL AND read IS NULL")
+        return {"items": [{"id": r["id"], "title": r["title"], "message": r["message"], "priority": r["priority"],
+                           "source": r["source"], "created": r["created"], "action_required": bool(r["action_required"]),
+                           "read": r["read"] is not None} for r in rows],
+                "unread": unread[0]["n"] if unread else 0}
+
+    def mark_read(self, ids: list[int] | None = None) -> int:
+        """The ids given, or every unread one when none are given."""
+        if ids is None:
+            return self.store.execute("UPDATE notifications SET read = ? WHERE read IS NULL", (now_iso(),))[1]
+        return sum(self.store.execute("UPDATE notifications SET read = ? WHERE id = ? AND read IS NULL",
+                                      (now_iso(), int(i)))[1] for i in ids)
+
+    def clear_centre(self) -> int:
+        """Empty the centre: everything is marked read and taken off the list (Activity still has the history)."""
+        stamp = now_iso()
+        return self.store.execute("UPDATE notifications SET read = COALESCE(read, ?), cleared = ? WHERE cleared IS NULL",
+                                  (stamp, stamp))[1]
+
     def clear(self) -> int:
         _, count = self.store.execute("UPDATE notifications SET delivered = ? WHERE delivered IS NULL", (now_iso(),))
         return count

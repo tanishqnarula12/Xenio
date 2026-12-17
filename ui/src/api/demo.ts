@@ -246,10 +246,24 @@ export class DemoApi implements XenioApi {
   async overlayMetric() { return { ok: true }; }
   async voiceListen(): Promise<{ listening: boolean }> { throw new Error("the microphone is not available in demo mode"); }
   async voiceFinish() { return { finished: false }; }
+  async voiceHands(_on: boolean): Promise<{ hands: boolean }> { throw new Error("hands mode needs XENIO running on your Mac"); }
   async voiceLevel() { return { level: 0, phase: null }; }
   async brief(): Promise<import("./types").DailyBriefData> {
     throw new Error("the daily brief reads your real calendar, mail and coach: not available in demo mode");
   }
+  async notifications(): Promise<import("./types").NotificationCentre> {
+    return { items: this.demoNotes, unread: this.demoNotes.filter((n) => !n.read).length, available: true };
+  }
+  async notificationsOp(op: "read" | "clear", ids?: number[]): Promise<import("./types").NotificationCentre> {
+    if (op === "clear") this.demoNotes = [];
+    else this.demoNotes = this.demoNotes.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n));
+    return this.notifications();
+  }
+  private demoNotes: import("./types").NotificationItem[] = [
+    { id: 3, title: "Reminder", message: "Stand-up with the team in 10 minutes.", priority: "normal", source: "reminder", created: new Date(Date.now() - 10 * 60_000).toISOString(), action_required: false, read: false },
+    { id: 2, title: "Engineering", message: "The login fix is done and verified: 14 tests passed.", priority: "high", source: "engineering", created: new Date(Date.now() - 48 * 60_000).toISOString(), action_required: false, read: false },
+    { id: 1, title: "DSA", message: "Today's problem is ready: Two Sum.", priority: "normal", source: "reminder", created: new Date(Date.now() - 180 * 60_000).toISOString(), action_required: false, read: true },
+  ];
   async briefOp(): Promise<{ ok: boolean }> {
     throw new Error("the daily brief is not available in demo mode");
   }

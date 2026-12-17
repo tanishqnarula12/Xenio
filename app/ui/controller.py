@@ -43,13 +43,18 @@ SETTINGS_DEFAULTS = {"motion": "system", "speak_replies": True, "orb_detail": "a
                      "transcript_lines": 50, "wake_word": True, "desktop_notifications": True, "voice_approvals": True,
                      "orb_overlay": True, "orb_overlay_mode": "active", "summon_shortcut": "triple_space",
                      "summon_interval_ms": 450, "device_location": False, "orb_summon_mode": "choose",
-                     "activity_retention_days": 90, "text_size": "default"}
+                     "activity_retention_days": 90, "text_size": "default", "speak_notifications": True,
+                     "talk_back": False, "realtime_model": "deepseek-v4-1-flash"}
 SETTINGS_SCHEMA = {"motion": ("system", "full", "reduced"), "speak_replies": bool, "orb_detail": ("auto", "low", "high"),
                    "notifications": bool, "transcript_lines": int, "wake_word": bool, "desktop_notifications": bool,
                    "voice_approvals": bool, "orb_overlay": bool, "orb_overlay_mode": ("active", "always"),
                    "summon_shortcut": ("triple_space", "ctrl_option_space", "off"), "summon_interval_ms": int,
                    "device_location": bool, "orb_summon_mode": ("choose", "chat", "talk"),
-                   "activity_retention_days": (7, 30, 90, 365), "text_size": ("default", "large")}
+                   "activity_retention_days": (7, 30, 90, 365), "text_size": ("default", "large"),
+                   "speak_notifications": bool, "talk_back": bool,
+                   "realtime_model": ("auto", "llama-3-70b-instruct", "deepseek-v4-1-flash", "qwen2-5-vl-72b",
+                                      "mistral-small-24b")}
+NOTICE_WAIT = 600.0  # a notice XENIO could not say yet (busy talking with you) is tried again for up to 10 minutes
 INT_RANGES = {"transcript_lines": (10, 200), "summon_interval_ms": (200, 1000)}
 
 
@@ -114,6 +119,7 @@ class UiController:
         self.hermes_home = hermes_home or default_hermes_home()
         self.redact = Redactor([*settings.secret_values(), *secret_env_values()])
         self.loop: asyncio.AbstractEventLoop | None = None
+        self._notice_lock: asyncio.Lock | None = None
         self.conversation: list[dict] = []
         self._turn_task: asyncio.Task | None = None
         self._hands_task: asyncio.Task | None = None  # follows a running desktop tool
@@ -857,6 +863,8 @@ class UiController:
                                           "priority": "high" if important else "normal"})
         if important:
             self.desktop_notify(title, message, "Phantom Mode")
+            self.speak_notice(f"{title}: {message}")
+        self._keep_notice(title, message, "high" if important else "normal", "phantom")
 
     def phantom_answer(self, payload: dict) -> dict:
         """Go or Not now on Phantom Mode's 30-second card: the only way it starts."""
@@ -1163,6 +1171,15 @@ class UiController:
         if not setup.model:
             return ""
         return f"custom:nabh:{setup.model}" if setup.provider == "nabh" else f"{setup.provider or 'openrouter'}:{setup.model}"
+
+    def _lock_realtime(self, model: str) -> None:
+        """Hands / real-time mode keeps its own model (Settings), whatever the chat's model picker says."""
+        try:
+            from app import realtime
+
+            realtime.runtime().lock_model(model)
+        except Exception:  # noqa: BLE001 - no real-time agent here (tests, no key): nothing to lock
+            log.debug("real-time model not locked", exc_info=True)
 
     def models(self) -> dict:
         out = self.model_choice().catalog(self._config_model())
@@ -1708,6 +1725,12 @@ class UiController:
         working = self.phantom.session is not None and self.phantom.session.kind == "task"
 
         async def stop():
+            try:
+                from app import realtime
+
+                realtime.runtime().stop(why)
+            except Exception:  # noqa: BLE001
+                pass
             out = self.phantom.stop(why)
             if working and self.orchestrator.busy:
                 # measured 2026-11-21: Stop ended Phantom Mode, but the step it was on went on clicking in Safari
@@ -1733,6 +1756,11 @@ class UiController:
             self.gate.grant_task(f"{NAME}: {s.goal[:120]}", left)
         text = f"{NAME}: {s.goal}"
         try:
+            done_live = await self._phantom_realtime(s, phantom)
+            if done_live is True or s.status == "ended":
+                return
+            if done_live:  # it did part of it on the screen and handed the rest on
+                text = f"{NAME}: {s.goal}\n{done_live}"
             for step in range(1, PHANTOM_ROUNDS + 1):
                 if s.status == "ended" or time.monotonic() >= s.until:
                     break
@@ -1775,6 +1803,72 @@ class UiController:
         finally:
             if self.gate is not None and hasattr(self.gate, "end_task"):
                 self.gate.end_task("Phantom Mode ended")
+
+    async def _phantom_realtime(self, s, phantom):
+        """A Phantom Mode task on the real-time agent (app/realtime): it works on the screen continuously instead of one
+        main-model turn per step. True: finished (or ended); a note: what it did before handing the rest to the main
+        agent; None: not a screen job, or no agent here."""
+        import sys as _sys
+
+        from app import realtime
+
+        if _sys.platform != "darwin" or not realtime.wants(s.goal):
+            return None
+        rt = realtime.runtime()
+        if rt.agent is None:
+            return None
+        desktop = getattr(getattr(self.orchestrator, "fast", None), "desktop", None)
+        rt.bind(desktop=desktop, publish=(lambda **facts: desktop.publish("acting", **facts)) if desktop is not None else None)
+        aura = self.aura()
+
+        def on_event(kind: str, **data) -> None:
+            if kind == "action":
+                phantom.progress(f"{data.get('line', '')[:60]}")
+            elif kind == "paused":
+                phantom.progress("Paused while you use the mouse")
+            elif kind == "say" and data.get("text"):
+                phantom.progress(str(data["text"])[:80])
+
+        rt.on_event = on_event
+        task, kwargs, done = s.goal, {"max_turns": 40, "deadline_s": max(30.0, s.until - time.monotonic())}, []
+        seen_guidance = len(s.guidance)
+        try:
+            for _ in range(6):  # each round ends with done, a question, a yes to ask for, or a hand-off
+                aura.begin("Working")
+                result = await rt.run(task, **kwargs)
+                if result is None:
+                    return None
+                done = result.done_lines
+                if s.status == "ended":
+                    return True
+                if result.status == "done":
+                    s.summary = result.say[:200]
+                    phantom.progress(result.say[:80] or "Done", summary=result.say[:200])
+                    return True
+                if result.status in ("needs_yes", "ask", "stopped", "failed", "timeout"):
+                    if result.status in ("failed", "timeout") and not done:
+                        return None
+                    phantom.ask(result.say or "XENIO needs you to decide something to go on.")
+                    while s.status == "waiting_for_you" and len(s.guidance) == seen_guidance and time.monotonic() < s.until:
+                        await asyncio.sleep(0.3)
+                    if s.status == "ended" or len(s.guidance) == seen_guidance:
+                        return True
+                    said = s.guidance[-1]
+                    seen_guidance = len(s.guidance)
+                    follow = rt.follow_up(said)
+                    if follow is not None:
+                        task, extra = follow
+                        kwargs = {**kwargs, **extra}
+                    else:
+                        task = f"{s.goal} (the user then said: \"{said}\")"
+                        kwargs = {**kwargs, "prior": done}
+                    continue
+                if result.status == "handoff":
+                    note = "; ".join(done)[:600]
+                    return f"[Done on the screen already: {note}]" if note else None
+            return True
+        finally:
+            rt.on_event = None
 
     def set_paused(self, paused: bool) -> dict:
         self.state.paused = bool(paused)
@@ -1966,13 +2060,19 @@ class UiController:
             return b.brief(fresh=bool(payload.get("fresh")))
         if op == "settings":
             try:
-                b.set_settings({k: payload[k] for k in ("on", "time", "speak", "name") if k in payload})
+                b.set_settings({k: payload[k] for k in ("on", "time", "speak", "name", "on_open") if k in payload})
             except ValueError as exc:
                 raise UiError(str(exc), 422) from None
             return b.brief()
         if op == "seen":
             b.mark_seen()
             return {"ok": True}
+        if op == "opened":  # the page was opened: the first time after 6 AM, today's brief is read out without asking
+            if self.loop is None or not b.due_on_open():
+                return {"started": False}
+            b.mark_delivered()  # straight away: a reload a second later does not start it twice
+            asyncio.run_coroutine_threadsafe(self._deliver_brief(), self.loop)
+            return {"started": True}
         if op == "speak":
             if self.voice is None:
                 raise UiError("XENIO's voice is not running: the page reads it out instead", 409)
@@ -1987,15 +2087,22 @@ class UiController:
             try:
                 b = self.daily_brief
                 if await asyncio.to_thread(b.due):
-                    made = await asyncio.to_thread(b.brief, True)
                     b.mark_delivered()
-                    self.hub.publish("brief.ready", {"day": made["day"], "one_thing": made["one_thing"]["title"]})
-                    self.record_system("Your daily brief is ready", "info")
-                    if made["settings"]["speak"] and self.voice is not None:
-                        await self.voice.announce(made["spoken"])
+                    await self._deliver_brief()
             except Exception:  # noqa: BLE001 - the brief must never take XENIO down
                 log.warning("The daily brief check failed", exc_info=True)
             await asyncio.sleep(every)
+
+    async def _deliver_brief(self) -> None:
+        """Today's brief, made fresh: the page is told, and it is read out on XENIO's voice when that is on."""
+        try:
+            made = await asyncio.to_thread(self.daily_brief.brief, True)
+            self.hub.publish("brief.ready", {"day": made["day"], "one_thing": made["one_thing"]["title"]})
+            self.record_system("Your daily brief is ready", "info")
+            if made["settings"]["speak"] and self.voice is not None:
+                await self._say_when_free(made["spoken"])
+        except Exception:  # noqa: BLE001 - the brief must never take XENIO down
+            log.warning("The daily brief could not be delivered", exc_info=True)
 
     async def keep_backing_up(self, every: float = 1800.0) -> None:
         """The daily backup, checked every half hour while XENIO runs (nothing happens until it is set up)."""
@@ -2010,6 +2117,8 @@ class UiController:
 
     def attach_voice(self, engine) -> None:
         engine.wake_enabled = bool(self.ui_settings()["wake_word"])
+        engine.talk_back = bool(self.ui_settings()["talk_back"])  # off (default): replies shown, only questions said
+        self._lock_realtime(self.ui_settings()["realtime_model"])
         if self.voice_problem:
             self.record_system("Voice works again", "recovery")
         self.voice, self.voice_problem = engine, ""
@@ -2045,6 +2154,20 @@ class UiController:
         if self.run(listen(), timeout=5) == "busy":
             raise UiError("XENIO is still working on the last request: stop it or wait for the answer", 409)
         return {"listening": True}
+
+    def voice_hands(self, on: bool) -> dict:
+        """The chat's hands button: always listening, XENIO acts on the screen, short text replies, nothing said."""
+        engine = self._engine()
+        fast = getattr(self.orchestrator, "fast", None)
+        if fast is not None:
+            fast.hands = bool(on)  # every request (not a question) goes to the screen agent first
+        if on:
+            self._lock_realtime(self.ui_settings()["realtime_model"])
+
+        async def switch() -> dict:
+            return engine.set_hands(bool(on))
+
+        return self.run(switch(), timeout=5)
 
     def voice_finish(self) -> dict:
         engine = self._engine()
@@ -2085,6 +2208,8 @@ class UiController:
         words = to_speakable(text or "")
         if not words.strip():
             raise UiError("there is nothing to say", 422)
+        if self.voice is not None:  # the page is about to play this: XENIO stops talking first, never two voices at once
+            self.loop.call_soon_threadsafe(self.voice.hush)
         from app.voice.tts import TTSError
 
         try:
@@ -3359,6 +3484,10 @@ class UiController:
 
             threading.Thread(target=self.overlay.start if current["orb_overlay"] else self.overlay.stop,
                              name="xenio-orb-toggle", daemon=True).start()
+        if self.voice is not None:
+            self.voice.talk_back = bool(current["talk_back"])
+        if "realtime_model" in (payload or {}):
+            self._lock_realtime(current["realtime_model"])
         if self.voice is not None and self.voice.wake_enabled != current["wake_word"]:
             self.voice.wake_enabled = bool(current["wake_word"])
             self.hub.publish("voice.changed", self.voice_info())
@@ -3371,16 +3500,77 @@ class UiController:
         settings = self.ui_settings()
         for note in notes:
             message = self.redact(note.message)[:600]
-            self.hub.publish("notification", {"title": note.title, "message": message,
+            if note.id is None:  # made on the spot (the DSA coach's): kept so it is in the notification centre too
+                note.id = self._keep_notice(note.title, message, note.priority, note.source)
+            self.hub.publish("notification", {"id": note.id, "title": note.title, "message": message,
                                               "priority": note.priority, "source": note.source})
             reminder = note.source == "reminder"
             if settings["notifications"] or reminder or note.priority == "high":
                 self.desktop_notify(note.title, message, "Reminder" if reminder else "Scheduled check")
-            if self.voice is not None and self.loop is not None:
-                spoken = f"Reminder: {message}" if reminder else f"{note.title}: {message}"
-                asyncio.run_coroutine_threadsafe(self.voice.announce(spoken), self.loop)
+            self.speak_notice(f"Reminder: {message}" if reminder else f"{note.title}: {message}")
         if self.notifications is not None and notes:
             self.notifications.mark_delivered([n.id for n in notes if n.id is not None])
+
+    def _keep_notice(self, title: str, message: str, priority: str = "normal", source: str = "xenio") -> int | None:
+        """Stored for the notification centre; the id, or None when there is no centre."""
+        if self.notifications is None:
+            return None
+        try:
+            note = self.notifications.add(title, self.redact(message), priority=priority, source=source)
+            if note is not None and note.id is not None:
+                self.notifications.mark_delivered([note.id])  # it was shown as it was made
+                self.hub.publish("notifications.changed", {})
+            return note.id if note is not None else None
+        except Exception:  # noqa: BLE001 - a notice must never break what made it
+            log.debug("The notice could not be stored", exc_info=True)
+            return None
+
+    def speak_notice(self, text: str) -> None:
+        """Said on XENIO's own voice (any thread): a notification, reminder or schedule result. When XENIO is busy
+        talking with you it waits and tries again, instead of the words being lost."""
+        if self.voice is None or self.loop is None or not text.strip():
+            return
+        if not self.ui_settings().get("speak_notifications", True):
+            return
+        asyncio.run_coroutine_threadsafe(self._say_when_free(self.redact(text)), self.loop)
+
+    async def _say_when_free(self, text: str, wait: float = NOTICE_WAIT, every: float = 3.0) -> bool:
+        """One notice at a time, in order; each waits until XENIO is free (up to ``wait`` seconds)."""
+        if self.voice is None:
+            return False
+        if self._notice_lock is None:
+            self._notice_lock = asyncio.Lock()
+        async with self._notice_lock:
+            deadline = time.monotonic() + wait
+            while True:
+                try:
+                    if await self.voice.announce(text):
+                        return True
+                except Exception:  # noqa: BLE001 - a voice hiccup must not stop the queue
+                    log.debug("A notice could not be said", exc_info=True)
+                    return False
+                if time.monotonic() >= deadline:
+                    log.info("A notice was not said: XENIO stayed busy")
+                    return False
+                await asyncio.sleep(every)
+
+    def notifications_op(self, op: str, payload: dict) -> dict:
+        """The notification centre: list, read (ids, or all), clear."""
+        if self.notifications is None:
+            return {"items": [], "unread": 0, "available": False}
+        if op == "read":
+            ids = payload.get("ids")
+            self.notifications.mark_read([int(i) for i in ids if isinstance(i, int)] if isinstance(ids, list) else None)
+            self.hub.publish("notifications.changed", {})
+        elif op == "clear":
+            self.notifications.clear_centre()
+            self.hub.publish("notifications.changed", {})
+        elif op not in ("", "list"):
+            raise UiError(f"unknown notifications action: {op}", 400)
+        out = self.notifications.centre()
+        for item in out["items"]:
+            item["title"], item["message"] = self.redact(item["title"]), self.redact(item["message"])[:600]
+        return {**out, "available": True}
 
     def desktop_notify(self, title: str, message: str, subtitle: str = "") -> None:
         """A macOS notification (in the background: never delays XENIO), when the user has them switched on."""

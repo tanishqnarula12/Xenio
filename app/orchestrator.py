@@ -266,6 +266,15 @@ class Orchestrator:
         text = text.strip()
         if not text:
             return XenioResponse("", ok=False, error="empty_input")
+        if fast and self.fast is not None:
+            # the real-time agent is at work on the screen: what the user says now steers it (or stops it) at once,
+            # instead of waiting behind it
+            from app import realtime
+
+            rt = realtime.runtime()
+            if rt.running and rt.steer(text):
+                stopping = not rt.running or bool(getattr(rt.agent, "_stopped", False))
+                return XenioResponse("Stopping." if stopping else "Got it.", ok=True)
         key, command_id = " ".join(text.casefold().split()), uuid.uuid4().hex[:12]
         if key in self._in_flight:
             event(log, "DUPLICATE_COMMAND_SUPPRESSED", logging.WARNING, command_id=command_id,
@@ -299,6 +308,7 @@ class Orchestrator:
                     if on_chunk is not None:
                         on_chunk(fast.text)
                     self._remember(text, fast.text, taught=False)
+                    _note_realtime(text, fast.text)
                     # a failed step is a normal reply ("That didn't work: ..."), marked [FAILED] in the action list
                     return XenioResponse(fast.text, ok=True, tool_calls=fast.actions, attachments=list(fast.attachments))
                 handoff = getattr(self.fast, "handoff", "")
@@ -374,6 +384,12 @@ class Orchestrator:
             self.tutor.stop()
         """Stop the Hermes turn in progress, if any (barge-in, Ctrl+C, the UI's stop) - and XENIO's hands with it:
         Hermes abandons a running tool call on a stop, but the thread typing it would go on."""
+        try:
+            from app import realtime
+
+            realtime.runtime().stop("you stopped it")
+        except Exception:  # noqa: BLE001
+            pass
         if self.busy:
             if self.stop_dir is not None:
                 from app.desktop.stop import request_stop
@@ -461,3 +477,17 @@ class Orchestrator:
         elif decision.reason == "user approved":
             self._approved.append(request.description)
         return decision.approved
+
+
+def _note_realtime(asked: str, outcome: str) -> None:
+    """The real-time agent hears what was just done ("Open Instagram" -> then "now open chat" means Instagram's)."""
+    import sys
+
+    if sys.platform != "darwin":
+        return
+    try:
+        from app import realtime
+
+        realtime.runtime().note(asked, outcome)
+    except Exception:  # noqa: BLE001
+        pass

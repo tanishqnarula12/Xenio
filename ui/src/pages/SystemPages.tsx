@@ -7,6 +7,14 @@ import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { BackupSection } from "./Backup";
 
+const REALTIME_MODELS = [
+  ["deepseek-v4-1-flash", "DeepSeek V4.1 Flash (recommended: fastest and most accurate in tests)"],
+  ["llama-3-70b-instruct", "Llama 3 70B"],
+  ["qwen2-5-vl-72b", "Qwen 2.5 VL 72B: reads screenshots"],
+  ["mistral-small-24b", "Mistral Small 24B"],
+  ["auto", "Auto: race two models each step"],
+] as const;
+
 const INTEGRATIONS: { name: string; checks: string[]; what: string; needs: string }[] = [
   { name: "Hermes Agent", checks: ["Hermes", "Model"], what: "XENIO's reasoning engine and its model", needs: "Hermes installed; a model provider" },
   { name: "Safety guard", checks: ["Safety"], what: "Checks every tool call against XENIO's rules", needs: "python -m app.main --install-guard" },
@@ -291,7 +299,17 @@ export function SettingsPage() {
           onChange={(e) => void save({ voice_approvals: e.target.checked })} /> Ask approvals out loud too (answer "yes", "no" or "yes to all")</label>
         <label className="choice"><input type="checkbox" checked={settings.speak_replies} disabled={!tts}
           onChange={(e) => void save({ speak_replies: e.target.checked })} /> Speak every reply aloud {!tts && <span className="meta">(speech output is not set up)</span>}</label>
-        <p className="meta">Replies to what you say are always spoken when speech output works; this adds typed requests.</p>
+        <label className="choice"><input type="checkbox" checked={settings.talk_back ?? false} disabled={!tts}
+          onChange={(e) => void save({ talk_back: e.target.checked })} /> Talk back: speak replies to what you say</label>
+        <p className="meta">Off, XENIO works quietly: short replies show in the chat and the orb, and only a question it must ask you is said. Say “talk back on” or “talk back off” any time.</p>
+      </Section>
+      <Section title="Real-time model" id="set-realtime">
+        <label className="choice" htmlFor="realtime-model">Reflex (real-time, on your screen) always uses</label>
+        <select id="realtime-model" value={settings.realtime_model ?? "deepseek-v4-1-flash"}
+          onChange={(e) => void save({ realtime_model: e.target.value })}>
+          {REALTIME_MODELS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <p className="meta">Locked for this mode only: the chat’s model picker doesn’t change it. Another model is used only if this one fails outright.</p>
       </Section>
       <BackupSection />
       <Section title="Text size" id="set-text">
@@ -316,6 +334,8 @@ export function SettingsPage() {
         <label className="choice"><input type="checkbox" checked={settings.notifications} onChange={(e) => void save({ notifications: e.target.checked })} /> Show milestones and scheduled-check results as they arrive</label>
         <label className="choice"><input type="checkbox" checked={settings.desktop_notifications ?? true}
           onChange={(e) => void save({ desktop_notifications: e.target.checked })} /> Also as Mac notifications (reminders, approvals, the engineering team)</label>
+        <label className="choice"><input type="checkbox" checked={settings.speak_notifications ?? true}
+          onChange={(e) => void save({ speak_notifications: e.target.checked })} /> Say them out loud on XENIO's voice (reminders, schedules, the team, Phantom Mode)</label>
         <p className="meta">Mac notifications come from "Script Editor". If none appear, allow them in System Settings &gt; Notifications &gt; Script Editor.</p>
       </Section>
       <OrbSettings settings={settings} save={save} />

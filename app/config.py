@@ -169,11 +169,11 @@ class VoiceSettings:
     brief_replies: bool  # ask Hermes for short, speakable answers in voice mode
     # Real-time voice (all on by default; each can be switched off in .env)
     vad: bool = True  # Silero voice-activity detection for endpointing (else loudness)
-    vad_silence_seconds: float = 0.55  # silence that ends a finished-sounding turn when the VAD is used
+    vad_silence_seconds: float = 0.8  # silence that ends a finished-sounding turn (2026-12-17: 0.55 cut people off mid-sentence)
     stream_replies: bool = True  # speak each sentence as soon as Hermes has written it
     acknowledge: bool = True  # short "One moment." / "Checking your calendar." while Hermes works
     ack_delay_seconds: float = 0.3  # say the acknowledgment if no answer has started by then
-    stt_hedge_seconds: float = 3.0  # send a second STT request if the first is slower than this (0 = off)
+    stt_hedge_seconds: float = 1.5  # send a second STT request if the first is slower than this (0 = off); usual 0.8-1.4 s
     stt_engine: str = "cloud"  # cloud = nabh Whisper | local = on-device Moonshine (cloud as fallback)
     early_transcribe: bool = True  # transcribe at the first pause; end the turn when the sentence is finished
     turn_patience_seconds: float = 2.0  # silence that ends a turn whose last words sound unfinished
@@ -417,11 +417,11 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
         talk_over=r.bool("XENIO_TALK_OVER", True),
         brief_replies=r.bool("XENIO_VOICE_BRIEF", True),
         vad=r.bool("XENIO_VAD", True),
-        vad_silence_seconds=r.float("XENIO_VAD_SILENCE_SECONDS", 0.55, minimum=0.25, maximum=3.0),
+        vad_silence_seconds=r.float("XENIO_VAD_SILENCE_SECONDS", 0.8, minimum=0.25, maximum=3.0),
         stream_replies=r.bool("XENIO_STREAM_REPLIES", True),
         acknowledge=r.bool("XENIO_ACKNOWLEDGE", True),
         ack_delay_seconds=r.float("XENIO_ACK_DELAY_SECONDS", 0.3, minimum=0.0, maximum=10.0),
-        stt_hedge_seconds=r.float("XENIO_STT_HEDGE_SECONDS", 3.0, minimum=0.0, maximum=30.0),
+        stt_hedge_seconds=r.float("XENIO_STT_HEDGE_SECONDS", 1.5, minimum=0.0, maximum=30.0),
         stt_engine=_choice(r.str("XENIO_STT_ENGINE", "cloud").lower(), ("local", "cloud"), "XENIO_STT_ENGINE"),
         early_transcribe=r.bool("XENIO_EARLY_TRANSCRIBE", True),
         turn_patience_seconds=r.float("XENIO_TURN_PATIENCE_SECONDS", 2.0, minimum=0.5, maximum=5.0),

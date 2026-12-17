@@ -21,7 +21,8 @@ from app.integrations.base import IntegrationError, clip
 
 SOURCE_TIMEOUT = 12.0  # one slow source is reported as slow; the rest of the brief still arrives
 FRESH_FOR = 600.0  # a brief opened again within 10 minutes is the same brief (Refresh makes a new one)
-DEFAULTS = {"on": True, "time": "08:00", "speak": True, "name": ""}
+DEFAULTS = {"on": True, "time": "08:00", "speak": True, "name": "", "on_open": True}
+DAY_STARTS = 6  # "the first time I open XENIO today" counts from 6 AM: opening it at 1 AM is still last night
 LATEST_HOUR = 14  # XENIO started after 2 PM: no "morning" brief is pushed (it still opens on request)
 SOON_MIN = 90  # a meeting within this many minutes becomes the one thing
 
@@ -249,6 +250,8 @@ class DailyBrief:
             out["on"] = saved["on"]
         if isinstance(saved.get("speak"), bool):
             out["speak"] = saved["speak"]
+        if isinstance(saved.get("on_open"), bool):
+            out["on_open"] = saved["on_open"]
         if isinstance(saved.get("time"), str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", saved["time"]):
             out["time"] = saved["time"]
         if isinstance(saved.get("name"), str):
@@ -262,6 +265,8 @@ class DailyBrief:
             current["on"] = bool(change["on"])
         if "speak" in change:
             current["speak"] = bool(change["speak"])
+        if "on_open" in change:
+            current["on_open"] = bool(change["on_open"])
         if "time" in change:
             t = str(change["time"])
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t):
@@ -307,6 +312,14 @@ class DailyBrief:
         if (now.hour, now.minute) < (h, m) or now.hour >= max(LATEST_HOUR, h + 1):
             return False
         return self._state().get("delivered") != now.strftime("%Y-%m-%d")
+
+    def due_on_open(self) -> bool:
+        """XENIO was opened: the first time today after 6 AM, and the brief has not been delivered yet today."""
+        s = self.settings()
+        if not (s["on"] and s["on_open"]):
+            return False
+        now = self.now()
+        return now.hour >= DAY_STARTS and self._state().get("delivered") != now.strftime("%Y-%m-%d")
 
     def mark_delivered(self) -> None:
         state = self._state()

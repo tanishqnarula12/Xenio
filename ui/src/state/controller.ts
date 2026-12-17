@@ -41,6 +41,7 @@ export class AppController {
     } catch {
       /* defaults stay; the Settings page shows the error */
     }
+    if (!this.silent) void this.api.briefOp("opened").catch(() => undefined); // first open after 6 AM: XENIO reads the brief
   }
 
   dispose(): void {
@@ -186,6 +187,17 @@ export class AppController {
 
   cancelListening(): void {
     this.recording?.cancel();
+  }
+
+  /** The hands button (Skydive-style): XENIO listens all the time and does what it hears on the Mac, in text. */
+  async toggleHands(): Promise<void> {
+    const on = !this.store.get().assistant?.hands;
+    this.store.set({ voiceError: null });
+    try {
+      await this.api.voiceHands(on);
+    } catch (error) {
+      this.voiceFailed(error);
+    }
   }
 
   private async engineListen(): Promise<void> {

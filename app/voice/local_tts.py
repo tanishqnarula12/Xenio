@@ -18,6 +18,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -37,6 +38,23 @@ VOICES = ("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_n
           "jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia "
           "zm_yunyang em_santa").split()
 _LATIN_ONLY = re.compile(r"^[\x00-\x7F -ɏ‐-›€]*$")  # English and Latin text, punctuation, quotes, dashes
+# 2026-12-16 ("still the old voice playing"): one ₹ or emoji sent a whole English sentence to the remote voice. Symbols are now
+# said or dropped here; only letters of another script (Hindi, Chinese...) still go to the remote voice.
+_SAID = {"₹": " rupees ", "£": " pounds ", "¥": " yen ", "°": " degrees ", "×": " times ", "→": ", ", "←": ", ", "•": ", ", "·": ", ", "…": "..."}
+
+
+def cleaned(text: str) -> str:
+    """The text with symbols said in words or dropped (emoji, pictographs, arrows): what Kokoro reads."""
+    out = []
+    for ch in text or "":
+        if ch in _SAID:
+            out.append(_SAID[ch])
+        elif _LATIN_ONLY.match(ch) or unicodedata.category(ch)[0] in "LMN":  # letters of another script stay, so they are routed away
+            out.append(ch)
+        elif unicodedata.category(ch) == "Zs":
+            out.append(" ")
+        # anything else (emoji, symbols, marks) is not read aloud
+    return re.sub(r"\s+([,.!?])", r"\1", re.sub(r"[ \t]{2,}", " ", "".join(out))).strip()
 THREADS = 4  # measured: 2x real time from 4 threads up; more only takes cores from the rest of XENIO
 
 
@@ -67,7 +85,7 @@ class LocalKokoroTTS(TTSProvider):
         self._lock = threading.Lock()
 
     def can_speak(self, text: str) -> bool:
-        return bool(_LATIN_ONLY.match(text or ""))
+        return bool(_LATIN_ONLY.match(cleaned(text)))
 
     def _load(self):
         if self._engine is None:
@@ -92,7 +110,7 @@ class LocalKokoroTTS(TTSProvider):
         return (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16), int(audio.sample_rate)
 
     async def _pcm(self, text: str) -> tuple[np.ndarray, int]:
-        text = text.strip()
+        text = cleaned(text)
         if not text:
             raise TTSError("Nothing to synthesize")
         started = time.monotonic()

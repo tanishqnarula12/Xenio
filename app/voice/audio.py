@@ -309,6 +309,11 @@ class UtteranceRecorder:
         """End the utterance now (the turn-taking logic decided the user has finished)."""
         self.done = True
 
+    def cancel(self) -> None:
+        """End it with nothing to hand on (hands mode switched off mid-sentence: what was half said is dropped)."""
+        self.started = False
+        self.done = True
+
     def seed(self, frames: list[np.ndarray]) -> None:
         """Audio heard just before recording started (words said while the wake word was still
         being recognised); kept as pre-roll so the first word is not clipped."""

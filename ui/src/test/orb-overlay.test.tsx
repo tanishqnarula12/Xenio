@@ -110,12 +110,13 @@ describe("the floating orb", () => {
     expect(glass()).toMatchObject({ instant: true });  // the glass moves with the narrower window, in the same frame
   });
 
-  it("asks Chat or Voice when summoned: Voice listens", async () => {
+  it("a click on the orb itself is voice: it listens", async () => {
     const api = new FakeApi();
     api.snap = engineSnap();
     await renderOrb(api);
     act(() => window.xenioNative!.receive({ type: "summon", via: "hotkey", at: Date.now() }));
-    await userEvent.click(await screen.findByRole("button", { name: "Voice" }));
+    await screen.findByRole("button", { name: "Chat" });
+    await userEvent.click(screen.getByTitle(/Click to talk/));
     expect(api.voiceListen).toHaveBeenCalled();
   });
 
@@ -155,6 +156,15 @@ describe("the floating orb", () => {
     await renderOrb(api);
     await userEvent.click(await screen.findByRole("button", { name: "Allow for this task" }));
     expect(api.decide).toHaveBeenCalledWith("abc123", "approve_task");
+  });
+
+  it("asks inside the glass orb, never the old dark panel", async () => {
+    const api = new FakeApi();
+    api.snap = engineSnap({ approvals: [approval({ id: "q1", description: "click Delete chat" })] });
+    await renderOrb(api);
+    const asked = await screen.findByText(/XENIO wants to click Delete chat/);
+    expect(asked.closest(".pet__ask")).not.toBeNull();
+    expect(asked.closest(".pet")).not.toBeNull();
   });
 
   it("relays the helper's status and the Mac's location to XENIO", async () => {
@@ -297,16 +307,17 @@ describe("the floating orb", () => {
     await waitFor(() => expect([...posted].reverse().find((m) => m.type === "size" || m.type === "show")).toMatchObject({ width: 340 }));
   });
 
-  it("the deck's Meeting button asks once, then starts the notes", async () => {
+  it("the deck is Chat, Hands and Music: voice is a click on the orb, hiding a two-finger click", async () => {
     const api = new FakeApi();
     api.snap = engineSnap();
     await renderOrb(api);
     act(() => window.xenioNative!.receive({ type: "summon", via: "triple_space", at: Date.now() }));
-    await userEvent.click(await screen.findByRole("button", { name: "Meeting notes" }));
-    expect(await screen.findByText("Told everyone?")).toBeInTheDocument();
-    expect(api.meetingCapture).not.toHaveBeenCalled();  // not until the second tap
-    await userEvent.click(screen.getByRole("button", { name: "Start meeting notes" }));
-    expect(api.meetingCapture).toHaveBeenCalledWith("start", { mic: true });
+    const deck = await screen.findByRole("group", { name: "Talk to XENIO" });
+    expect([...deck.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual(["Chat", "Reflex", "Music mode"]);
+    await userEvent.click(screen.getByRole("button", { name: "Reflex" }));
+    expect(api.voiceHands).toHaveBeenCalledWith(true);
+    fireEvent.contextMenu(screen.getByTitle(/two-finger click to hide/));
+    await waitFor(() => expect(last("hide")).toBeTruthy());
   });
 
   it("floats as a pet: real glass behind a deck that shows only on hover, a handle otherwise, and it stays until hidden", async () => {
@@ -320,10 +331,10 @@ describe("the floating orb", () => {
     const shape = () => (last("glass") as { shapes: { w: number; h: number }[] }).shapes[0];
     expect(shape()).toMatchObject({ w: 40, h: 6 });  // a glass handle: the deck waits for the pointer
     act(() => window.xenioNative!.receive({ type: "hover", on: true }));
-    await waitFor(() => expect(shape()!.w).toBe(228));
+    await waitFor(() => expect(shape()!.w).toBe(140));
     act(() => window.xenioNative!.receive({ type: "hover", on: false }));
     act(() => { vi.advanceTimersByTime(120); });
-    expect(shape()!.w).toBe(228);  // passing over the orb does not flicker the deck: it waits a moment
+    expect(shape()!.w).toBe(140);  // passing over the orb does not flicker the deck: it waits a moment
     act(() => window.xenioNative!.receive({ type: "hover", on: true }));  // and coming back keeps it open
     act(() => window.xenioNative!.receive({ type: "hover", on: false }));
     act(() => { vi.advanceTimersByTime(300); });
@@ -332,7 +343,7 @@ describe("the floating orb", () => {
     const before = posted.length;
     act(() => { vi.advanceTimersByTime(60_000); });  // a minute later it is still there: only you hide it
     expect(posted.slice(before).some((m) => m.type === "hide")).toBe(false);
-    await userEvent.click(screen.getByRole("button", { name: "Hide the orb" }));
+    fireEvent.contextMenu(screen.getByTitle(/two-finger click to hide/));
     await waitFor(() => expect(last("hide")).toBeTruthy());
     vi.useRealTimers();
   });
@@ -342,7 +353,7 @@ describe("the floating orb", () => {
     await renderOrb(api);
     act(() => window.xenioNative!.receive({ type: "app", away: true }));
     await waitFor(() => expect(last("show")).toMatchObject({ width: 232, height: 222 }));
-    await userEvent.click(screen.getByRole("button", { name: "Hide the orb" }));
+    fireEvent.contextMenu(screen.getByTitle(/two-finger click to hide/));
     await waitFor(() => expect(last("hide")).toBeTruthy());
     act(() => window.xenioNative!.receive({ type: "app", away: false }));
     act(() => window.xenioNative!.receive({ type: "app", away: true }));
@@ -361,12 +372,30 @@ describe("the floating orb", () => {
     act(() => window.xenioNative!.receive({ type: "music", on: true }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Music mode" })).toHaveAttribute("aria-pressed", "true"));
     expect(() => act(() => window.xenioNative!.receive({ type: "musicLevel", level: 0.7, bass: 0.9, beat: true }))).not.toThrow();
-    await userEvent.click(screen.getByRole("button", { name: "Hide the orb" }));
+    fireEvent.contextMenu(screen.getByTitle(/two-finger click to hide/));
     expect(last("music")).toEqual({ type: "music", on: false });  // hidden: nothing to listen for
     act(() => window.xenioNative!.receive({ type: "music", on: false, error: "The user declined TCCs for application, window, display capture" }));
     const notice = store.get().notices.at(-1);
     expect(notice?.title).toBe("Music mode is off");
     expect(notice?.message).toMatch(/Screen & System Audio Recording/);  // which setting, in plain words
+  });
+
+  it("hands mode shows only a small Listening pill (no wide glass bar) with the words heard", async () => {
+    const api = new FakeApi();
+    api.snap = engineSnap();
+    await renderOrb(api);
+    act(() => window.xenioNative!.receive({ type: "summon", via: "triple_space", at: Date.now() }));
+    await screen.findByRole("button", { name: "Chat" });
+    act(() => api.emit("assistant.state", assistant({ voice: "listening", hands: true, heard: "open messages" }) as unknown as Record<string, unknown>));
+    expect(await screen.findByText("Listening")).toBeInTheDocument();
+    expect(screen.getByText("open messages")).toBeInTheDocument();
+    await waitFor(() => {
+      const shapes = (last("glass") as { shapes: { w: number; h: number }[] }).shapes;
+      expect(shapes).toHaveLength(1);
+      expect(shapes[0]!.w).not.toBe(140);  // the pill's own size, never the deck's bar
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Turn Reflex off" }));
+    expect(api.voiceHands).toHaveBeenCalledWith(false);
   });
 
   it("passes the drag on to the orb, so its particles can trail it", async () => {

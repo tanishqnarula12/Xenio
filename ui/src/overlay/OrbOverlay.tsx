@@ -5,7 +5,8 @@
 // the orb's chat button) and can open Mission Control from the chat. It never plays audio itself: XENIO's talk engine
 // speaks through the Mac's speaker.
 
-import { ArrowUp, AudioLines, EyeOff, FileText, MessageSquare, Mic, MicOff, Music2, Pause, Play, Plus, SquarePen, Square, Video, X } from "lucide-react";
+import { friendlyTool } from "../orb/machine";
+import { ArrowUp, FileText, MessageSquare, Mic, MicOff, MousePointer2, Music2, Pause, Play, Plus, SquarePen, Square, Video, X } from "lucide-react";
 import { PhantomBanner, usePhantomShowing } from "../components/Phantom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Approval } from "../api/types";
@@ -49,6 +50,8 @@ const PET_H = 222;
 const PET_ORB = 232; // the drawing: the sphere fills 72% of it, the rest is room for its particles to stream out
 const SPHERE = 0.72;
 const DECK_OPEN = { w: 228, h: 48, r: 24 };
+// the deck: Chat, Hands, Music (+ the live meeting's notes). Voice is a click on the orb, hiding a two-finger click on it
+const deckWidth = (buttons: number) => 12 + buttons * 40 + (buttons - 1) * 4;
 const DECK_SHUT = { w: 40, h: 6, r: 3 };
 const DECK_TOP = 166; // right under the sphere, as close as the owl's
 const COMPOSE_W = 340; // the glass chat pill under the orb
@@ -163,7 +166,11 @@ export function OrbOverlay() {
   const phantomOn = usePhantomShowing();  // Phantom Mode's offer, or it at work: the orb stays to show it, and its Stop
   // a meeting being captured: the orb stays up with the REC badge and its controls, the whole time (never hidden)
   const meeting = useAppState((s) => s.assistant?.meeting ?? null);
+  const handsOn = assistant?.hands === true;  // hands mode: the floating orb is always there, in glass, never the dark card
   const meetingLive = !!meeting && ["starting", "capturing", "paused", "reconnecting"].includes(meeting.state);
+  const hands = handsOn;  // hands mode: always listening, the screen agent acts, short text replies
+  useEffect(() => { if (handsOn) setPetHidden(false); }, [handsOn]);  // turning hands on brings a hidden orb back
+  const deckSize = { w: deckWidth(meetingLive ? 4 : 3) };
   const [askMeeting, setAskMeeting] = useState(false);  // "Start meeting notes?": one more tap, after telling everyone
   const recRef = useRef<HTMLDivElement>(null);
   const captionsRef = useRef<HTMLDivElement>(null);
@@ -184,14 +191,16 @@ export function OrbOverlay() {
     const who = phantomOffer.kind === "chat" ? `chat with ${phantomOffer.who || "this chat"} on ${phantomOffer.where}` : "work on its own";
     post({ type: "phantomOffer", id: phantomOffer.id, text: `Phantom Mode? ${who}`, seconds: Math.max(0, phantomOffer.expires_at - Date.now() / 1000) });
   }, [phantomOffer?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const visible = active || mode === "always" || (away && !petHidden) || phantomOn || meetingLive;
+  const visible = active || mode === "always" || (away && !petHidden) || phantomOn || meetingLive || handsOn;
   // the orb on its own: summoned, or resting when it is always shown. While XENIO works it is the card with the caption
   // the orb on its own: summoned; or XENIO's window is minimized, closed or hidden (then it stays, in its current phase,
   // until hidden); or resting when it is always shown. A question waiting for a yes needs the card and its buttons
   // and once the orb floats, it stays the orb while XENIO listens, works and answers: the words build up in one thread
   // under it instead of a new card each time (and no second orb has to start up, which was a visible hitch)
   const wasPet = useRef(false);
-  const pet = !chatting && approvals.length === 0 && (choosing || (away && !petHidden) || (visible && (!active || wasPet.current)));
+  // a question waiting for a yes is asked inside the glass orb too (2026-12-18: it brought back the old dark panel)
+  const pet = !chatting && (handsOn || approvals.length > 0 || choosing || (away && !petHidden) || (visible && (!active || wasPet.current)));
+  const asking = pet && approvals.length > 0;
   wasPet.current = pet;
   const deckOpen = hovered;  // the deck is there only while the pointer is
   const [composing, setComposing] = useState(false);  // the glass chat pill under the orb
@@ -221,6 +230,8 @@ export function OrbOverlay() {
   const pillRef = useRef<HTMLFormElement>(null);
   const previewRef = useRef<HTMLButtonElement>(null);
   const phaseRef = useRef<HTMLSpanElement>(null);
+  const handsPillRef = useRef<HTMLSpanElement>(null);
+  const askRef = useRef<HTMLDivElement>(null);
   const glassSent = useRef("");
   const sizeSent = useRef("");
   const working = Boolean(assistant?.turn) || Boolean(assistant?.voice) || Boolean(streaming);
@@ -271,15 +282,16 @@ export function OrbOverlay() {
       sizeSent.current = "";
       return;
     }
-    const width = chatting ? chatSize.w : pet && (composing || talking || showPhantom || showCaptions) ? COMPOSE_W : pet ? PET_W : choosing ? CHOICE_WIDTH : active ? WIDTH : COLLAPSED;
-    const height = chatting ? chatSize.h : pet && (composing || talking || showPhantom || showCaptions) ? Math.ceil(box.current?.scrollHeight ?? PET_H) : pet ? PET_H
+    const width = chatting ? chatSize.w : pet && (composing || talking || showPhantom || showCaptions || hands || asking) ? COMPOSE_W : pet ? PET_W : choosing ? CHOICE_WIDTH : active ? WIDTH : COLLAPSED;
+    const height = chatting ? chatSize.h : pet && (composing || talking || showPhantom || showCaptions || hands || asking) ? Math.ceil(box.current?.scrollHeight ?? PET_H) : pet ? PET_H
       : active ? Math.max(COLLAPSED, Math.ceil(box.current?.scrollHeight ?? COLLAPSED)) : COLLAPSED;
     if (pet && lastWidth.current && width !== lastWidth.current) widthJumped.current = true;
     lastWidth.current = width;
-    const sizeKey = `${width}x${height}:${pet}`;  // emptied on hide, so the next show is always sent
+    const keep = Boolean(handsOn || asking);  // hands mode or a question: shown even over XENIO's own window
+    const sizeKey = `${width}x${height}:${pet}:${keep}`;  // emptied on hide, so the next show is always sent
     if (sizeKey !== sizeSent.current) {  // every streamed word renders the page; the window only moves when its size does
       sizeSent.current = sizeKey;
-      post({ type: shownAt.current ? "size" : "show", width, height, ...(pet ? { anchor: "top-center" as const } : {}) });
+      post({ type: shownAt.current ? "size" : "show", width, height, keep, ...(pet ? { anchor: "top-center" as const } : {}) });
     }
     if (!shownAt.current) {
       shownAt.current = Date.now();
@@ -316,9 +328,11 @@ export function OrbOverlay() {
     const shapes: Shape[] = [];
     const of = (el: HTMLElement | null, r: number) => { if (el) shapes.push({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight, r }); };
     if (composing && entering) {  // the glass starts as the deck, where it was on screen
-      shapes.push({ x: (COMPOSE_W - DECK_OPEN.w) / 2, y: DECK_TOP, w: DECK_OPEN.w, h: DECK_OPEN.h, r: DECK_OPEN.r });
+      shapes.push({ x: (COMPOSE_W - deckSize.w) / 2, y: DECK_TOP, w: deckSize.w, h: DECK_OPEN.h, r: DECK_OPEN.r });
     } else if (composing && leaving) {  // and ends as the handle
       shapes.push({ x: (COMPOSE_W - DECK_SHUT.w) / 2, y: DECK_TOP + (DECK_OPEN.h - DECK_SHUT.h) / 2, w: DECK_SHUT.w, h: DECK_SHUT.h, r: DECK_SHUT.r });
+    } else if (asking) {
+      of(askRef.current, 18);
     } else if (composing) {
       of(pillRef.current, 26);  // first: the deck's glass becomes the pill, the preview's fades in
       of(previewRef.current, 18);
@@ -330,8 +344,14 @@ export function OrbOverlay() {
       of(captionsRef.current, 18);
     } else if (talking) {
       of(previewRef.current, 18);
+    } else if (hands) {  // only the small "Listening ■" pill is glass (2026-12-17: a wide bar behind it looked broken)
+      const pill = handsPillRef.current, root = box.current;
+      if (pill && root) {
+        const a = pill.getBoundingClientRect(), b = root.getBoundingClientRect();
+        shapes.push({ x: Math.round(a.left - b.left), y: Math.round(a.top - b.top), w: Math.round(a.width), h: Math.round(a.height), r: Math.round(a.height / 2) });
+      }
     } else if (deckOpen) {
-      shapes.push({ x: (PET_W - DECK_OPEN.w) / 2, y: DECK_TOP, w: DECK_OPEN.w, h: DECK_OPEN.h, r: DECK_OPEN.r });
+      shapes.push({ x: (PET_W - deckSize.w) / 2, y: DECK_TOP, w: deckSize.w, h: DECK_OPEN.h, r: DECK_OPEN.r });
       of(recRef.current, 15);
     } else if (working && phaseRef.current) {
       const w = phaseRef.current.offsetWidth + 26;
@@ -473,13 +493,16 @@ export function OrbOverlay() {
   }, [settings]);
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;  // a two-finger click is not a drag (it hides the orb: onContextMenu)
     press.current = { x: e.screenX, y: e.screenY };
     post({ type: "dragStart" });
   };
   const onUp = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     const start = press.current;
     press.current = null;
     if (start && Math.hypot(e.screenX - start.x, e.screenY - start.y) < 4) {  // a click, not a drag: talk
+      if (composing) { stopComposing(); return; }  // the chat pill is open: a click on the orb closes it (a way out)
       setDismissedSeq(-1);
       bump();
       void app.toggleListening();
@@ -518,6 +541,12 @@ export function OrbOverlay() {
     : newestNotice && recent ? `${newestNotice.title}: ${newestNotice.message}`.slice(0, 160)
     : orb.sentence;
   const listening = assistant?.voice === "listening";
+  const lastReply = [...conversation].reverse().find((m) => m.role === "assistant");
+  // hands mode: the words being heard, else XENIO's short answer (text, never spoken)
+  // the step XENIO is on right now ("Click Riya"), as the chat lists it; cut short to fit the pill
+  const stepWords = working && assistant?.tool ? friendlyTool(assistant.tool) : "";
+  const handsStep = stepWords.length > 28 ? `${stepWords.slice(0, 27)}…` : stepWords;
+  const handsLine = (assistant?.heard || streaming?.text || (assistant?.turn && lastUser ? lastUser.text : lastReply?.text) || "").slice(-140);
   const stoppable = Boolean(assistant?.turn) || assistant?.voice === "speaking";
 
   if (pet) {
@@ -546,12 +575,13 @@ export function OrbOverlay() {
       </button>
     );
     return (
-      <div className={`pet ${composing || talking || showPhantom || showCaptions ? "pet--compose" : ""} ${showCaptions ? "pet--captions" : ""} ${talking ? "pet--talking" : ""} ${entering ? "pet--entering" : ""} ${leaving ? "pet--leaving" : ""} ${deckOpen ? "pet--open" : ""} ${inHelper() ? "pet--native" : ""}`} ref={box}
+      <div className={`pet ${composing || talking || showPhantom || showCaptions || hands || asking ? "pet--compose" : ""} ${showCaptions ? "pet--captions" : ""} ${talking ? "pet--talking" : ""} ${entering ? "pet--entering" : ""} ${leaving ? "pet--leaving" : ""} ${deckOpen ? "pet--open" : ""} ${inHelper() ? "pet--native" : ""}`} ref={box}
         onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}>
         <div className="pet__orb" aria-hidden="false">
           <Orb state={orb.state} label={orb.label} size={PET_ORB} detail="low" reducedMotion={reduced} level={orb.level ?? (music ? musicSource : null)}
             agents={orb.agents} moves={moves} beats={beats} vivid scale={SPHERE} idle={idle} />
-          <span className="pet__hit" onPointerDown={onDown} onPointerUp={onUp} title="Drag to move · click to talk" />
+          <span className="pet__hit" onPointerDown={onDown} onPointerUp={onUp} onContextMenu={(e) => { e.preventDefault(); close(); }}
+            title="Click to talk · drag to move · two-finger click to hide" />
         </div>
         {(meetingLive || askMeeting) && (
           <div className={`pet__rec ${meeting?.state === "paused" ? "pet__rec--paused" : ""} ${askMeeting && !meetingLive ? "pet__rec--ask" : ""}`}
@@ -576,7 +606,12 @@ export function OrbOverlay() {
             )}
           </div>
         )}
-        {composing ? (
+        {asking ? (
+          <div className="pet__ask" ref={askRef}>
+            {approvals.slice(0, 1).map((a) => <OverlayApproval key={a.id} approval={a} />)}
+            {approvals.length > 1 && <p className="ov-more">and {approvals.length - 1} more in XENIO</p>}
+          </div>
+        ) : composing ? (
           <>
             {phantomOn ? <PhantomBanner boxRef={phantomRef} /> : asked && preview(openChat, "Open the whole chat")}
             <form className={`pet__pill ${nudged ? "is-nudged" : ""}`} ref={pillRef} aria-label="Ask XENIO"
@@ -591,6 +626,16 @@ export function OrbOverlay() {
               </button>
             </form>
           </>
+        ) : hands ? (
+          <div className="pet__hands" role="status" aria-live="polite">
+            <span className="pet__hands-pill" ref={handsPillRef}>
+              {listening ? "Listening" : working ? (handsStep || orb.label || "Working") : "Ready"}
+              <button type="button" className="pet__hands-stop" onClick={() => void app.toggleHands()} aria-label="Turn Reflex off" title="Turn Reflex off">
+                <Square size={9} aria-hidden="true" />
+              </button>
+            </span>
+            {handsLine && <span className="pet__hands-line">{handsLine}</span>}
+          </div>
         ) : showPhantom ? <PhantomBanner boxRef={phantomRef} /> : showCaptions ? (
           <div className="pet__captions" ref={captionsRef} role="log" aria-live="polite" aria-label="Live meeting captions">
             {meetingTopic && <span className="pet__caption pet__caption--topic">Now: {meetingTopic}</span>}
@@ -603,28 +648,27 @@ export function OrbOverlay() {
               ))}
           </div>
         ) : talking ? preview(compose, "Continue here") : (
-          <div className="pet__deck" role="group" aria-label="Talk to XENIO" style={{ top: DECK_TOP }}
+          <div className="pet__deck" role="group" aria-label="Talk to XENIO" style={{ top: DECK_TOP, width: deckSize.w, marginLeft: -deckSize.w / 2 }}
             onFocus={() => hover(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) hover(false); }}>
             <span className="pet__handle" aria-hidden="true" />
             {working && !deckOpen && <span className="pet__phase" ref={phaseRef} aria-live="polite">{orb.label}</span>}
             <button type="button" className="pet__btn" onClick={compose} aria-label="Chat" title="Chat" tabIndex={deckOpen ? 0 : -1}>
               <SquarePen size={19} aria-hidden="true" />
             </button>
-            <button type="button" className="pet__btn" onClick={talk} disabled={!engine} aria-label="Voice" tabIndex={deckOpen ? 0 : -1}
-              title={engine ? "Talk to XENIO" : "XENIO's microphone is not in use: open Chat and use its microphone"}>
-              <AudioLines size={19} aria-hidden="true" />
+            {meetingLive && (
+              <button type="button" className="pet__btn pet__btn--rec" onClick={openMeeting} aria-label="The live meeting's notes"
+                title="The live meeting's notes" tabIndex={deckOpen ? 0 : -1}>
+                <Video size={18} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className={`pet__btn ${hands ? "pet__btn--on" : ""}`} onClick={() => void app.toggleHands()} disabled={!engine}
+              aria-pressed={hands} aria-label="Reflex"
+              title={engine ? "Reflex: say it, XENIO does it on your Mac" : "XENIO's microphone is not in use"} tabIndex={deckOpen ? 0 : -1}>
+              <MousePointer2 size={18} aria-hidden="true" />
             </button>
             <button type="button" className={`pet__btn ${music ? "pet__btn--on" : ""}`} onClick={toggleMusic} aria-pressed={music} aria-label="Music mode"
               title={music ? "Music mode: on (the orb moves with what your Mac plays)" : "Music mode: the orb moves with what your Mac plays"} tabIndex={deckOpen ? 0 : -1}>
               <Music2 size={18} aria-hidden="true" />
-            </button>
-            <button type="button" className={`pet__btn ${meetingLive ? "pet__btn--rec" : ""}`} onClick={meetingLive ? openMeeting : () => setAskMeeting(true)}
-              aria-label={meetingLive ? "The live meeting's notes" : "Meeting notes"} tabIndex={deckOpen ? 0 : -1}
-              title={meetingLive ? "The live meeting's notes" : "Take notes of the meeting you are in"}>
-              <Video size={18} aria-hidden="true" />
-            </button>
-            <button type="button" className="pet__btn" onClick={close} aria-label="Hide the orb" title="Hide" tabIndex={deckOpen ? 0 : -1}>
-              <EyeOff size={18} aria-hidden="true" />
             </button>
           </div>
         )}

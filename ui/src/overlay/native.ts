@@ -19,7 +19,7 @@ export type NativeMessage =
 
 type Outgoing =
   | { type: "ready" }
-  | { type: "show" | "size"; width: number; height: number; anchor?: "top-center" }  // top-center: the floating orb stays put
+  | { type: "show" | "size"; width: number; height: number; keep?: boolean; anchor?: "top-center" }  // top-center: the floating orb stays put
   | { type: "hide" }
   | { type: "chat"; on: boolean }  // the quick chat is open: the panel takes the keyboard (without activating the helper)
   | { type: "openApp"; route?: string }  // Mission Control: XENIO's full page in a real window (at a page: "/orchestration/ID")

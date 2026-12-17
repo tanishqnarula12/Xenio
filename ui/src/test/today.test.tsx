@@ -1,12 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BriefCard } from "../components/BriefCard";
 import { TodayPage } from "../pages/Today";
 import { AppController } from "../state/controller";
 import { AppProvider } from "../state/context";
 import { Store } from "../state/store";
-import { FakeApi, fakeBrief, renderApp } from "./fakes";
+import { Speaker } from "../voice/audio";
+import { assistant, FakeApi, fakeBrief, renderApp } from "./fakes";
 
 /** Today: the daily brief, from the real sources, with the one thing first. */
 
@@ -86,6 +87,22 @@ describe("Today: the daily brief", () => {
     expect(card.getByRole("link", { name: /Full brief/ })).toHaveAttribute("href", "#/today");
     await userEvent.click(card.getByRole("button", { name: "Read the brief out loud" }));
     expect(api.speak).toHaveBeenCalledWith(fakeBrief().spoken);
+  });
+
+  it("never two voices: when XENIO starts talking, the brief playing on the page stops", async () => {
+    const play = vi.spyOn(Speaker.prototype, "play").mockImplementation(async (_wav, events) => { events.onStart(); });
+    const stop = vi.spyOn(Speaker.prototype, "stop");
+    const api = new FakeApi();
+    const store = new Store();
+    render(<AppProvider store={store} app={new AppController(api, store)}><BriefCard /></AppProvider>);
+    const card = within(await screen.findByRole("region", { name: "Today's brief" }));
+    await userEvent.click(card.getByRole("button", { name: "Read the brief out loud" }));
+    expect(await card.findByRole("button", { name: "Stop reading" })).toBeInTheDocument();
+    const before = stop.mock.calls.length;
+    act(() => store.set({ assistant: assistant({ state: "SPEAKING" }) }));
+    expect(await card.findByRole("button", { name: "Read the brief out loud" })).toBeInTheDocument();
+    expect(stop.mock.calls.length).toBeGreaterThan(before);
+    play.mockRestore(); stop.mockRestore();
   });
 
   it("\"play today's brief\" in the chat: a card with Play brief and Open Today", async () => {

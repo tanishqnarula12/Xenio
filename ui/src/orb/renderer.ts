@@ -161,7 +161,11 @@ export class OrbRenderer {
   private agents = 2;
   private tween: gsap.core.Tween | null = null;
   private readonly observer: IntersectionObserver | null;
-  private readonly onVisibility = () => this.syncLoop();
+  private readonly onVisibility = () => this.recheck();
+  // 2026-12-18: the orb's panel starts hidden, so the first IntersectionObserver report can say "not seen" and, with the
+  // page throttled while hidden, no new report came when the panel was first shown: the orb stayed blank the first time
+  // hands mode turned on. The native side fires a resize when it shows the panel; then the orb looks for itself.
+  private readonly onShown = () => this.recheck();
   // the pointer, in the orb's drawing space; power fades in near the orb and out when the pointer leaves
   private client: { x: number; y: number } | null = null;
   private pointer = { x: 360, y: 360, power: 0, yaw: 0, pitch: 0 };
@@ -197,7 +201,22 @@ export class OrbRenderer {
       : null;
     this.observer?.observe(dotsCanvas);
     document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("resize", this.onShown);
+    window.addEventListener("focus", this.onShown);
+    window.addEventListener("pageshow", this.onShown);
     this.resize();
+  }
+
+  /** Is the orb on screen now (measured, not the last observer report)? Then size it again and draw. */
+  recheck(): void {
+    const rect = this.dotsCanvas.getBoundingClientRect();
+    const onScreen = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
+      && rect.top < (window.innerHeight || 0) && rect.left < (window.innerWidth || 0);
+    if (onScreen) this.visible = true;
+    const want = Math.max(1, Math.round(Math.max(rect.width, 1) * Math.min(window.devicePixelRatio || 1, 2)));
+    if (this.dotsCanvas.width !== want) this.resize();
+    this.syncLoop();
+    this.paintOnce();
   }
 
   /** true when the orb can actually draw (WebGL available); otherwise the page shows its text state only. */
@@ -374,6 +393,9 @@ export class OrbRenderer {
     this.syncPointer(false);
     this.observer?.disconnect();
     document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("resize", this.onShown);
+    window.removeEventListener("focus", this.onShown);
+    window.removeEventListener("pageshow", this.onShown);
     const lose = this.gl?.gl.getExtension("WEBGL_lose_context");
     lose?.loseContext();
   }

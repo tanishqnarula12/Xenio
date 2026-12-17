@@ -385,6 +385,18 @@ def test_voice_uses_the_existing_speech_services(stack):
     assert call(s, "POST", "/api/v1/voice/transcribe", b"RIFF")[0] == 503
 
 
+def test_the_page_playing_speech_quiets_xenio_first(stack):
+    """2026-12-16: "dual voice is coming": Play brief spoke over XENIO's own spoken reply."""
+    hushed = threading.Event()
+    stack.ctl.voice = SimpleNamespace(hush=hushed.set)
+    try:
+        status, audio, _ = call(stack.server, "POST", "/api/v1/voice/speak", {"text": "Your brief."})
+        assert status == 200 and audio.startswith(b"RIFF")
+        assert hushed.wait(2)  # XENIO stopped talking before the page played
+    finally:
+        stack.ctl.voice = None
+
+
 def test_secrets_never_reach_the_page(stack, monkeypatch):
     secret = "sk-or-v1-0123456789abcdef0123456789"
     monkeypatch.setenv("OPENROUTER_API_KEY", secret)

@@ -77,6 +77,11 @@ class PersonalStore:
         conn.row_factory = sqlite3.Row
         if not self._ready:
             conn.executescript(_SCHEMA)
+            for column in ("read", "cleared"):  # the notification centre: read, and taken off the list (kept for Activity)
+                try:
+                    conn.execute(f"ALTER TABLE notifications ADD COLUMN {column} TEXT")
+                except sqlite3.OperationalError:
+                    pass  # already there
             self._ready = True
         return conn
 

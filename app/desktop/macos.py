@@ -165,6 +165,7 @@ class _Lib:
         sig(cg, "CGWindowListCopyWindowInfo", _P, ctypes.c_uint32, ctypes.c_uint32)
         sig(cg, "CGSessionCopyCurrentDictionary", _P)
         sig(cg, "CGEventSourceKeyState", ctypes.c_bool, ctypes.c_int32, ctypes.c_uint16)
+        sig(cg, "CGEventSourceSecondsSinceLastEventType", ctypes.c_double, ctypes.c_int32, ctypes.c_uint32)
         sig(cg, "CGEventCreateMouseEvent", _P, _P, ctypes.c_uint32, CGPoint, ctypes.c_uint32)
         sig(cg, "CGEventCreateKeyboardEvent", _P, _P, ctypes.c_uint16, ctypes.c_bool)
         sig(cg, "CGEventCreateScrollWheelEvent2", _P, _P, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int32,
@@ -189,6 +190,7 @@ class _Lib:
         sig(cg, "CGImageGetHeight", ctypes.c_size_t, _P)
         sig(cg, "CGImageRelease", None, _P)
         sig(cg, "CGColorSpaceCreateDeviceRGB", _P)
+        sig(cg, "CGColorSpaceCreateDeviceGray", _P)
         sig(cg, "CGColorSpaceRelease", None, _P)
         sig(cg, "CGBitmapContextCreate", _P, _P, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t,
             _P, ctypes.c_uint32)
@@ -393,6 +395,15 @@ KVK_SPACE = 0x31
 def key_down(keycode: int) -> bool:
     """Is this physical key held right now (HID state: real keyboards, not apps)?"""
     return bool(lib().cg.CGEventSourceKeyState(1, keycode))  # kCGEventSourceStateHIDSystemState
+
+
+def seconds_since_user_input() -> tuple[float, float]:
+    """(seconds since the last mouse event, since the last key event) at the HID level: what the real-time agent compares
+    with its own last input to notice the user taking over (Skydive: "take control at any time by moving your mouse")."""
+    f = lib().cg.CGEventSourceSecondsSinceLastEventType
+    mouse = min(f(1, t) for t in (5, 1, 3, 6, 22))  # moved, left down, right down, left dragged, scroll wheel
+    keys = min(f(1, t) for t in (10, 12))  # key down, flags changed
+    return mouse, keys
 
 
 def trusted(prompt: bool = False) -> bool:
@@ -769,6 +780,14 @@ _FORM_CONTROLS = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "A
 # when an assistive app asks for it, like VoiceOver does.
 _CHROMIUM = ("com.google.chrome", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
              "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.chromium.chromium")
+
+
+_MARKS = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"))
+
+
+def _clean_marks(text: str) -> str:
+    """Invisible direction marks (WhatsApp for Mac puts U+200E in every label): they only cost tokens and break matching."""
+    return text.translate(_MARKS)
 
 
 class AX:
@@ -1168,6 +1187,97 @@ class AX:
         results.sort(key=lambda si: -si[0])
         return {"found": bool(results), "scanned": seen, "complete": not queue,
                 "elements": [dict(info, score=round(score, 2)) for score, info in results[:limit]]}
+
+    def screen_state(self, wid: int = 0, pid: int = 0, max_nodes: int = 3000, budget: float = 0.6, limit: int = 160,
+                     text_chars: int = 1600) -> dict:
+        """What the real-time agent (app/realtime) sees of one window in ONE round trip: the app, the window, the focused
+        control, and the visible controls in document order, each with its frame. Unnamed links and buttons take the text
+        inside them ("Sign in" in a <a><span>). Password values are never read. Depth first, capped in nodes and time."""
+        if not wid:
+            pid, wid = self.frontmost()
+        if not wid:
+            return {"pid": pid, "id": 0, "elements": [], "text": "", "complete": True}
+        pid, root = self._find_window(wid, pid)
+        self._enhance(pid)
+        try:
+            win = self.get_many(root, self._window_names, _WINDOW_ATTRS)
+        except Exception:  # noqa: BLE001
+            win = {}
+        pos, size = win.get("AXPosition") or (0, 0), win.get("AXSize") or (0, 0)
+        wrect = (int(pos[0]), int(pos[1]), int(pos[0] + size[0]), int(pos[1] + size[1]))
+        deadline = time.monotonic() + budget
+        state = {"seen": 0, "complete": True, "chars": 0}
+        elements: list[dict] = []
+        texts: list[str] = []
+        focused: dict | None = None
+        actionable = ("button", "link", "edit", "checkbox", "radiobutton", "combobox", "tabitem", "menuitem", "listitem",
+                      "treeitem", "dataitem", "slider", "tab")
+
+        def visible(r) -> bool:
+            return r[2] - r[0] > 1 and r[3] - r[1] > 1 and r[2] > wrect[0] and r[0] < wrect[2] and r[3] > wrect[1] \
+                and r[1] < wrect[3]
+
+        def visit(el, depth: int) -> str:
+            """Returns the visible text under ``el`` (for a parent without a name of its own)."""
+            if state["seen"] >= max_nodes or time.monotonic() > deadline:
+                state["complete"] = False
+                self.L.release(el)
+                return ""
+            state["seen"] += 1
+            f = self.get_many(el, self._names, _NODE_ATTRS, keep_elements=True)
+            kids = f.pop("AXChildren", None) or []
+            self.L.release(el)
+            info = self.describe(f)
+            role = str(f.get("AXRole") or "")
+            r = info["rect"]
+            shown = visible(r)
+            entry = None
+            if shown and (info["type"] in actionable or role in _FIELD_ROLES) and info["enabled"]:
+                entry = {"role": info["type"], "name": _clean_marks(info["name"]), "rect": r, "center": info["center"],
+                         "focused": info["focused"], "pw": info["is_password"]}
+                if role in _FIELD_ROLES or info["type"] in ("checkbox", "radiobutton", "slider", "combobox"):
+                    value = f.get("AXValue")
+                    if role in ("AXCheckBox", "AXRadioButton") and isinstance(value, (bool, int)):
+                        entry["value"] = "on" if value else "off"
+                    elif not info["is_password"] and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+                        entry["value"] = _clean_marks(str(value))[:80]
+                    if not info["name"] and f.get("AXPlaceholderValue"):
+                        entry["name"] = str(f.get("AXPlaceholderValue"))[:80]
+                elements.append(entry)
+            own = ""
+            if role in ("AXStaticText", "AXHeading") and shown:
+                value = f.get("AXValue") if role == "AXStaticText" else (f.get("AXTitle") or f.get("AXValue") or info["name"])
+                if isinstance(value, str) and value.strip():
+                    own = _clean_marks(" ".join(value.split()))[:300]
+            inner = []
+            for i, child in enumerate(kids):
+                if not child:
+                    continue
+                if depth < 60:
+                    got = visit(child, depth + 1)
+                    if got and sum(len(x) for x in inner) < 120:
+                        inner.append(got)
+                else:
+                    self.L.release(child)
+            under = own or " ".join(inner)
+            if entry is not None:
+                if not entry["name"] and under:
+                    entry["name"] = under[:100]
+                if entry["focused"]:
+                    nonlocal_focus[0] = entry
+            elif own and state["chars"] < text_chars:
+                texts.append(own)
+                state["chars"] += len(own) + 1
+            return under[:200]
+
+        nonlocal_focus: list[dict | None] = [None]
+        visit(root, 0)
+        focused = nonlocal_focus[0]
+        bundle, ident = app_bundle(pid)
+        out = [e for e in elements if e["name"] or e["role"] in ("edit", "combobox") or e.get("value")][:limit]
+        return {"pid": pid, "id": wid, "app": bundle, "bundle_id": ident, "title": str(win.get("AXTitle") or "")[:200],
+                "rect": list(wrect), "elements": out, "focused": focused, "text": "\n".join(texts)[:text_chars],
+                "scanned": state["seen"], "complete": state["complete"]}
 
     def chat_snapshot(self, wid: int, max_nodes: int = 2500, budget: float = 0.9) -> dict:
         """One window's texts and text boxes with where they are (x, y, width, height), breadth-first and time-capped: what a chat
@@ -1970,6 +2080,9 @@ def _handle(ax: AX, cmd: str, a: dict):
         return ax.background_fill(int(a["id"]), str(a.get("name") or ""), str(a.get("text") or ""))
     if cmd == "background_read":
         return ax.background_read(int(a["id"]), str(a.get("name") or ""))
+    if cmd == "screen_state":
+        return ax.screen_state(int(a.get("id") or 0), int(a.get("pid") or 0), int(a.get("max_nodes") or 3000),
+                               float(a.get("budget") or 0.6), int(a.get("limit") or 160), int(a.get("text_chars") or 1600))
     if cmd == "chat_snapshot":
         return ax.chat_snapshot(int(a["id"]), int(a.get("max_nodes") or 2500), float(a.get("budget") or 0.9))
     if cmd == "find":

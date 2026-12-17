@@ -279,12 +279,15 @@ class _UiNotifications:
     def __init__(self, inner, publish):
         self._inner, self._publish = inner, publish
         self.desktop = None  # set once the controller exists: UiController.desktop_notify
+        self.speak = None  # and UiController.speak_notice: what the team needs from you, on XENIO's voice
 
     def add(self, title, message, **kw):
         self._publish("engineering.milestone", {"title": title, "message": message, "priority": kw.get("priority"),
                                                 "action_required": bool(kw.get("action_required"))})
         if self.desktop is not None and (kw.get("action_required") or kw.get("priority") == "high"):
             self.desktop(title, message, "Engineering team")
+        if self.speak is not None and (kw.get("action_required") or kw.get("priority") == "high"):
+            self.speak(f"{title}: {message}")
         return self._inner.add(title, message, **kw) if self._inner is not None else None
 
 
@@ -425,6 +428,10 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
                        MemoryManager(orchestrator.hermes), create_stt(settings.stt), create_tts(settings.tts))
     holder["ctl"] = ctl
     ctl.phantom = build_phantom(settings, ctl)
+    if sys.platform == "darwin":
+        from app import realtime
+
+        realtime.runtime().aura = ctl.aura()  # the real-time agent drives XENIO's own cursor directly, as it acts
     from app.integrations.calendar import default_calendar
 
     ctl.calendar = default_calendar()  # meeting briefings (Phase 9): the user's own Google Calendar, read only
@@ -435,6 +442,7 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     if getattr(orchestrator, "gateway_restarted", None):
         ctl.startup_notes.append(("Hermes' gateway was restarted to load XENIO's updated code", "recovery"))
     team_notes.desktop = ctl.desktop_notify
+    team_notes.speak = ctl.speak_notice
     confirmer.on_request = ctl.announce_approval
     confirmer.ask_aloud = ctl.ask_aloud
     gate.on_grant_change = ctl.grant_changed

@@ -9,6 +9,8 @@ import { BOTTOM_PAGES, href, PAGES, type PageId } from "../state/router";
 import { initials } from "../profile/CodingProfile";
 import { LevelUpCelebration, useXpChange, XpGain } from "../teach/LevelUp";
 import { useResource } from "../state/useResource";
+import { HandsAura } from "./HandsAura";
+import { NotificationCentre } from "./NotificationCentre";
 import { XenioMark } from "./XenioMark";
 import { Composer, PendingApprovals, Transcript } from "./Conversation";
 import { IconButton, Status, Time } from "./ui";
@@ -138,6 +140,8 @@ function TopBar({ page, onMenu }: { page: PageId; onMenu: () => void }) {
         <div id="topbar-slot" className="topbar__slot" />{/* a page's own buttons (the chat's) */}
         <ConnectionStatus />
         <QuickChatButton />
+        <NotificationCentre />{/* on every page, before the side-panel button: reminders, schedules, the team, Phantom Mode */}
+        <HandsAura />{/* hands mode, top right on every page */}
         {page === "home" && (
           <IconButton label={layout.side ? "Hide the side panel (focus on the conversation)" : "Show the side panel"}
             icon={layout.side ? PanelRightClose : PanelRightOpen} aria-pressed={!layout.side}

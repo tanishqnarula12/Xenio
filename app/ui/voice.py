@@ -14,6 +14,8 @@ only sees the engine's phase (``AssistantState.voice``) and a level for the orb.
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
 import logging
 import re
 import time
@@ -68,11 +70,19 @@ class UiVoice(VoiceAssistant):
         self._mic_level = 0.0
         self._asking = asyncio.Lock()  # one spoken approval question at a time
 
+    def saved_talk_back(self, on: bool) -> None:
+        try:
+            self.ctl.save_ui_settings({"talk_back": bool(on)})
+        except Exception:  # noqa: BLE001 - the switch still holds for this run
+            pass
+
     @property
     def wake_available(self) -> bool:
         return self._wake is not None
 
     def set_state(self, state: State) -> None:
+        if self.hands and state is State.RECORDING and self.ctl.state.heard and self._state is not State.RECORDING:
+            self.ctl.state.heard = ""  # a new request: the last one's words go
         super().set_state(state)
         phase = PHASES.get(state, "")
         if self.ctl.state.voice != phase:
@@ -116,6 +126,47 @@ class UiVoice(VoiceAssistant):
         self._wake_recorder = recorder
         self._wake_event.set()
         return "listening"
+
+    def set_hands(self, on: bool) -> dict:
+        """The chat's hands button (Skydive-style): on, XENIO listens all the time without the wake word, does what it
+        hears on the screen and answers in short text, never out loud; off, back to normal."""
+        on = bool(on)
+        self.hands = on
+        self.ctl.state.hands, self.ctl.state.heard = on, ""
+        event(log, "Hands mode", on=on)
+        if on:
+            try:
+                from app import realtime
+
+                realtime.runtime().warm()  # the planner's connections and the screen reader, ready before the first word
+            except Exception:  # noqa: BLE001
+                pass
+            if sys.platform == "darwin" and self.live_hear is None and os.environ.get("XENIO_LIVE_HEAR") == "1":
+                from app.voice.live_hear import LiveHear
+
+                self.live_hear = LiveHear(self.ctl.settings.data_dir, on_partial=self._live_words)
+            if self.live_hear is not None:
+                self.live_hear.prepare()  # built and started once; until it is ready the cloud transcript is used
+            if self._state is State.SPEAKING:
+                self.hush()
+            if self._state is State.IDLE and not self.ctl.turn_running():
+                self.listen_now()
+        else:
+            recorder = self._recorder
+            if recorder is not None and self._state is State.RECORDING:
+                recorder.cancel()
+                self._record_done.set()
+        self.ctl.publish_state()
+        return {"hands": on}
+
+    def _early_heard(self, text: str) -> None:
+        super()._early_heard(text)
+        self._show_heard(text)
+
+    def _show_heard(self, text: str) -> None:
+        if self.hands and text and self.ctl.state.heard != text[-160:]:
+            self.ctl.state.heard = text[-160:]  # the words so far, under the orb
+            self.ctl.publish_state()
 
     def finish_listening(self) -> bool:
         """The button again while listening: the user is done talking, use what was heard."""
@@ -232,7 +283,9 @@ async def run_ui_voice(ctl) -> None:
     if stt is None:
         ctl.voice_unavailable("speech recognition is not configured (STT_API_KEY / STT_API_URL in XENIO's .env)")
         return
-    tts = create_tts(settings.tts)
+    # the same voice the page's Play uses (2026-12-16: two copies of the model, and two voices at once)
+    shared = getattr(ctl, "tts", None) is not None  # the page's voice: one voice for both, never two at once
+    tts = ctl.tts if shared else create_tts(settings.tts)
     wake = stop = None
     try:
         wake, stop = await asyncio.to_thread(create_detectors, v.wake_phrase, v.stop_phrases, settings.models_dir,
@@ -265,5 +318,5 @@ async def run_ui_voice(ctl) -> None:
             engine.speaker.close()
         await engine.mic.stop()
         await stt.aclose()
-        if tts is not None:
+        if tts is not None and not shared:  # the page's voice stays open: the page still speaks with it
             await tts.aclose()

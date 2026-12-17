@@ -90,6 +90,16 @@ class TestTheLocalVoice:
         asyncio.run(routed.synthesize("And again."))
         assert remote.said[-1] == "And again."  # once broken, the remote voice keeps speaking
 
+    def test_a_symbol_or_emoji_never_sends_english_to_the_old_remote_voice(self, tmp_path):
+        """2026-12-16: "still the old voice playing": one ₹ or emoji made the whole brief go to the remote voice."""
+        engine, remote = FakeEngine(), FakeRemote()
+        routed = RoutedTTS(LocalKokoroTTS(tmp_path, engine=engine), remote)
+        asyncio.run(routed.synthesize("You spent ₹4 today • streak 12 days 🔥. It's 12°C."))
+        assert remote.said == []
+        assert engine.calls[-1][0] == "You spent rupees 4 today, streak 12 days. It's 12 degrees C."
+        asyncio.run(routed.synthesize("नमस्ते, कैसे हो?"))
+        assert remote.said == ["नमस्ते, कैसे हो?"]  # another script still goes to the remote voice, unchanged
+
     def test_without_a_remote_voice_a_local_failure_is_said(self, tmp_path):
         routed = RoutedTTS(LocalKokoroTTS(tmp_path, engine=FakeEngine(fail=True)), None)
         with pytest.raises(TTSError, match="local voice failed"):

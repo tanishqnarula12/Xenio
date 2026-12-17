@@ -93,11 +93,16 @@ def implausible(text: str, seconds: float) -> bool:
     return len(tokens) >= 9 and len(set(tokens)) < 0.35 * len(tokens)
 
 
-def too_many_words(text: str, speech_s: float) -> bool:
+def too_many_words(text: str, speech_s: float, *, rate: float = 4.5, spare: float = 2.0) -> bool:
     """More words than the voice detector heard speech for. People say about 3 words a second, 5 when fast; this
-    allows 4.5 plus two. Used only for follow-ups (no wake word): measured, 0.72 s of quiet sound in an empty room came
-    back as "I want you to get out of here." (7 words) and XENIO answered it."""
-    return len(_words(text).split()) > 2 + 4.5 * max(0.0, speech_s)
+    allows 4.5 plus two for follow-ups (no wake word): measured, 0.72 s of quiet sound in an empty room came back as
+    "I want you to get out of here." (7 words) and XENIO answered it. A turn the user started (button or wake word)
+    gets a looser bound: measured 2026-12-16, 0.8 s of speech came back as "I'm going to show you what I'm going to
+    show you." (11 words)."""
+    return len(_words(text).split()) > spare + rate * max(0.0, speech_s)
+
+
+SHORT_WAIT_SECONDS = 1.2  # one or two words heard so far: most requests are longer, so wait a little more for the rest
 
 
 def classify_utterance(text: str, name: str = "Xenio", *, after_question: bool = False) -> str:
@@ -145,8 +150,10 @@ class EarlyTranscriber:
 
     def __init__(self, transcribe: Callable[[np.ndarray], Awaitable[str]], *, name: str = "Xenio",
                  pause_seconds: float = 0.25, end_seconds: float = 0.55, patience_seconds: float = 2.0,
-                 max_requests: int = 4):
+                 max_requests: int = 4, on_early: Callable[[str], None] | None = None):
         self._transcribe = transcribe
+        self.on_early = on_early  # each early transcript as soon as it is there (the real-time agent plans on it)
+        self._told = -1
         self._name = name
         self.pause_seconds = pause_seconds  # silence that starts an early transcript
         self.end_seconds = end_seconds  # minimum silence before a finished-sounding turn ends
@@ -173,7 +180,20 @@ class EarlyTranscriber:
         task = self._task
         if task is not None and task.done() and not task.cancelled() and task.exception() is None:
             text = task.result()
-            if quiet >= (self.patience_seconds if sounds_unfinished(text, self._name) else self.end_seconds):
+            if self.on_early is not None and self._told != self._mark and text:
+                self._told = self._mark
+                try:
+                    self.on_early(text)
+                except Exception:  # noqa: BLE001 - speculation never costs the turn
+                    log.debug("on_early failed", exc_info=True)
+            if sounds_unfinished(text, self._name):
+                needed = self.patience_seconds
+            elif len(_words(strip_wake_words(text, self._name)).split()) <= 2 and classify_utterance(text, self._name) == "request":
+                # 2026-12-16: a pause after the first word ended the turn and only "What?" was heard
+                needed = min(self.patience_seconds, max(self.end_seconds, SHORT_WAIT_SECONDS))
+            else:
+                needed = self.end_seconds
+            if quiet >= needed:
                 self.ended_early = quiet < self.patience_seconds
                 return True
         return False

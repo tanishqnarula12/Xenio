@@ -16,6 +16,7 @@ import collections
 import enum
 import logging
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable
 
@@ -55,6 +56,8 @@ from app.voice.stt import STTError, STTProvider, create_stt
 from app.voice.tts import TTSError, TTSProvider, create_tts
 from app.voice.turns import EarlyTranscriber, classify_utterance, closing_reply, courtesy_reply, implausible, too_many_words
 
+# XENIO's own words, as Whisper should spell them (2026-12-16: "today's DSA problem" came back as "today is a problem")
+STT_WORDS = ("DSA", "LeetCode", "Striver", "daily brief", "War Room", "Phantom Mode", "Spotify")
 NOISY_ROOM = 900.0  # microphone level (RMS) above which the room counts as loud: no open microphone after a reply
 from app.voice.vad import create_vad
 from app.voice.wakeword import WakeWordDetector, WakeWordError, create_detectors
@@ -72,6 +75,21 @@ VOICE_CONTEXT = (
     "an action. Start with the answer itself in a short first sentence, then at most two more short, natural "
     "spoken sentences, with no lists, tables or markdown, unless they explicitly ask for detail.]"
 )
+
+
+HANDS_LISTEN_S = 30.0
+HANDS_END_S = 0.55  # hands mode with on-device words: this much quiet after words ends the request
+HANDS_CONTEXT = ("[Hands mode: the user is at their Mac and wants things done, not talk. Answer in ONE short sentence "
+                 "(under 15 words), shown as text. Do what they asked instead of asking whether to; never repeat it back.]")  # hands mode: one listening window, opened again at once while the mode is on
+
+_TALK_BACK = re.compile(r"^\W*(?:please\W+)?(?:turn\W+)?(?:(?P<stop>stop|no more|don'?t|do not)\W+)?(?:talk(?:ing)?\W*back|"
+                        r"speak(?:ing)?\W+(?:replies|back|out loud)|voice\W+replies)(?:\W+(?P<on>on)|\W+(?P<off>off))?\W*$")
+
+
+def _questions_only(text: str) -> str:
+    """With talk back off, what is still said out loud: only the sentences that ask the user something."""
+    parts = re.split(r"(?<=[?.!])\s+", (text or "").strip())
+    return " ".join(p for p in parts if p.rstrip().endswith("?"))
 
 
 def _echoes_prompt(text: str, prompt: str) -> bool:
@@ -169,6 +187,14 @@ class VoiceAssistant:
         self.busy_stop: WakeWordDetector | None = None  # V5.5: bare "stop"/"abort"/"cancel" while working silently
         self._unspeakable_warned = False
         self.held_request: str | None = None  # said in answer to a yes/no question, handled after this turn
+        # Talk back (Settings, or "talk back off"): off, replies are shown, not spoken - only a question XENIO must ask
+        # you is said - so the next request can start the moment the work is done (speech took 1-3.5 s a reply).
+        self.talk_back = True
+        # Hands mode (the chat's hands button, like Skydive): always listening, no wake word, every request goes to the
+        # screen agent first, and nothing is said - short text replies only.
+        self.hands = False
+        self.live_hear = None  # app.voice.live_hear.LiveHear: on-device words while the user speaks (hands mode, macOS)
+        self._spec_handle = None
 
     # ---- state & frame routing ----------------------------------------------
 
@@ -208,6 +234,13 @@ class VoiceAssistant:
             echo = getattr(self.speaker, "echo_possible", None)
             was_started = recorder.started
             done = recorder.feed(frame, can_start=not (echo() if echo else False))
+            hear = self.live_hear
+            if hear is not None and hear.hearing:
+                hear.feed(frame)
+                if (not done and recorder.started and hear.partial and recorder.quiet_seconds >= HANDS_END_S
+                        and time.monotonic() - hear.partial_at >= HANDS_END_S * 0.6):
+                    recorder.finish()  # hands mode: the words are already here, on this Mac - no wait for the cloud
+                    done = True
             if recorder.started and not was_started:
                 self._warm_up()  # the user started talking: open the connections the reply will need
             turn = self._turn
@@ -237,6 +270,78 @@ class VoiceAssistant:
         elif self._state in (State.THINKING, State.SPEAKING) and self.settings.voice.barge_in and not self.interrupted:
             self._busy_frames.append(frame)
             self._listen_for_interrupt(frame)
+            if not self.interrupted:
+                self._steer_frame(frame)
+
+    def _early_heard(self, text: str) -> None:
+        """What the user has said so far, at their first pause: if it is a job on the screen, the real-time agent reads
+        the screen and plans now, so it can act the moment they finish (Skydive starts while you are still talking)."""
+        words = strip_interrupt_words(strip_wake_words(text, self.settings.name))
+        if words and sys.platform == "darwin":
+            try:
+                from app import realtime
+
+                realtime.runtime().speculate(words)
+            except Exception:  # noqa: BLE001
+                log.debug("speculation failed", exc_info=True)
+
+    def _live_words(self, text: str) -> None:
+        """On-device words as they are said (hands mode): shown at once, and the screen agent starts planning once they
+        have been steady for a moment (each new plan costs a model call)."""
+        self._show_heard(text)
+        if self._spec_handle is not None:
+            self._spec_handle.cancel()
+        self._spec_handle = asyncio.get_running_loop().call_later(0.2, self._early_heard, text)
+
+    def _show_heard(self, text: str) -> None:
+        """The page's voice shows the words under the orb."""
+
+    def _steer_frame(self, frame: np.ndarray) -> bool:
+        """While the real-time agent works and XENIO is not talking, the user can simply talk to it: no wake word, no
+        stop. A sentence ends at 0.6 s of quiet; it is transcribed and steers the agent ("no, the second one", "stop").
+        True when the frame was taken for this."""
+        try:
+            from app import realtime
+
+            rt = realtime.runtime()
+        except Exception:  # noqa: BLE001
+            return False
+        if not rt.running or self.vad is None or getattr(self.speaker, "playing", False):
+            self._steer_buf = []
+            return False
+        buf = getattr(self, "_steer_buf", None)
+        if buf is None:
+            buf = self._steer_buf = []
+        speech = bool(self.vad.is_speech(frame))
+        if speech:
+            buf.append(frame)
+            self._steer_quiet = 0
+        elif buf:
+            buf.append(frame)
+            self._steer_quiet = getattr(self, "_steer_quiet", 0) + len(frame)
+            if self._steer_quiet >= int(0.6 * SAMPLE_RATE):
+                audio = np.concatenate(buf)
+                self._steer_buf = []
+                voiced = (len(audio) - self._steer_quiet) / SAMPLE_RATE
+                if voiced >= 0.35:
+                    asyncio.ensure_future(self._steer_with(audio))
+        if len(buf) > 0 and sum(len(f) for f in buf) > 12 * SAMPLE_RATE:
+            self._steer_buf = []
+        return speech or bool(buf)
+
+    async def _steer_with(self, audio: np.ndarray) -> None:
+        try:
+            heard = await self.transcribe(audio)
+        except Exception as exc:  # noqa: BLE001
+            event(log, "Steer transcription failed", logging.WARNING, error=str(exc)[:120])
+            return
+        words = strip_interrupt_words(strip_wake_words(heard, self.settings.name)).strip()
+        if not words or classify_utterance(heard, self.settings.name) == "noise":
+            return
+        from app import realtime
+
+        if realtime.runtime().steer(words):
+            self.out(f"\nYou (while XENIO works): {words}")
 
     def _warm_up(self) -> None:
         """Speech recognition is needed in a second, the voice a few seconds later: connect to both now."""
@@ -244,6 +349,13 @@ class VoiceAssistant:
             warm = getattr(provider, "warm", None)
             if warm is not None:
                 warm()
+        if sys.platform == "darwin":
+            try:
+                from app import realtime
+
+                realtime.runtime().warm()  # the screen agent may be needed the moment they finish
+            except Exception:  # noqa: BLE001
+                pass
 
     def _listen_for_interrupt(self, frame: np.ndarray) -> None:
         """While XENIO thinks or talks: "Xenio, stop", "stop Xenio", or just "Xenio" interrupts.
@@ -325,9 +437,16 @@ class VoiceAssistant:
             self._turn[1].cancel()
         self._turn = (recorder, EarlyTranscriber(self.transcribe, name=self.settings.name,
                                                  end_seconds=v.vad_silence_seconds,
-                                                 patience_seconds=v.turn_patience_seconds)) if early else None
+                                                 patience_seconds=v.turn_patience_seconds,
+                                                 on_early=self._early_heard)) if early else None
         self._record_done = asyncio.Event()
         self._recorder = recorder
+        hear = self.live_hear
+        if hear is not None:
+            if self.hands and hear.ready:
+                hear.begin()
+            elif hear.hearing:
+                hear.cancel()
         return recorder
 
     async def _finish_recording(self, recorder: UtteranceRecorder) -> np.ndarray | None:
@@ -360,7 +479,7 @@ class VoiceAssistant:
         return await self._finish_recording(self._begin_recording())
 
     async def transcribe(self, audio: np.ndarray) -> str:
-        names = ", ".join([self.settings.name, *reversed(self._vocabulary)])
+        names = ", ".join([self.settings.name, *reversed(self._vocabulary), *STT_WORDS])
         hints = f"{names}. File names are written like notes.txt or report.pdf."
         text = (await self.stt.transcribe(encode_wav(audio, SAMPLE_RATE), prompt=hints)).strip()
         if _echoes_prompt(text, hints):
@@ -370,6 +489,15 @@ class VoiceAssistant:
     async def transcribe_utterance(self, audio: np.ndarray) -> str:
         """The transcript of a just-recorded utterance: usually already there from the early transcript."""
         turn, self._done_turn = self._done_turn, None
+        hear = self.live_hear
+        if hear is not None and hear.hearing:
+            started = time.monotonic()
+            local = (await hear.end()).strip()
+            if local:
+                if turn is not None:
+                    turn[1].cancel()  # the cloud's early transcript is not needed
+                event(log, "Heard on this Mac", chars=len(local), wait_ms=int((time.monotonic() - started) * 1000))
+                return local
         if turn is not None:
             return await turn[1].result(turn[0], audio)
         return await self.transcribe(audio)
@@ -391,6 +519,8 @@ class VoiceAssistant:
         """Speak ``text``. Returns False if interrupted or if voice output failed."""
         if self.tts is None:
             return False
+        if self.hands:  # hands mode never speaks: everything, questions too, is shown as text (Skydive-style)
+            return True
         can_speak = getattr(self.tts, "can_speak", None)
         if can_speak is not None and text.strip() and not can_speak(to_speakable(text)):
             spoken: list[str] = []
@@ -452,6 +582,12 @@ class VoiceAssistant:
         finally:
             self._announcing = False
 
+    def _talks(self) -> bool:
+        return self.talk_back and not self.hands
+
+    def saved_talk_back(self, on: bool) -> None:
+        """Keep the talk-back choice (the page's voice saves it in Settings)."""
+
     async def _earcon(self) -> None:
         try:
             await self.speaker.play(wake_chime(), 24_000)
@@ -477,6 +613,12 @@ class VoiceAssistant:
             # Without the wake word a recording has to sound like the words: measured, 0.72 s of quiet sound
             # came back as "I want you to get out of here." with nobody in the room.
             event(log, "Ignored words that were not said", chars=len(heard), speech_s=self._last_speech_s, follow_up=True)
+            return True
+        if not follow_up and self._last_speech_s > 0 and too_many_words(heard, self._last_speech_s, rate=6.0, spare=4.0):
+            # a turn the user started: far more words than the speech heard means Whisper filled in, so ask again
+            event(log, "Ignored words that were not said", chars=len(heard), speech_s=self._last_speech_s, follow_up=False)
+            self.set_state(State.SPEAKING)
+            await self._say_quick(MSG_STT_FAILED)
             return True
         if implausible(heard, seconds):  # made up from music or a TV, not said: it is never acted on
             event(log, "Ignored words that could not have been said", chars=len(heard), seconds=round(seconds, 2), follow_up=follow_up)
@@ -523,8 +665,29 @@ class VoiceAssistant:
         if not text:
             return True  # only "stop" after an interruption - nothing to send, keep listening
 
+        switch = _TALK_BACK.match(text.lower())
+        if switch:
+            on = not (switch.group("off") or switch.group("stop"))
+            self.talk_back = on
+            self.saved_talk_back(on)
+            self.out(f"{self.name}: Talk back {'on' if on else 'off'}.")
+            if on:
+                self.set_state(State.SPEAKING)
+                await self.speak("Talk back on.")
+            else:
+                await self._earcon()
+            return True
+        if self.hands:
+            from app import realtime
+
+            if not (realtime.hands_command(text) or realtime._YES.match(text) or realtime._NO.match(text)):
+                # hands mode hears the Mac's own audio too: laughter or a sentence from a video is not a command
+                # (measured 2026-12-18: a reel's Hindi line made XENIO click the volume button)
+                event(log, "Hands mode: not a command, ignored", chars=len(text))
+                self.out(f"(heard, not a command: {text[:80]})")
+                return True
         self.set_state(State.THINKING)
-        context = VOICE_CONTEXT if self.settings.voice.brief_replies else None
+        context = HANDS_CONTEXT if self.hands else VOICE_CONTEXT if self.settings.voice.brief_replies else None
         if self.settings.voice.stream_replies and self.tts is not None:
             await self._respond_live(text, context)
             return True
@@ -540,7 +703,7 @@ class VoiceAssistant:
             self.out(line)
         self.learn_names(response.tool_calls)
         self._asked = response.text.rstrip().endswith("?")
-        await self.speak(response.text)
+        await self.speak(response.text if self._talks() else _questions_only(response.text))
         return True
 
     async def _say_quick(self, text: str) -> None:
@@ -564,13 +727,18 @@ class VoiceAssistant:
         out = SpeechQueue(self.tts, self.speaker, self.fillers, on_item=self._guard_name, on_first_audio=self._first_audio,
                           on_error=self._voice_failed)
         out.on_unspeakable = lambda _text: self._cannot_speak(out.say)
-        reply = ReplyStream(out.say, claims_outcome)
+        speak_line = out.say
+        if not self._talks():
+            def speak_line(sentence, *args, **kwargs):  # talk back off: only a question for the user is said
+                if _questions_only(sentence) and not self.hands:  # hands mode: not even questions
+                    out.say(sentence, *args, **kwargs)
+        reply = ReplyStream(speak_line, claims_outcome)
         self._output, self._reply = out, reply
         said = {"fillers": 0, "last": 0.0, "narrated": set()}
 
         def filler(phrase: str | None) -> None:
             """A cached phrase, only before the real answer has started, at most two per turn."""
-            if (not phrase or self.fillers is None or self.fillers.get(phrase) is None or reply.spoken
+            if (not phrase or not self._talks() or self.fillers is None or self.fillers.get(phrase) is None or reply.spoken
                     or said["fillers"] >= 2 or self.interrupted or time.monotonic() - said["last"] < 1.5):
                 return
             said["fillers"] += 1
@@ -606,7 +774,7 @@ class VoiceAssistant:
                 self.out(f"{self.name}: [stopped]")
                 return
             for sentence in reply.finish(response.text, response.ok):
-                out.say(sentence)
+                speak_line(sentence)
             self._asked = response.text.rstrip().endswith("?")
             self.out(f"{self.name}: {response.text}")
             for line in response.action_lines() + describe_sources(response.sources):
@@ -723,10 +891,13 @@ class VoiceAssistant:
                     self.set_state(State.RECORDING)
                     self.out("(listening...)")
                     self._strict_language(follow_up)
-                    recorder = interrupt_recorder or self._begin_recording(start_timeout=follow_up_s)
+                    recorder = interrupt_recorder or self._begin_recording(
+                        start_timeout=HANDS_LISTEN_S if self.hands else follow_up_s)
                     audio = await self._finish_recording(recorder)
                     if audio is None:
-                        in_conversation = False
+                        in_conversation = self.hands  # hands mode listens until it is switched off
+                        if self.hands:
+                            continue
                         self.out(f"(Say \"{self.settings.voice.wake_phrase}\" when you need me.)")
                         continue
                 else:
@@ -758,7 +929,7 @@ class VoiceAssistant:
                     event(log, "No follow-up listening: the room is loud", noise=int(max(self._noise_floor, self._last_noise)))
                     self.out(f"(The room is loud: say \"{self.settings.voice.wake_phrase}\" when you need me.)")
                 loud = loud or music
-                in_conversation = follow_up_s > 0 and keep_talking and not loud
+                in_conversation = (follow_up_s > 0 and keep_talking and not loud) or self.hands
                 if not keep_talking and follow_up_s > 0:
                     self.out(f"(Say \"{self.settings.voice.wake_phrase}\" when you need me.)")
             return 0

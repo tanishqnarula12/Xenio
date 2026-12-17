@@ -6,7 +6,7 @@ import type { StreamStatus } from "../api/client";
 import type { Approval, AssistantSnapshot, Message, Snapshot, ToolActivity, UiSettings, VoiceInfo, XenioEvent } from "../api/types";
 import { IDLE_VOICE, type LocalVoice } from "../orb/machine";
 
-export type Topic = "runs" | "tasks" | "approvals" | "activity" | "schedules" | "health" | "agents" | "memory" | "profile" | "learning" | "skills" | "chats" | "foundry" | "brief";
+export type Topic = "runs" | "tasks" | "approvals" | "activity" | "schedules" | "health" | "agents" | "memory" | "profile" | "learning" | "skills" | "chats" | "foundry" | "brief" | "notifications";
 
 export interface Notice {
   id: string;
@@ -46,7 +46,7 @@ export interface AppState {
 export const initialState: AppState = {
   stream: "connecting", snapshot: null, assistant: null, conversation: [], images: {}, meeting: { id: "", lines: {}, gaps: 0, unavailable: "", items: {}, intelError: "" }, meetingTouched: "", modelChanged: "", streaming: null, arrived: null, tools: [], approvals: [],
   voice: IDLE_VOICE, voiceError: null, notices: [], settings: null,
-  revision: { runs: 0, tasks: 0, approvals: 0, activity: 0, schedules: 0, health: 0, agents: 0, memory: 0, profile: 0, learning: 0, skills: 0, chats: 0, foundry: 0, brief: 0 },
+  revision: { runs: 0, tasks: 0, approvals: 0, activity: 0, schedules: 0, health: 0, agents: 0, memory: 0, profile: 0, learning: 0, skills: 0, chats: 0, foundry: 0, brief: 0, notifications: 0 },
   loadError: null,
   lastEventAt: null,
 };
@@ -177,13 +177,16 @@ export class Store {
         this.set({ ...at, ...this.bump("runs", "agents") });
         return;
       case "engineering.milestone":
-        this.set({ ...at, ...this.bump("runs", "agents", "activity") });
+        this.set({ ...at, ...this.bump("runs", "agents", "activity", "notifications") });
         if (s.settings?.notifications === false && !d.action_required) return;
         this.notify({ tone: d.action_required ? "attention" : "info", title: String(d.title ?? "Engineering"),
           message: String(d.message ?? "") });
         return;
+      case "notifications.changed":
+        this.set({ ...at, ...this.bump("notifications") });
+        return;
       case "notification":
-        this.set({ ...at, ...this.bump("activity", "schedules") });
+        this.set({ ...at, ...this.bump("activity", "schedules", "notifications") });
         if (s.settings?.notifications === false && d.priority !== "high") return;
         this.notify({ tone: d.priority === "high" ? "attention" : "info", title: String(d.title ?? "XENIO"),
           message: String(d.message ?? "") });

@@ -174,7 +174,15 @@ export class FakeApi implements XenioApi {
     last_try: "", keep: 14, backups: [] }));
   brief = vi.fn(async (_fresh?: boolean, _signal?: AbortSignal): Promise<import("../api/types").DailyBriefData> => fakeBrief());
   briefOp = vi.fn(async (_op: string, _extra?: object): Promise<import("../api/types").DailyBriefData | { ok: boolean }> => ({ ok: true }));
+  notes: import("../api/types").NotificationItem[] = [];
+  notifications = vi.fn(async (): Promise<import("../api/types").NotificationCentre> =>
+    ({ items: this.notes, unread: this.notes.filter((n) => !n.read).length, available: true }));
+  notificationsOp = vi.fn(async (op: "read" | "clear", ids?: number[]): Promise<import("../api/types").NotificationCentre> => {
+    this.notes = op === "clear" ? [] : this.notes.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n));
+    return this.notifications();
+  });
   voiceFinish = vi.fn(async () => ({ finished: true }));
+  voiceHands = vi.fn(async (on: boolean) => ({ hands: on }));
   voiceLevel = vi.fn(async () => ({ level: 0.4, phase: "listening" as string | null }));
   subscribe = vi.fn((_since: number, onEvent: (e: XenioEvent) => void, onStatus: (s: StreamStatus) => void) => {
     this.listeners.push(onEvent);
