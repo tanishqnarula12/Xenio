@@ -196,7 +196,8 @@ def test_opening_xenio_reads_the_brief_once_on_xenios_voice(stack, tmp_path):  #
         done.set()
         return True
 
-    stack.ctl._daily_brief = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: dsa()}, clock=Clock(NINE))
+    # 9 AM where the tests run (CI is on UTC: 9 AM in India was 3:30 AM there, before the brief's day starts)
+    stack.ctl._daily_brief = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: dsa()}, clock=Clock(datetime(2026, 12, 11, 9, 0).astimezone()))
     stack.ctl.voice = SimpleNamespace(announce=announce, hush=lambda: None)
     try:
         status, body, _ = call(stack.server, "POST", "/api/v1/brief", {"op": "opened"})
