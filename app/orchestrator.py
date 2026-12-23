@@ -37,6 +37,7 @@ MSG_HERMES_TIMEOUT = "My reasoning engine is taking too long to answer. Please t
 MSG_HERMES_ERROR = "Something went wrong in my reasoning engine. Please try again."
 MSG_EMPTY_REPLY = "My reasoning engine returned an empty answer."
 MSG_DUPLICATE = "I'm already working on that exact request - I'll answer it once."
+TELL_AGAIN = 30  # messages after which a standing rule is told in full again
 
 
 _STATUS_LABEL = {"completed": "done", "failed": "FAILED", "in_progress": "unfinished", "pending": "not run"}
@@ -219,6 +220,7 @@ class Orchestrator:
         self.fast = fast_path  # app.fastpath.FastPath: simple commands without the model (None = always Hermes)
         self.pending_reminders: Callable[[], int] = _pending_reminders  # XENIO reminders waiting in Hermes' scheduler
         self._local_notes: list[str] = []  # what the fast path did since Hermes' last turn
+        self._rules: dict[str, tuple[str, str | None, int]] = {}  # standing rules this conversation has been told: text, session, messages since
         self.gate = gate
         self.paths = paths if isinstance(paths, PathPolicy) else PathPolicy(workspace=paths)
         self.sources = SourceLog(sources_file)
@@ -319,7 +321,7 @@ class Orchestrator:
                 return taught
             # V5.5: the language this request was spoken in (reply in it) and its language-independent intents
             local, self._local_notes = "\n".join(self._local_notes), []
-            notes = "\n".join(n for n in (context, local, await self._memory_note(text), await self._coach_note(), language_note(text)) if n)
+            notes = "\n".join(n for n in (self._standing(context), local, await self._memory_note(text), await self._coach_note(), language_note(text)) if n)
             message = f"{text}\n\n{notes}" if notes else text
             mark = self.sources.mark()
             self._declined, self._approved = [], []
@@ -438,10 +440,28 @@ class Orchestrator:
         if self.coach_lock is None:
             return ""
         try:
-            return await asyncio.to_thread(self.coach_lock)
+            note = await asyncio.to_thread(self.coach_lock)
         except Exception:  # noqa: BLE001 - never a reason for no answer
             log.exception("The DSA coach could not be asked")
             return ""
+        from app.teacher.dsa import DsaCoach
+
+        return self._once("coach", note, DsaCoach.lock_reminder(note)) if note else ""
+
+    # ---- rules that stand for the whole conversation: every copy stays in it and is sent again with each message ----
+
+    def _once(self, kind: str, full: str, short: str) -> str:
+        """``full`` the first time in this conversation (and again when it changed or was long ago), ``short`` after that."""
+        session = getattr(self.hermes, "session_id", None)
+        told = self._rules.get(kind)
+        self._rules[kind] = (full, session, told[2] + 1) if told and told[:2] == (full, session) and told[2] < TELL_AGAIN else (full, session, 0)
+        return short if self._rules[kind][2] else full
+
+    def _standing(self, context: str | None) -> str | None:
+        """The note of a spoken request: what else the context holds (a file, a record of the chat) goes as it is."""
+        from app.voice.assistant import VOICE_CONTEXT, VOICE_REMINDER
+
+        return context.replace(VOICE_CONTEXT, self._once("voice", VOICE_CONTEXT, VOICE_REMINDER)) if context and VOICE_CONTEXT in context else context
 
     async def _memory_note(self, text: str) -> str:
         """What XENIO has learned about the user that fits this message (app/memory/learned.py). Never a reason for no answer."""
@@ -454,13 +474,20 @@ class Orchestrator:
             return ""
 
     async def new_session(self) -> bool:
-        self._talk, self._taught_last, self._told = [], False, set()
+        self._talk, self._taught_last, self._told, self._rules = [], False, set(), {}
         try:
             await self.hermes.new_session()
             return True
         except HermesError as exc:
             event(log, "Could not start a new session", logging.ERROR, error=str(exc))
             return False
+
+    async def refresh(self) -> bool:
+        """A fresh session for the conversation that is going on. The caller tells the model how it went so far; the teacher keeps its view of it."""
+        talk, taught = self._talk, self._taught_last
+        ok = await self.new_session()
+        self._talk, self._taught_last = talk, taught
+        return ok
 
     async def close(self) -> None:
         await self.hermes.close()

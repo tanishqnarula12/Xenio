@@ -156,7 +156,7 @@ async def test_a_slow_transcription_is_hedged(make_settings):
     stt = OpenAICompatibleSTT(make_settings(STT_API_KEY="k", STT_API_URL="https://stt.example").stt, hedge_after=0.05)
     calls = []
 
-    async def once(audio, filename, content_type, prompt):
+    async def once(audio, filename, content_type, prompt, small=None):
         calls.append(time.monotonic())
         if len(calls) == 1:
             await asyncio.sleep(5)  # the slow first request
@@ -170,7 +170,7 @@ async def test_a_slow_transcription_is_hedged(make_settings):
     stt.hedge_after = 0
     calls.clear()
 
-    async def quick(*a):
+    async def quick(*a, small=None):
         calls.append(1)
         return "one"
 

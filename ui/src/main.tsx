@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, SignIn } from "./App";
+import { onPhone, watchInstall } from "./phone/door";
 import { OrbOverlay } from "./overlay/OrbOverlay";
 import { HttpApi, readToken, type XenioApi } from "./api/client";
 import { AppController } from "./state/controller";
@@ -21,7 +22,12 @@ async function choose(): Promise<XenioApi | null> {
 }
 
 const root = createRoot(document.getElementById("root")!);
-void choose().then((api) => {
+// Opened from XENIO's private address (app/ui/remote.py): the phone's own app. On the Mac itself nothing of it is loaded.
+const phone = import.meta.env.VITE_XENIO_DEMO !== "1" && onPhone();
+if (phone) {
+  watchInstall(); // the browser offers it once, early
+  void import("./phone/start").then(({ PhoneStart }) => root.render(<StrictMode><PhoneStart /></StrictMode>));
+} else void choose().then((api) => {
   if (!api) {
     root.render(<StrictMode><SignIn /></StrictMode>);
     return;

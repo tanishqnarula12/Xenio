@@ -1,19 +1,21 @@
-/** Today: the daily brief (2026-12-11). The day at one look, from the real sources: the calendar, important mail, the DSA
- * coach, tasks and reminders, plus "the one thing" to do first. Read out loud on XENIO's voice with one press. A source
- * that could not be read says so and why; nothing is filled in. */
+/** Today: the daily brief (2026-12-11). The day at one look, from the real sources: "the one thing" to do first and all else that
+ * needs you (2026-12-23), the calendar, important mail, what XENIO sent for you, the DSA coach, tasks and reminders. Read out loud
+ * on XENIO's voice with one press. A source that could not be read says so and why; nothing is filled in. */
 import {
   ArrowRight, BellRing, CalendarDays, CheckCircle2, Circle, Clock, Flame, Inbox, ListChecks, RefreshCw, Repeat,
-  Settings2, ShieldAlert, Sparkles, Swords, Target, Trophy, X, type LucideIcon,
+  Send, Settings2, ShieldAlert, Sparkles, Swords, Target, Trophy, X, type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BriefEvent, BriefSettings, BriefThing, DailyBriefData } from "../api/types";
+import type { BriefEvent, BriefPost, BriefSettings, DailyBriefData } from "../api/types";
+import { inGmail } from "../mail/bits";
+import { Day, LOOK, Needs, place, Press } from "../mail/Needs";
+import type { DayCount, MailAct } from "../mail/types";
 import { useApp } from "../state/context";
+import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { PlayBrief } from "./PlayBrief";
 
-const THING_ICON: Record<BriefThing["kind"], LucideIcon> = {
-  meeting: CalendarDays, task: ListChecks, streak: Flame, dsa: Target, plan: Sparkles, resolve: Repeat, open: Sparkles,
-};
+const THING_ICON: Record<string, LucideIcon> = { dsa: Target, plan: Sparkles, resolve: Repeat, open: Sparkles };
 
 const clock = (iso: string) => {
   const m = /T(\d{2}):(\d{2})/.exec(iso);
@@ -96,19 +98,39 @@ function FragmentWithNow({ showNow, now, children }: { showNow: boolean; now: Da
 
 const hue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 
-function Mail({ data }: { data: NonNullable<DailyBriefData["sections"]["inbox"]> }) {
-  const msgs = data.messages ?? [];
-  const gmail = /@gmail\.com$|@googlemail\.com$/i.test(data.account ?? "");
-  if (!msgs.length) return <div className="td-empty"><Inbox size={22} aria-hidden="true" /><p><strong>Inbox zero (for what matters).</strong> No important unread email.</p></div>;
+/** What XENIO found important, in its words; then what else is unread. */
+function Mail({ data, post }: { data: NonNullable<DailyBriefData["sections"]["inbox"]>; post: BriefPost }) {
+  const matters = (post.matters ?? []).map((m) => ({ id: m.id, from: m.sender, subject: m.summary, snippet: m.deadline, important: true, unread: undefined, thread: m.thread }));
+  const read = new Set(matters.map((m) => m.id));
+  const msgs = [...matters, ...(data.messages ?? []).filter((m) => !read.has(m.id)).map((m) => ({ ...m, thread: m.id }))].slice(0, 6);
+  const account = post.account || data.account || "";
+  const gmail = Boolean(post.account) || /@gmail\.com$|@googlemail\.com$/i.test(account);
+  if (!msgs.length) return <div className="td-empty"><Inbox size={22} aria-hidden="true" /><p><strong>Nothing new.</strong> No email in the last two days.</p></div>;
   return (
     <ul className="td-mail">
       {msgs.map((m) => {
         const inner = (<><span className="td-avatar" style={{ "--h": hue(m.from) } as React.CSSProperties} aria-hidden="true">{m.from.trim().charAt(0).toUpperCase() || "?"}</span>
-          <span className="td-mail__body"><span className="td-mail__from">{m.from}</span><span className="td-mail__subject">{m.subject}</span>
+          <span className="td-mail__body"><span className="td-mail__from">{m.from}{m.important && m.unread !== false && <span className="td-mail__tag">Important</span>}</span><span className="td-mail__subject">{m.subject}</span>
             {m.snippet && <span className="td-mail__snip">{m.snippet}</span>}</span></>);
-        return <li key={m.id}>{gmail ? <a href={`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(m.id)}`} target="_blank" rel="noreferrer">{inner}</a> : <div>{inner}</div>}</li>;
+        return <li key={m.id} className={m.unread === false ? "is-read" : undefined}>{gmail ? <a href={inGmail(account, m.thread)} target="_blank" rel="noreferrer">{inner}</a> : <div>{inner}</div>}</li>;
       })}
     </ul>
+  );
+}
+
+const COUNTS: [keyof DayCount, string, boolean][] = [["sent", "Emails sent", false], ["first", "First letters", true], ["follow", "Follow-ups", true], ["alone", "Answered by XENIO", true], ["yours", "Sent with your yes", true],
+  ["answered", "Answers you got", false], ["interested", "Interested", true], ["read", "Emails read for you", false]];
+
+/** The mailroom in numbers. A line that is zero on both days is left out. */
+function Sent({ post }: { post: BriefPost }) {
+  const [before, now] = [post.yesterday!, post.today!];
+  const rows = COUNTS.filter(([key]) => before[key] || now[key]);
+  if (!rows.length) return <div className="td-empty"><Send size={22} aria-hidden="true" /><p><strong>Nothing yet.</strong> {post.outreach ? "No email went out or came in since yesterday." : <><a href={href("mail")}>Give XENIO a list of companies</a> and it writes to them.</>}</p></div>;
+  return (
+    <table className="td-count">
+      <thead><tr><td /><th scope="col">Yesterday</th><th scope="col">Today</th></tr></thead>
+      <tbody>{rows.map(([key, words, part]) => <tr key={key} className={part ? "is-part" : undefined}><th scope="row">{words}</th><td>{before[key]}</td><td>{now[key]}</td></tr>)}</tbody>
+    </table>
   );
 }
 
@@ -191,7 +213,7 @@ function SettingsDialog({ s, close, save }: { s: BriefSettings; close: () => voi
       <div className="dialog td-settings" role="dialog" aria-modal="true" aria-labelledby="td-set-h" onClick={(e) => e.stopPropagation()}>
         <header className="td-settings__head"><h2 id="td-set-h">Daily brief</h2><button type="button" className="icon-btn" aria-label="Close" onClick={close}><X size={16} /></button></header>
         <div className="td-settings__row">
-          <span><strong>Make it every morning</strong><span className="meta">You get a notice when it is ready</span></span>
+          <span><strong>Make it every morning</strong><span className="meta">You get a notice here and on your phone</span></span>
           <label className="switch"><input type="checkbox" role="switch" checked={s.on} disabled={busy} aria-label={`Every morning: ${s.on ? "on" : "off"}`}
             onChange={() => void change({ on: !s.on })} /><span className="switch__track" aria-hidden="true" /></label>
         </div>
@@ -222,15 +244,15 @@ function SettingsDialog({ s, close, save }: { s: BriefSettings; close: () => voi
 
 export function TodayPage() {
   const { app } = useApp();
-  const res = useResource((sig) => app.api.brief(false, sig), ["brief"]);
-  const [fresh, setFresh] = useState<DailyBriefData | null>(null);
+  const res = useResource((sig) => app.api.brief(false, sig), ["brief", "mail"]);
+  const [b, setBrief] = useState<DailyBriefData | null>(null); // the latest one, however it came
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
-  const b = fresh && (!res.data || fresh.made >= res.data.made) ? fresh : res.data;
   const seenSent = useRef(false);
 
+  useEffect(() => { if (res.data) setBrief(res.data); }, [res.data]);
   useEffect(() => { const t = window.setInterval(() => setNow(new Date()), 30_000); return () => window.clearInterval(t); }, []);
   useEffect(() => {
     if (b && !b.seen && !seenSent.current) { seenSent.current = true; void app.api.briefOp("seen").catch(() => {}); }
@@ -238,11 +260,12 @@ export function TodayPage() {
 
   const refresh = async () => {
     setRefreshing(true); setError("");
-    try { setFresh(await app.api.brief(true)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setRefreshing(false); }
+    try { setBrief(await app.api.brief(true)); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setRefreshing(false); }
   };
   const save = async (c: Partial<BriefSettings>) => {
-    try { setFresh(await app.api.briefOp("settings", c) as DailyBriefData); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    try { setBrief(await app.api.briefOp("settings", c) as DailyBriefData); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
+  const act: MailAct = async (op, extra) => { const mail = await app.api.mailOp(op, extra); res.reload(); return mail; };
 
   const part = b?.part ?? (now.getHours() < 12 ? "morning" : now.getHours() < 17 ? "afternoon" : "evening");
   const stars = useMemo(() => Array.from({ length: 18 }, (_, i) => ({ left: `${(i * 53) % 100}%`, top: `${(i * 37) % 70}%`, d: `${(i % 5) * 0.7}s` })), []);
@@ -259,8 +282,14 @@ export function TodayPage() {
     );
   }
 
-  const s = b.sections;
-  const Thing = THING_ICON[b.one_thing.kind] ?? Sparkles;
+  const s = b.sections, one = b.one_thing, post: BriefPost = s.mail?.available ? s.mail : { available: false }, account = post.account ?? "";
+  const first = (b.needs ?? []).find((x) => x.kind === one.kind && x.title === one.title);
+  const rest = (b.needs ?? []).filter((x) => x !== first);
+  const to = first && place(first, account);
+  const go = !to ? { href: one.href, words: one.action, out: false } : "id" in to ? { href: href("mail", to.id), words: to.words, out: false } : to;
+  const Thing = THING_ICON[one.kind] ?? LOOK[one.kind]?.[0] ?? Sparkles;
+  const later = (post.coming ?? []).filter((d) => new Date(d.start * 1000).toDateString() !== now.toDateString()).slice(0, 4); // today's stand in the schedule
+  const row = (i: number) => ({ "--i": i }) as React.CSSProperties;
   const heads = s.heads_up?.available ? s.heads_up.items ?? [] : [];
   const madeAt = new Date(b.made);
   return (
@@ -284,12 +313,22 @@ export function TodayPage() {
         {error && <p className="td-error" role="alert">{error}</p>}
       </section>
 
-      <a className={`td-one td-one--${b.one_thing.kind}`} href={b.one_thing.href}>
+      <div className={`td-one td-one--${one.kind}`}>
         <span className="td-one__glow" aria-hidden="true" />
         <span className="td-one__icon" aria-hidden="true"><Thing size={22} /></span>
-        <span className="td-one__text"><span className="td-one__label">Your one thing</span><strong>{b.one_thing.title}</strong><span className="td-one__why">{b.one_thing.why}</span></span>
-        <span className="td-one__go">{b.one_thing.action} <ArrowRight size={15} aria-hidden="true" /></span>
-      </a>
+        <span className="td-one__text" id="td-one"><span className="td-one__label">Your one thing</span> <strong>{one.title}</strong> <span className="td-one__why">{one.why}</span></span>
+        <span className="td-one__do">
+          {first?.do && <Press x={first} act={act} />}
+          <a className="td-one__go" id="td-go" aria-labelledby="td-one td-go" href={go.href} {...(go.out ? { target: "_blank", rel: "noreferrer" } : {})}>{go.words} <ArrowRight size={15} aria-hidden="true" /></a>
+        </span>
+      </div>
+
+      {rest.length > 0 && (
+        <section className="td-needs" aria-labelledby="td-needs-h">
+          <h2 id="td-needs-h">{first ? "Also needs you" : "Needs you"}</h2>
+          <Needs items={rest} account={account} act={act} onOpen={(id) => { window.location.hash = href("mail", id); }} />
+        </section>
+      )}
 
       {heads.length > 0 && (
         <div className="td-heads" aria-label="Heads up">
@@ -298,20 +337,24 @@ export function TodayPage() {
       )}
 
       <div className="td-grid">
-        <Card icon={CalendarDays} title="Schedule" className="td-card--schedule" style={{ "--i": 0 } as React.CSSProperties}
+        <Card icon={CalendarDays} title="Schedule" className="td-card--schedule" style={row(0)}
           meta={s.schedule?.available ? `${(s.schedule.events ?? []).length} today` : undefined}>
           {s.schedule ? (s.schedule.available ? <Schedule events={s.schedule.events ?? []} now={now} /> : <Missing what="your calendar" reason={s.schedule.reason} />)
             : <Missing what="your calendar" reason="Google Calendar is not connected" />}
+          {later.length > 0 && <div className="td-later"><h3>Coming up</h3><ul>{later.map((d) => <Day key={d.id} d={d} />)}</ul></div>}
         </Card>
-        <Card icon={Swords} title="DSA" className="td-card--dsa" style={{ "--i": 1 } as React.CSSProperties}
+        {post.on && post.today && post.yesterday && (
+          <Card icon={Send} title="Sent for you" className="td-card--sent" style={row(1)} meta={<a href={href("mail")}>Open Mail</a>}><Sent post={post} /></Card>
+        )}
+        <Card icon={Swords} title="DSA" className="td-card--dsa" style={row(2)}
           meta={s.dsa?.available && s.dsa.level ? `Lv ${s.dsa.level.level} · ${s.dsa.level.title}` : undefined}>
           {s.dsa?.available ? <Dsa d={s.dsa} /> : <Missing what="the DSA coach" reason={s.dsa?.reason} />}
         </Card>
-        <Card icon={Inbox} title="Important mail" className="td-card--mail" style={{ "--i": 2 } as React.CSSProperties}
-          meta={s.inbox?.available ? `${(s.inbox.messages ?? []).length} unread` : undefined}>
-          {s.inbox?.available ? <Mail data={s.inbox} /> : <Missing what="your email" reason={s.inbox?.reason} />}
+        <Card icon={Inbox} title="Email" className="td-card--mail" style={row(3)}
+          meta={s.inbox?.available ? ((n) => n ? `${n} unread` : "all read")(s.inbox.unread ?? (s.inbox.messages ?? []).length) : undefined}>
+          {s.inbox?.available ? <Mail data={s.inbox} post={post} /> : <Missing what="your email" reason={s.inbox?.reason} />}
         </Card>
-        <Card icon={ListChecks} title="Tasks & reminders" className="td-card--tasks" style={{ "--i": 3 } as React.CSSProperties}
+        <Card icon={ListChecks} title="Tasks & reminders" className="td-card--tasks" style={row(4)}
           meta={s.tasks?.available && s.tasks.counts ? `${s.tasks.counts.open ?? 0} open` : undefined}>
           <Tasks data={s.tasks} reminders={s.reminders} />
         </Card>

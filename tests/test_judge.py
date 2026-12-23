@@ -267,6 +267,49 @@ class TestXenioHelpsWithTheCode:
         coach.reveal(p["id"])
         assert coach.fix(p["id"], starter, "cpp")["code"].strip() == CPP.strip()  # once it is over, any fix
 
+    THREE_SUM = ("class Solution {\npublic:\n    vector<vector<int>> threeSum(vector<int>& nums) {\n        sort(nums.begin(), nums.end());\n        vector<vector<int>> r;\n"
+                 "        for(int i=0;i<nums.size();i++)\n        int l= i+1, h=nums.size()-1;\n        while(l<h) {\n             int s=nums[i]+nums[l]+nums[h];\n"
+                 "             if(s<0) l++;\n             else if(s>0) h--;\n             else{\n                 r.push_back({nums[i],nums[l++],nums[h--]});\n"
+                 "                 while(l<h && nums[l]==nums[l-1]) l++;\n                 while(l<h && nums[h]==nums[h+1]) h--;\n             }\n             }\n        }\n"
+                 "        return r;\n    }\n};\n")
+
+    def test_a_missing_brace_is_put_back_by_the_compiler_and_no_model(self):
+        """2026-12-22, "stuck on this window": this very code waited minutes for a model."""
+        body = {"style": "function", "signature": {"function": "threeSum", "params": [{"name": "nums", "type": "int[]"}], "returns": "int[][]", "compare": "any_order"},
+                "examples": [{"args": ["[1,2,-3,7]"], "output": "[[-3,1,2]]"}]}
+        started = time.monotonic()
+        fixed, change = DsaCoach._slip(body, "cpp", self.THREE_SUM)
+        assert change == {"line": "6", "what": 'added the missing "{"'} and fixed == self.THREE_SUM.replace("i++)\n", "i++) {\n") and time.monotonic() - started < 15
+        semi = fixed.replace("vector<vector<int>> r;", "vector<vector<int>> r")
+        assert DsaCoach._slip(body, "cpp", semi) == (fixed, {"line": "5", "what": 'added the missing ";"'})
+        assert DsaCoach._slip(body, "cpp", fixed) is None and DsaCoach._slip(body, "python", "def f(:") is None  # nothing to put back; not ours
+
+    def test_a_slip_is_fixed_and_counted_without_asking_anyone(self, world):
+        coach, nabh = world
+        nabh.answers.append(two_sum_problem({"small": 5, "medium": 0, "large": 0}))
+        p = coach.practice(1)
+        out = coach.fix(p["id"], CPP.replace(") {\n", ")\n", 1), "cpp")
+        assert not nabh.chats and out["check"]["compiles"] and out["check"]["passed"] == 2 and out["cost"] == 2 and out["changes"][0]["what"] == 'added the missing "{"'
+
+    def test_a_silent_model_keeps_nobody_waiting(self, world):
+        coach, _ = world
+
+        class Models:
+            def chat(self, messages, model="", **kw):
+                if model == "hangs":
+                    time.sleep(5)
+                return {"empty": "", "good": "the answer"}.get(model, "late")
+        models = Models()
+        coach._models = lambda job, avoid="": [(models, m, False) for m in ("empty", "hangs", "good")]
+        ask = lambda client, model: client.chat([], model=model)  # noqa: E731
+        started = time.monotonic()
+        assert coach._race("ask", ask, "to answer", lambda t: bool(t), 0.2, 3) == "the answer" and coach.used == "good" and time.monotonic() - started < 2
+        coach._models = lambda job, avoid="": [(models, "hangs", False)]
+        started = time.monotonic()
+        with pytest.raises(TeachError, match="taking too long"):
+            coach._race("ask", ask, "to answer", lambda t: bool(t), 0.2, 0.5)
+        assert time.monotonic() - started < 2
+
     def test_code_is_formatted_by_a_real_formatter_without_a_model(self):
         assert dsa.format_code("cpp", "class Solution{public:int f(vector<int>&a){return a.size();}};") == (
             "class Solution {\npublic:\n    int f(vector<int>& a) {\n        return a.size();\n    }\n};\n")

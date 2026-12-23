@@ -33,6 +33,17 @@ SOFTWARE.
 XENIO's own additions (the sixteen states, the lattice, constellation and scan shapes, the palette, the GSAP-driven
 transitions and the state machine) are part of XENIO.
 
+## movin "Particle Agent"
+
+XENIO's agent on Home (`src/agent/`) adapts "Particle Agent" by movin: the bust made of points, the phase patterns on it,
+the ring overhead and the pointer's push. The phase colours, the aura, the voice (its gain, the strands that run into
+and out of the head, the syllable beat) and the engine around it are XENIO's.
+Source: https://21st.dev/@movin/components/particle-agent (published on 21st.dev; its page states no licence that we found).
+
+## "Liquid Glass Button" from 21st.dev
+
+The glass buttons on Home (`src/components/Glass.tsx`, `.glass` in `src/styles/app.css`) adapt the rim shadows of a "Liquid Glass Button" component published on 21st.dev. We have not found a licence for it.
+
 ## Libraries
 
 | Package | Version | License |
@@ -40,6 +51,7 @@ transitions and the state machine) are part of XENIO.
 | react, react-dom | 19.3.1 | MIT |
 | gsap | 3.15.0 | GSAP Standard "no charge" license (https://gsap.com/standard-license) |
 | lucide-react | 1.59.0 | ISC |
+| qrcode-generator | 2.0.4 | MIT (Kazuhiko Arase) |
 
 Build and test tools (vite, typescript, vitest, testing-library, jsdom) are development dependencies only and are not
 part of the built interface.

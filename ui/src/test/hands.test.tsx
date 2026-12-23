@@ -27,7 +27,7 @@ describe("Reflex (hands mode: the aura button in the top-right corner)", () => {
   it("is no longer in the chat bar", async () => {
     const api = new FakeApi();
     api.snap = engineSnap();
-    await renderApp(api);
+    await renderApp(api, "chat");
     const input = await screen.findByLabelText("Message XENIO");
     const form = input.closest("form")!;
     expect(form.querySelector(".hands-btn")).toBeNull();
@@ -38,7 +38,7 @@ describe("Reflex (hands mode: the aura button in the top-right corner)", () => {
     const api = new FakeApi();
     api.snap = snapshot({ voice: { stt: true, tts: true } } as never);
     await renderApp(api);
-    await screen.findByLabelText("Message XENIO");
+    await screen.findByRole("button", { name: "Speak to XENIO" });
     expect(screen.queryByRole("button", { name: /Reflex/ })).toBeNull();
   });
 });

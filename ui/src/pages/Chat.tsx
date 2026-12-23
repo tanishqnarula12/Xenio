@@ -10,13 +10,9 @@ import { useOrbState } from "../components/useOrbState";
 import { useApp, useAppState } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
+import { greeting } from "./greeting";
 
 /** The empty chat's greeting, by the hour, as Claude's: calm, one line. */
-export function greeting(now = new Date()): string {
-  const h = now.getHours();
-  return h < 5 ? "Working late?" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-}
-
 function whenOf(iso: string, now = new Date()): string {
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(now) - day(new Date(iso))) / 86_400_000);
@@ -197,7 +193,7 @@ export function ChatPage() {
             <IconButton label={side ? "Hide your chats" : "Show your chats"} icon={History} aria-pressed={side} onClick={() => setSide((v) => !v)} />
             <IconButton label="New conversation" icon={MessageSquarePlus} onClick={newConversation} />
             <IconButton label="Share this chat" icon={Share} onClick={() => setSharing(true)} />
-            <a className="icon-btn" href={href("home")} aria-label="Talk to XENIO, with the orb" title="Talk to XENIO, with the orb"><AudioLines size={18} aria-hidden="true" /></a>
+            <a className="icon-btn" href={href("home")} aria-label="Talk to XENIO" title="Talk to XENIO"><AudioLines size={18} aria-hidden="true" /></a>
           </>
         );
         return slot ? createPortal(bar, slot) : <div className="chat-page__bar">{bar}</div>;  // in the top bar: no row of its own

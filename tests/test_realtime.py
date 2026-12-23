@@ -663,3 +663,138 @@ def test_a_bare_name_with_no_such_control_does_nothing():
     # run() returns before planning when the bare name is not on the screen: no model, no click
     import inspect
     assert "I don't see" in inspect.getsource(Agent.run)
+
+
+# ---- 2026-12-22: what the logs of the user's own sessions showed --------------------------------------------------------
+
+
+async def test_closing_xenio_ends_a_running_task_instead_of_being_swallowed():
+    """A correction or a stop raised CancelledError inside the loop, the same one a quit uses: the quit was swallowed and the backend lived on."""
+    for stopped_first in (False, True):
+        agent, _, _ = agent_for([SHOP] * 9, ['type #1 "a long line that takes a while to write"\n' * 4] * 9, delay=0.03)
+        task = asyncio.ensure_future(agent.run("search for headphones"))
+        await asyncio.sleep(0.08)
+        if stopped_first:
+            agent.stop()
+        task.cancel()
+        done, _ = await asyncio.wait([task], timeout=3)
+        assert done and (task.cancelled() or stopped_first) and not agent.running
+
+
+async def test_close_ends_the_task_and_lets_go_of_the_helper():
+    agent, screen, _ = agent_for([SHOP] * 9, ["scroll 5"] * 9, delay=0.03)
+    closed = []
+    screen.close = lambda: closed.append("screen")
+    rt = Runtime(agent_factory=lambda: agent)
+    task = asyncio.ensure_future(rt.agent.run("scroll forever"))
+    await asyncio.sleep(0.05)
+    rt.close()
+    r = await asyncio.wait_for(task, 3)
+    assert r.status == "stopped" and closed == ["screen"]
+
+
+async def test_a_step_that_changed_nothing_is_not_repeated_and_the_next_look_has_a_picture():
+    agent, screen, _ = agent_for([SHOP], ['click #2 "Search"', 'click #2 "Search"', 'done "Found it."'])
+    looks = []
+    read = screen.read
+    screen.call = lambda cmd, timeout=None, **a: screen.pressed.append(cmd) or {"pressed": True}  # pressed, and the screen stays as it was
+    screen.read = lambda with_image=None, budget=0.6: looks.append(with_image) or read(with_image, budget)
+    r = await agent.run("find the headphones")
+    assert r.status == "done" and screen.pressed.count("press_at") == 1
+    assert "was not done again" in str(agent.planner.calls[2]) and True in looks
+
+
+async def test_the_same_words_are_not_typed_twice_in_a_row():
+    agent, _, _ = agent_for([SHOP] * 5, ['type #1 "google.com\\n"', 'type #1 "google.com\\n"', 'done "Opened Google."'])
+    r = await agent.run("search google.com in the bar")
+    assert r.status == "done"
+    assert [c for c in agent.executor.controller.calls if c[0] == "text"] == [("text", "google.com")]
+
+
+async def test_when_it_is_really_stuck_it_says_where():
+    agent, screen, _ = agent_for([SHOP], ['click #2 "Search"'] * 9)
+    screen.call = lambda cmd, timeout=None, **a: {"pressed": True}
+    r = await agent.run("find the headphones")
+    assert r.status == "ask" and "Search" in r.say and "same step" not in r.say
+
+
+async def test_click_next_is_one_click():
+    wizard = [[el(1, "button", "Next"), el(2, "statictext", f"Step {i}")] for i in range(6)]
+    agent, screen, _ = agent_for(wizard, ['click #1 "Next"\nclick #1 "Next"\n'] * 6)
+    r = await agent.run("Click next.")
+    assert r.status == "done" and len(screen.pressed) == 1
+
+
+def test_single_clicks_and_addresses_are_told_from_longer_jobs():
+    from app.realtime.agent import _bare_address, is_one_shot, is_single_click
+
+    assert is_single_click("Click next.") and is_single_click("now tap the History tab")
+    assert not is_single_click("click next until client profile") and not is_single_click("click search and open the first one")
+    assert is_one_shot("Scroll up a little bit, just a little bit.") and not is_one_shot("scroll until you see the price")
+    assert _bare_address("crm.example.in") == "crm.example.in" and _bare_address("Open crm.example.in.") == "crm.example.in"
+    assert not _bare_address("open the crm") and not _bare_address("open notes.txt")
+
+
+def test_a_control_as_big_as_the_page_is_never_a_target():
+    from app.realtime.agent import _by_name
+    from app.realtime.screen import _is_the_page
+
+    window = (0, 33, 1465, 878)
+    page = {"role": "group", "name": "Skip to main content [ ] import numpy as np import matplotlib.pyplot as plt " * 2, "rect": [0, 33, 1465, 845]}
+    assert _is_the_page(page, window)
+    assert not _is_the_page({**page, "role": "textarea"}, window)          # a document being written in
+    assert not _is_the_page({**page, "name": "Video player"}, window)      # a video that fills the window
+    row = el(1, "group", "Marriage 6 % 12 % 10 % Equity Mutual Funds and a lot more text in the whole row")
+    snap = Snapshot(0.0, elements=[row, el(2, "button", "Equity Mutual Funds")])
+    assert _by_name(snap, 1, "Equity Mutual Funds") == 2                   # the control itself, not the row round it
+
+
+async def test_a_locked_model_that_hangs_is_asked_again_then_another_answers(monkeypatch):
+    from app.realtime import planner as planner_mod
+
+    monkeypatch.setattr(planner_mod, "LOCKED_REASK", 0.05)
+    monkeypatch.setattr(planner_mod, "LOCKED_BACKUP", 0.05)
+    p = Planner("https://example.invalid/v1", "k", text_models=("mine", "other"))
+    p.lock("mine")
+    asked = []
+
+    def attempt(key, model, messages, max_tokens, push, cancelled, holder):
+        asked.append(model)
+        if model == "mine":
+            cancelled.wait(2)
+            return
+        push(key, "click #1\n", None)
+        push(key, "", None)
+
+    p._attempt = attempt
+    began = time.monotonic()
+    assert "".join([x async for x in p.stream([{"role": "user", "content": "x"}])]) == "click #1\n"
+    assert asked == ["mine", "mine", "other"] and time.monotonic() - began < 1
+
+
+def test_talk_is_not_a_command_but_a_named_control_is_for_the_running_task():
+    from app.realtime import hands_command
+
+    assert not hands_command("I'm going to go back to the next video.")
+    assert hands_command("I want you to open the next video") and hands_command("You keep clicking next, get to client profile.")
+    agent, screen, _ = agent_for([[el(1, "link", "Untitled1.ipynb"), el(2, "button", "History")]], [])
+    agent.last_screen = screen.read()
+    assert agent.names_a_control("the History tab") and agent.names_a_control("Untitled1.ipynb.")
+    assert not agent.names_a_control("what a nice day") and not agent.names_a_control("ha")
+
+
+def test_switching_reflex_off_stops_what_it_is_doing(monkeypatch):
+    from types import SimpleNamespace
+
+    from app import realtime
+    from app.ui.voice import UiVoice
+
+    stopped = []
+    monkeypatch.setattr(realtime, "runtime", lambda: SimpleNamespace(stop=stopped.append, warm=lambda: None))
+    voice = UiVoice.__new__(UiVoice)
+    voice.hands, voice._recorder, voice._state = True, None, None
+    voice.ctl = SimpleNamespace(state=SimpleNamespace(hands=True, heard="x"), publish_state=lambda: None)
+    voice.set_hands(False)
+    assert stopped == ["Reflex was switched off"]
+    voice.set_hands(False)
+    assert len(stopped) == 1

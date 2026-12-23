@@ -436,7 +436,7 @@ describe("files in the chat", () => {
 
   it("a file can be added, shows as a chip, and goes with the message", async () => {
     const api = new FakeApi();
-    await renderApp(api, "home");
+    await renderApp(api, "chat");
     const box = await screen.findByLabelText("Add files", { selector: "input" });
     await userEvent.upload(box, file("notes.txt"));
     expect(api.upload).toHaveBeenCalledTimes(1);
@@ -450,7 +450,7 @@ describe("files in the chat", () => {
 
   it("a file alone can be sent", async () => {
     const api = new FakeApi();
-    await renderApp(api, "home");
+    await renderApp(api, "chat");
     await userEvent.upload(await screen.findByLabelText("Add files", { selector: "input" }), file("notes.txt"));
     await screen.findByText("notes.txt");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -460,7 +460,7 @@ describe("files in the chat", () => {
   it("a failed upload says why and the message is not lost", async () => {
     const api = new FakeApi();
     api.upload.mockRejectedValue(new Error("That file is too large: 80 MB is the limit."));
-    await renderApp(api, "home");
+    await renderApp(api, "chat");
     await screen.findByLabelText("Add files", { selector: "input" });
     await userEvent.type(composer(), "keep me");
     await userEvent.upload(screen.getByLabelText("Add files", { selector: "input" }), file("big.pdf", "application/pdf"));
@@ -470,7 +470,7 @@ describe("files in the chat", () => {
 
   it("no more than five in one message", async () => {
     const api = new FakeApi();
-    await renderApp(api, "home");
+    await renderApp(api, "chat");
     await userEvent.upload(await screen.findByLabelText("Add files", { selector: "input" }), Array.from({ length: 7 }, (_, i) => file(`f${i}.txt`)));
     expect(await screen.findByText(/At most 5 files/)).toBeInTheDocument();
     expect(api.upload).toHaveBeenCalledTimes(5);

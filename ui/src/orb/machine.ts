@@ -83,7 +83,7 @@ export function describe(state: OrbState, assistant: AssistantSnapshot | null): 
     case "INITIALIZING": return { label: "Starting", sentence: "Starting Hermes, XENIO's reasoning engine." };
     case "IDLE": return { label: "Ready", sentence: "Ready when you are." };
     case "LISTENING": return { label: "Listening", sentence: "Listening. Stop talking and XENIO takes it from there." };
-    case "PROCESSING": return { label: "Working on it", sentence: "Working on your request." };
+    case "PROCESSING": return { label: "Working on it", sentence: assistant?.net ? `${assistant.net}.` : "Working on your request." };
     case "THINKING": return { label: "Thinking", sentence: "Thinking it through." };
     case "SEARCHING": return { label: hands(assistant)?.label ?? "Looking it up", sentence: hands(assistant)?.sentence ?? (tool ? `Looking it up: ${tool}.` : "Looking it up.") };
     case "PLANNING": return { label: "Planning", sentence: "Planning the work with the engineering team." };
@@ -126,6 +126,12 @@ const TOOL_WORDS: Record<string, string> = {
   xenio_find_ui: "reading the window", xenio_open_app: "opening an app", xenio_gui: "using the keyboard and mouse",
   xenio_media: "controlling music", terminal: "running a command", xenio_engineering: "the engineering team",
   xenio_teach: "getting that ready", xenio_image: "making a picture", xenio_form: "filling the form", xenio_browser: "working in the browser", xenio_profile: "checking your details",
+  session_search: "looking through past chats", memory: "remembering that", vision_analyze: "looking at a picture",
+  browser_snapshot: "looking at the page", browser_vision: "looking at the page", execute_code: "running code", process: "running a command",
+  xenio_github: "checking GitHub", xenio_tasks: "checking your tasks", xenio_daily_briefing: "getting your day together",
+  xenio_notifications: "checking your notifications", xenio_inspect_path: "checking a file", xenio_move_path: "moving a file",
+  xenio_create_directory: "making a folder", xenio_delete_path: "deleting a file", xenio_calendar_create_event: "adding it to your calendar",
+  xenio_schedule: "setting a reminder", xenio_window: "arranging your windows", xenio_list_apps: "checking your apps",
   xenio_open_url: "opening a page", xenio_download_file: "downloading a file", patch: "editing a file", write_file: "writing a file",
 };
 

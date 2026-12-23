@@ -1,0 +1,3 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/all" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pill" android:paddingStart="24dp" android:paddingEnd="24dp" android:paddingTop="12dp" android:paddingBottom="12dp">
+    <ImageView android:id="@+id/hero" android:layout_width="match_parent" android:layout_height="34dp" android:layout_gravity="center" android:scaleType="fitCenter" android:contentDescription="" />
+</FrameLayout>

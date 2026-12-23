@@ -3,8 +3,11 @@
 // context that is reverted when its component goes away, and reduced motion swaps travel for a short fade.
 
 import { gsap } from "gsap";
-import { useEffect, useLayoutEffect, useState, type DependencyList, type RefObject } from "react";
+import { useLayoutEffect, type DependencyList, type RefObject } from "react";
 import { useAppState } from "../state/context";
+import { usePrefersReducedMotion } from "./prefers";
+
+export { usePrefersReducedMotion };
 
 export const MOTION = {
   fast: 0.16,
@@ -14,19 +17,6 @@ export const MOTION = {
   easeIn: "power2.in",
   rise: 10, // px a page or a block travels as it arrives
 } as const;
-
-export function usePrefersReducedMotion(): boolean {
-  const query = "(prefers-reduced-motion: reduce)";
-  const [reduced, setReduced] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const mq = matchMedia(query);
-    const on = () => setReduced(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return reduced;
-}
 
 /** The user's choice in Settings wins; "system" follows the operating system's reduce-motion setting. */
 export function useReducedMotion(): boolean {

@@ -5,6 +5,23 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 
 ## [Unreleased]
 
+### Added
+- **XENIO Mobile**, an Android app: XENIO calls you (reminders, calendar, urgent mail, interested companies), reads its
+  notifications out loud, briefs you at nine, and has widgets made of dots. Calls end by themselves when all is settled.
+- **XENIO Cloud**: mail, outreach, reminders, the briefing and talking on a small server of your own, also while the Mac is off.
+- **Outreach** from a file, a list or a linked Google Sheet: a letter for each company, follow-ups, answers, and interviews
+  in your calendar. Nothing is sent before you press Start.
+- **Mail** that is sorted, summarised and answered by your rules, with an approval queue.
+- **Phone access to the Mac** over Tailscale, with approvals and the screen live.
+- **A figure for XENIO on Home**, made of particles, with its own look for each activity and for music.
+- **Notifications read out loud** on the Mac, for the apps you choose.
+- **Mark and ask** in lessons, and solutions in the language you are coding in.
+
+### Fixed
+- Reflex no longer keeps running after XENIO is closed.
+- The daily brief shows its mails and appointments again, and a DSA re-solve counts for the streak.
+- Phone: "Vibing" without music, words lost at the start of a sentence, notifications that went silent midway.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

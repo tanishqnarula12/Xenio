@@ -6,7 +6,8 @@ see app/ui/voice.py), or the browser when it records or plays itself. Everything
     DISCONNECTED / CONNECTING / INITIALIZING   the Hermes connection
     PAUSED                                     the user paused XENIO
     WAITING_APPROVAL                           a confirmation is open in the PermissionGate
-    SPEAKING / LISTENING / PROCESSING          the talk engine is playing a reply / recording / transcribing
+    SPEAKING / LISTENING / PROCESSING          the talk engine is playing a reply / recording / transcribing. "Checking..."
+                                               said over a search is not a reply: the search shows (``saying``)
     PROCESSING -> THINKING / SEARCHING /       a chat turn: started, then by the tool Hermes is really running
       EXECUTING / PLANNING
     ERROR                                      the last turn failed (shown until the next request or a dismissal)
@@ -63,6 +64,7 @@ class AssistantState:
     completed_at: float = 0.0
     background: dict = field(default_factory=lambda: {"state": None, "runs": 0, "agents": 0})
     voice: str = ""  # the talk engine: listening | transcribing | speaking ("" = not using the mic or speaker)
+    saying: str = ""  # while a turn runs and voice is "speaking": "quiet" = only a filler ("Checking...") or nothing is heard now
     voice_since: float = 0.0  # when that phase began (epoch ms): the orb measures how fast it appeared
     action: dict | None = None  # what XENIO's hands are doing inside the running tool (looking, acting, verifying...)
     phantom: dict | None = None  # Phantom Mode: its 30-second offer, or the session running (app/live/phantom.py)
@@ -70,6 +72,8 @@ class AssistantState:
     running: dict = field(default_factory=dict)  # the tool calls under way in this turn: id -> (name, phase)
     hands: bool = False  # hands mode (the chat's hands button): always listening, the screen agent acts, text replies
     heard: str = ""  # in hands mode: the words heard so far of what the user is saying (shown under the orb)
+    playing: dict | None = None  # the song playing on this Mac now (Spotify or Music): the agent on Home moves to it
+    net: str = ""  # why this turn takes long, when it is the internet connection ("" = it is not, or not known)
     clock: object = time.monotonic
 
     def derive(self) -> str:
@@ -83,9 +87,12 @@ class AssistantState:
             return "PAUSED"
         if self.approvals > 0:
             return "WAITING_APPROVAL"
-        if self.voice == "speaking":
-            return "SPEAKING"  # also while Hermes is still writing: the reply is spoken sentence by sentence
-        if self.voice == "listening":
+        # A reply is spoken sentence by sentence while Hermes still writes: SPEAKING. But the talk engine counts as speaking from
+        # its first sound to the end of the turn, so a ten-second search after "Checking..." showed as speaking (2026-12-22):
+        # a tool that is running, or silence, shows what XENIO is really doing.
+        if self.voice == "speaking" and not (self.turn is not None and (self.running or self.saying == "quiet")):
+            return "SPEAKING"
+        if self.voice == "listening" and not (self.hands and self.turn is not None):  # Reflex's ear is always open: its work shows
             return "LISTENING"
         if self.voice == "transcribing" and self.turn is None:
             return "PROCESSING"
@@ -102,13 +109,13 @@ class AssistantState:
                 "approvals": self.approvals, "turn": self.turn, "tool": self.tool or None,
                 "error": self.error or None, "background": dict(self.background), "voice": self.voice or None,
                 "voice_since": int(self.voice_since) or None, "action": self.action, "phantom": self.phantom,
-                "meeting": self.meeting, **({"hands": True, "heard": self.heard or None} if self.hands else {})}
+                "meeting": self.meeting, **({"playing": self.playing} if self.playing else {}), **({"net": self.net} if self.net and self.turn else {}), **({"hands": True, "heard": self.heard or None} if self.hands else {})}
 
     # ---- transitions (each returns nothing; the controller publishes the new snapshot) -------------------------
 
     def turn_started(self, turn_id: str) -> None:
         self.turn, self.phase, self.tool, self.error, self.completed_at = turn_id, "PROCESSING", "", "", 0.0
-        self.running = {}
+        self.running, self.saying, self.net = {}, "", ""
 
     def first_output(self) -> None:
         if self.turn is not None and self.phase == "PROCESSING":

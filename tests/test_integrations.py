@@ -169,6 +169,13 @@ def test_calendar_events(tmp_path, monkeypatch):
     assert "singleEvents=true" in query and "orderBy=startTime" in query
 
 
+def test_an_event_that_takes_none_of_your_time_says_so():
+    item = {"id": "1", "summary": "Talk", "start": {"dateTime": "2026-10-03T10:00:00+05:30"}, "end": {"dateTime": "2026-10-03T11:00:00+05:30"}}
+    free = lambda **more: cal._parse_event({**item, **more}).to_dict().get("free", False)  # noqa: E731
+    assert not free() and not free(transparency="opaque") and free(transparency="transparent")
+    assert free(attendees=[{"email": "me@x.example", "self": True, "responseStatus": "declined"}]) and not free(attendees=[{"email": "you@x.example", "responseStatus": "declined"}])
+
+
 def test_calendar_not_connected(tmp_path):
     integration = cal.CalendarIntegration(google.GoogleClient(google.GoogleAuth(tmp_path)))
     assert integration.auth_state().status == "not_configured"
@@ -185,6 +192,32 @@ def test_calendar_create_event_validates(tmp_path, monkeypatch):
         integration.create_event("Lunch", "2026-10-05T14:00", "2026-10-05T13:00")
     made = integration.create_event("Lunch", "2026-10-05T13:00", "2026-10-05T14:00")
     assert made["id"] == "new" and [m for m, u, h, d in http.requests if "/events" in u] == ["POST"]
+
+
+def test_an_event_is_made_once_and_can_be_moved_and_taken_out(tmp_path, monkeypatch):
+    http = FakeHTTP({"oauth2": [(200, {"access_token": "t", "expires_in": 3600})],
+                     "/events/abc": [(200, {"id": "abc", "summary": "Interview", "htmlLink": "https://x"}), (200, {"id": "abc"}), (204, {}), (410, {"error": {"message": "Resource has been deleted"}}), (403, {"error": {"message": "no"}})],
+                     "/events": [(409, {"error": {"message": "The requested identifier already exists."}})]})
+    monkeypatch.setattr(google, "URLOPEN", http)
+    integration = cal.CalendarIntegration(google.GoogleClient(token(tmp_path)))
+    made = integration.create_event("Interview", "2026-10-05T13:00", "2026-10-05T14:00", key="abc", remind=(1440, 60))
+    assert made["id"] == "abc" and made["link"] == "https://x"  # the first answer got lost: it is the same event
+    sent = json.loads(next(d for m, u, h, d in http.requests if m == "POST" and "/events" in u))
+    assert sent["id"] == "abc" and [r["minutes"] for r in sent["reminders"]["overrides"]] == [1440, 60] and "transparency" not in sent
+    integration.change_event("abc", start="2026-10-06T13:00", end="2026-10-06T14:00", free=True)
+    assert json.loads(http.requests[-1][3]).keys() == {"start", "end", "transparency"} and http.requests[-1][0] == "PATCH"
+    integration.remove_event("abc")
+    integration.remove_event("abc")  # gone already: that is what was wanted
+    with pytest.raises(IntegrationError, match="refused"):
+        integration.remove_event("abc")
+
+
+def test_a_day_long_event(tmp_path, monkeypatch):
+    http = FakeHTTP({"oauth2": [(200, {"access_token": "t", "expires_in": 3600})], "/events": [(200, {"id": "d"})]})
+    monkeypatch.setattr(google, "URLOPEN", http)
+    made = cal.CalendarIntegration(google.GoogleClient(token(tmp_path))).create_event("Due", "2026-10-05", "2026-10-06", free=True)
+    sent = json.loads(http.requests[-1][3])
+    assert sent["start"] == {"date": "2026-10-05"} and sent["transparency"] == "transparent" and made["start"] == "2026-10-05"
 
 
 # ---- Email ------------------------------------------------------------------------------------------
@@ -297,3 +330,68 @@ def test_github_uses_gh_when_signed_in(monkeypatch):
     assert hub.branches("me/app")["branches"] == ["main", "dev"]
     assert calls[0][:2] == ["gh", "api"] and "repos/me/app/branches" in calls[0][-1]
     assert hub.auth_state().detail.startswith("GitHub CLI signed in")
+
+
+def test_google_token_writes_at_once_never_corrupt_the_file(tmp_path):
+    """Two writers (XENIO and its desktop helper) refreshing at the same moment: the file stays valid JSON."""
+    import json as _json
+    import threading as _threading
+
+    from app.integrations.google import GoogleAuth
+
+    auth = GoogleAuth(tmp_path)
+    long = {"refresh_token": "r", "access_token": "x" * 300, "scopes": ["a", "b"]}
+    short = {"refresh_token": "r", "access_token": "y" * 299, "scopes": ["a", "b"]}
+    go = _threading.Barrier(8)
+
+    def write(data):
+        go.wait()
+        for _ in range(40):
+            auth.save(data)
+
+    threads = [_threading.Thread(target=write, args=(long if i % 2 else short,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert _json.loads(auth.path.read_text())["refresh_token"] == "r"
+    assert not list(tmp_path.glob("*.tmp"))
+    assert (auth.path.stat().st_mode & 0o777) == 0o600
+
+
+def test_recent_mail_puts_unread_important_first_and_keeps_out_promotions():
+    class Box:
+        name = "gmail"
+        asked = []
+
+        def ready(self):
+            return True
+
+        def account(self):
+            return "me@gmail.com"
+
+        def search(self, query, limit):
+            self.asked.append(query)
+            make = lambda i, **k: mail.Message(id=i, sender="a", subject=i, date="", snippet="", **k)  # noqa: E731
+            star = make("old-star", unread=True, important=True)
+            return [star] if query == mail.IMPORTANT_QUERY else [make("read", unread=False), make("new", unread=True), star]
+
+    box = Box()
+    got = mail.EmailIntegration(gmail=box, himalaya=mail.HimalayaBackend(exe=None)).recent()
+    assert [m["id"] for m in got["messages"]] == ["old-star", "new", "read"] and any("-category:promotions" in q for q in box.asked)
+
+
+def test_messages_are_fetched_together_and_stay_in_gmails_order():
+    """2026-12-22: ten emails took 7.4 s, one request after another."""
+    import time as clock
+
+    class Slow:
+        def get(self, url, params=None):
+            if url.endswith("/messages"):
+                return {"messages": [{"id": f"message{i}"} for i in range(10)]}
+            clock.sleep(0.05 if url.endswith("0") else 0.02)
+            return {"id": url.rsplit("/", 1)[-1], "payload": {"headers": [{"name": "Subject", "value": url[-1]}]}}
+
+    started = clock.monotonic()
+    got = mail.GmailBackend(Slow()).search("is:unread", 10)
+    assert [m.subject for m in got] == [str(i) for i in range(10)] and clock.monotonic() - started < 0.18

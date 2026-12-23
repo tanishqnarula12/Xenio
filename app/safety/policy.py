@@ -1809,14 +1809,14 @@ def assess_memory_write(a: dict, existing: Iterable[str] = (), explicit: bool = 
 
 # ---- personal tools (V4) -------------------------------------------------------------------------------
 
-PERSONAL_TOOLS = {"xenio_calendar_events", "xenio_calendar_create_event", "xenio_email_search", "xenio_email_read",
+PERSONAL_TOOLS = {"xenio_calendar_events", "xenio_calendar_create_event", "xenio_email_search", "xenio_email_read", "xenio_email_write", "xenio_outreach",
                   "xenio_github", "xenio_tasks", "xenio_project", "xenio_daily_briefing", "xenio_schedule",
                   "xenio_notifications", "xenio_integrations", "xenio_location", "xenio_resume"}
 _PERSONAL_READ = {"xenio_calendar_events", "xenio_email_search", "xenio_email_read", "xenio_github",
                   "xenio_daily_briefing", "xenio_integrations", "xenio_location", "xenio_resume"}
 
 
-def classify_personal_tool(tool: str, a: dict) -> Decision:
+def classify_personal_tool(tool: str, a: dict, paths: PathPolicy | None = None, cwd=None) -> Decision:
     action = str(a.get("action") or "").lower()
     if tool in _PERSONAL_READ:
         what = {"xenio_calendar_events": "read your calendar", "xenio_email_search": "search your email",
@@ -1847,6 +1847,16 @@ def classify_personal_tool(tool: str, a: dict) -> Decision:
         title = " ".join(str(a.get("title") or "an event").split())[:80]
         return Decision(RiskLevel.CONFIRM_REQUIRED, "personal.calendar_create",
                         f"add '{title}' to your Google Calendar from {a.get('start')} to {a.get('end')}")
+    if tool == "xenio_email_write":  # it sends nothing: a letter in the mailroom's queue, for the user's own tap
+        return Decision(RiskLevel.SAFE_WRITE, "personal.email_write", f"write an email to {' '.join(str(a.get('to') or 'someone').split())[:80]} for your queue (not sent)")
+    if tool == "xenio_outreach":  # it can never start one: that is the user's press on the Mail page
+        action = action or ("create" if a.get("companies") or a.get("file") else "status")
+        if action == "status":
+            return read("personal.outreach", "look at your outreach campaigns")
+        if a.get("file") and paths is not None and (check := paths.check(str(a["file"]), "read", cwd)).blocked:
+            return check
+        if action in ("create", "pause"):
+            return Decision(RiskLevel.SAFE_WRITE, f"personal.outreach_{action}", "write the draft of a campaign (nothing is sent)" if action == "create" else "pause a campaign")
     if tool == "xenio_schedule":
         # the same reading as app.tools.personal.schedule_action: a time + text without an action is a reminder
         action = action.replace(" ", "_")
@@ -1877,7 +1887,7 @@ def classify_personal_tool(tool: str, a: dict) -> Decision:
 # ---- prompt injection (V4): external content is data -------------------------------------------------
 
 UNTRUSTED_SOURCE_TOOLS = {"web_extract", "web_search", "browser_exec", "browser_snapshot", "browser_navigate",
-                          "browser_vision", "read_file", "xenio_email_search", "xenio_email_read", "xenio_calendar_events",
+                          "browser_vision", "read_file", "xenio_email_search", "xenio_email_read", "xenio_calendar_events", "xenio_outreach",
                           "xenio_github", "xenio_daily_briefing", "session_search", "terminal",
                           "xenio_look_at_screen", "vision_analyze", "video_analyze",  # V5: text seen in images
                           "xenio_find_ui",  # V5.5: names of on-screen controls (chat text, page text)
@@ -3067,7 +3077,7 @@ def _classify_xenio_tool(tool: str, a: dict, paths: PathPolicy, cwd) -> Decision
     if tool == "xenio_download_file":
         return classify_download(a, paths, cwd)
     if tool in PERSONAL_TOOLS:
-        return classify_personal_tool(tool, a)
+        return classify_personal_tool(tool, a, paths, cwd)
     if tool == "xenio_profile":
         return classify_profile_tool(a)
     if tool == "xenio_teach":

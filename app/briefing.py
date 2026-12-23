@@ -28,11 +28,13 @@ def _plural(n: int, word: str) -> str:
 
 
 def gather(calendar=None, email=None, tasks=None, projects=None, github=None, schedules: Callable[[], list] | None = None,
-           notifications=None, now: datetime | None = None) -> dict:
+           notifications=None, now: datetime | None = None, mailroom: Callable[[], dict] | None = None) -> dict:
     now = (now or datetime.now()).astimezone()
     out: dict[str, Any] = {"date": now.strftime("%A %d %B %Y"), "time": now.strftime("%H:%M")}
     if calendar is not None:
         out["calendar"] = _section(lambda: calendar.events("today", 20, now=now))
+    if mailroom is not None:
+        out["mailroom"] = _section(mailroom)  # what needs the user, what was sent and what came back (app/mail/digest.py)
     if email is not None:
         out["email"] = _section(lambda: email.search(important_only=True, limit=8))
     if tasks is not None:
@@ -66,6 +68,9 @@ def summarize(data: dict, now: datetime | None = None) -> str:
     hour = now.hour
     parts = ["Good morning." if hour < 12 else "Good afternoon." if hour < 17 else "Good evening."]
     unavailable = []
+
+    if (data.get("mailroom") or {}).get("say"):
+        parts.append(data["mailroom"]["say"])
 
     cal = data.get("calendar")
     if cal is not None:

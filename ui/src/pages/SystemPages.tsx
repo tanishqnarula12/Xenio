@@ -6,6 +6,8 @@ import { useApp, useAppState } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { BackupSection } from "./Backup";
+import { CloudSection } from "./CloudSection";
+import { PhoneSection } from "./PhoneAccess";
 
 const REALTIME_MODELS = [
   ["deepseek-v4-1-flash", "DeepSeek V4.1 Flash (recommended: fastest and most accurate in tests)"],
@@ -254,7 +256,8 @@ function LocationSettings({ deviceLocation, save: saveSetting }: { deviceLocatio
   );
 }
 
-export function SettingsPage() {
+/** ``part``: the section that a link asked for ("cloud"). */
+export function SettingsPage({ part }: { part?: string | null } = {}) {
   const { app, store } = useApp();
   const settings = useAppState((s) => s.settings);
   const tts = useAppState((s) => s.snapshot?.voice.tts ?? false);
@@ -311,6 +314,8 @@ export function SettingsPage() {
         </select>
         <p className="meta">Locked for this mode only: the chat’s model picker doesn’t change it. Another model is used only if this one fails outright.</p>
       </Section>
+      <PhoneSection />
+      <CloudSection here={part === "cloud"} />
       <BackupSection />
       <Section title="Text size" id="set-text">
         <fieldset className="choices">
@@ -335,7 +340,22 @@ export function SettingsPage() {
         <label className="choice"><input type="checkbox" checked={settings.desktop_notifications ?? true}
           onChange={(e) => void save({ desktop_notifications: e.target.checked })} /> Also as Mac notifications (reminders, approvals, the engineering team)</label>
         <label className="choice"><input type="checkbox" checked={settings.speak_notifications ?? true}
-          onChange={(e) => void save({ speak_notifications: e.target.checked })} /> Say them out loud on XENIO's voice (reminders, schedules, the team, Phantom Mode)</label>
+          onChange={(e) => void save({ speak_notifications: e.target.checked })} /> Say them out loud on XENIO's voice (reminders, important mail, schedules, the team, Phantom Mode)</label>
+        <fieldset className="choices">
+          <legend className="meta">Other apps' notifications, read out loud</legend>
+          {([["off", "Off"], ["names", "Only who or which app"], ["all", "Who, and what it says"]] as const).map(([value, label]) => (
+            <label key={value} className="choice"><input type="radio" name="read-notices" checked={(settings.read_notices ?? "off") === value} onChange={() => void save({ read_notices: value })} /> {label}</label>
+          ))}
+        </fieldset>
+        {(settings.read_notices ?? "off") !== "off" && <>
+          <p className="meta">Codes and passwords are never read. I stay quiet in calls, while your Mac is locked, and for whatever Focus holds back.</p>
+          {Object.keys(settings.notice_apps ?? {}).length > 0 && <fieldset className="choices">
+            <legend className="meta">Read these apps</legend>
+            {Object.entries(settings.notice_apps ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([app, on]) => (
+              <label key={app} className="choice"><input type="checkbox" checked={on} onChange={(e) => void save({ notice_apps: { ...settings.notice_apps, [app]: e.target.checked } })} /> {app}</label>
+            ))}
+          </fieldset>}
+        </>}
         <p className="meta">Mac notifications come from "Script Editor". If none appear, allow them in System Settings &gt; Notifications &gt; Script Editor.</p>
       </Section>
       <OrbSettings settings={settings} save={save} />

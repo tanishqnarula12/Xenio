@@ -22,6 +22,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import ssl
 import time
 import urllib.error
@@ -35,6 +36,15 @@ FAST_MODEL = "mistral-nemo-12b"
 EMBEDDING_MODEL = "qwen3-embedding-4b"
 OCR_MODEL = "qwen2-5-vl-72b"  # paddleocr-vl: "Unknown model" since 2026-12-06
 IMAGE_MODEL = "stable-diffusion-xl"
+SPEECH_MODEL = "whisper-large-v3-turbo"
+SPEECH_BACKUP = "whisper-large-v3"  # when the first one has a problem of its own
+SPEECH_A_MINUTE = 0.35  # rupees
+LANGUAGES = ("en", "hi", "de")  # what you speak with XENIO
+_LANGUAGE_NAMES = {"english": "en", "hindi": "hi", "german": "de", "urdu": "ur", "punjabi": "pa", "nepali": "ne", "marathi": "mr", "bengali": "bn", "gujarati": "gu", "sanskrit": "sa", "dutch": "nl"}
+_NEAREST = {**dict.fromkeys(("ur", "pa", "ne", "mr", "bn", "gu", "sa"), "hi"), **dict.fromkeys(("nl", "af", "lb", "da", "sv", "no", "yi"), "de")}
+# Rupees for a million tokens in and out (nabh.cloud/pricing, read 2026-12-23; no tax on top). A model that is not here counts as the dearest one.
+PRICES = {"deepseek-v4-1-flash": (40, 160), "mimo-v2-6-flash": (20, 40), "mistral-small-24b": (20, 40), "gpt-oss-20b": (10, 30), "gpt-oss-120b": (20, 60), "deepseek-v4-pro": (180, 520), "glm-5-2": (190, 580)}
+_LOOP = re.compile(r"\W*(\w+)(?:\W+\1){4,}\W*", re.IGNORECASE)  # "Xenio, Xenio, Xenio …": what it writes when it heard next to nothing (2026-12-24)
 _USER_AGENT = "XENIO personal assistant"
 _KEYLIKE = re.compile(r"\bnbh_[A-Za-z0-9]{6,}|(?i:bearer\s+)[A-Za-z0-9._~+/=-]{8,}")
 
@@ -53,6 +63,12 @@ def _wait_of(headers) -> int | None:
     except (TypeError, ValueError):
         return None
     return wait if 0 < wait <= 3600 else None
+
+
+def rupees(model: str, usage: Mapping[str, int]) -> float:
+    """What one answer cost."""
+    into, out = PRICES.get(model, (190, 580))
+    return (int(usage.get("prompt_tokens") or 0) * into + int(usage.get("completion_tokens") or 0) * out) / 1e6
 
 
 class _Answer(str):
@@ -112,8 +128,10 @@ class Nabh:
         return urllib.request.urlopen(request, timeout=timeout, context=_ssl_context())
 
     def post(self, path: str, payload: dict, timeout: float = 60.0) -> dict:
-        request = urllib.request.Request(self.base_url + path, data=json.dumps(payload).encode("utf-8"), method="POST", headers={
-            "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "User-Agent": _USER_AGENT})
+        return self._send(urllib.request.Request(self.base_url + path, data=json.dumps(payload).encode("utf-8"), method="POST", headers={
+            "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "User-Agent": _USER_AGENT}), timeout)
+
+    def _send(self, request: urllib.request.Request, timeout: float) -> dict:
         try:
             with self._open(request, timeout) as response:
                 raw = response.read()
@@ -184,8 +202,9 @@ class Nabh:
         answer.usage = usage if isinstance(usage, dict) else {}
         return answer
 
-    def stream_message(self, payload: dict, timeout: float = 240.0, keep_going=None) -> dict:
-        """One assistant turn that may call tools, streamed for the same reason as ``stream_text``. ``{"content", "tool_calls", "cut"}``. ``keep_going`` returning False ends it early."""
+    def stream_message(self, payload: dict, timeout: float = 240.0, keep_going=None, on_piece=None) -> dict:
+        """One assistant turn that may call tools, streamed for the same reason as ``stream_text``. ``{"content", "tool_calls", "cut"}``. ``keep_going`` returning False ends it early.
+        ``on_piece`` is given the words as they come."""
         request = urllib.request.Request(self.base_url + "/chat/completions", data=json.dumps({**payload, "stream": True}).encode("utf-8"), method="POST", headers={
             "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": _USER_AGENT})
         end = time.monotonic() + timeout
@@ -214,8 +233,10 @@ class Nabh:
                     except (ValueError, AttributeError, IndexError):
                         continue
                     finish = choice.get("finish_reason") or finish
-                    if isinstance(delta.get("content"), str):
+                    if isinstance(delta.get("content"), str) and delta["content"]:
                         pieces.append(delta["content"])
+                        if on_piece is not None:
+                            on_piece(delta["content"])
                     for part in delta.get("tool_calls") or []:
                         if not isinstance(part, dict):
                             continue
@@ -262,9 +283,13 @@ class Nabh:
 
     # ---- what it is used for -----------------------------------------------------------------------------------------
 
-    def chat(self, messages: list[dict], model: str = "", max_tokens: int = 1500, temperature: float = 0.4, timeout: float = 90.0) -> str:
-        data = self.post("/chat/completions", {"model": model or self.teacher_model, "messages": messages, "max_tokens": max_tokens,
-                                               "temperature": temperature}, timeout)
+    def chat(self, messages: list[dict], model: str = "", max_tokens: int = 1500, temperature: float = 0.4, timeout: float = 90.0, think: bool = True) -> str:
+        """``think`` False: the model answers at once, without reasoning first (a reasoning model can spend the whole ``max_tokens`` on it and
+        send back nothing)."""
+        payload = {"model": model or self.teacher_model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
+        if not think:
+            payload["reasoning"] = {"enabled": False}
+        data = self.post("/chat/completions", payload, timeout)
         try:
             text = data["choices"][0]["message"].get("content")
         except (KeyError, IndexError, TypeError, AttributeError):
@@ -275,9 +300,11 @@ class Nabh:
 
     retry_pause = 1.5
 
-    def chat_json(self, messages: list[dict], model: str = "", max_tokens: int = 4000, temperature: float = 0.4, timeout: float = 240.0, retries: int = 1, budget: float | None = None) -> dict:
+    def chat_json(self, messages: list[dict], model: str = "", max_tokens: int = 4000, temperature: float = 0.4, timeout: float = 240.0, retries: int = 1, budget: float | None = None,
+                  think: bool = True, used=None) -> dict:
         """A JSON object from a model. One more try when what comes back cannot be read as one, or was stopped by the length limit. ``budget``: seconds for all
-        the tries together. When they run out, the whole part of a cut-off answer is better than nothing."""
+        the tries together. When they run out, the whole part of a cut-off answer is better than nothing. ``think`` False: at once, without reasoning first
+        (a letter: 3.5 s and 7 paise instead of 17 s and a rupee). ``used(model, usage)`` is told what each try took."""
         end = time.monotonic() + budget if budget else None
         last, kept = "", None
         failure: NabhError | None = None
@@ -288,7 +315,11 @@ class Nabh:
             ask = messages if not last else [*messages, {"role": "assistant", "content": last[:800]},
                                               {"role": "user", "content": "That was not one valid JSON object. Send only the JSON object, nothing else."}]
             try:
-                last = self.stream_text({"model": model or self.teacher_model, "messages": ask, "max_tokens": max_tokens, "temperature": temperature}, min(timeout, left))
+                payload = {"model": model or self.teacher_model, "messages": ask, "max_tokens": max_tokens, "temperature": temperature}
+                last = self.stream_text(payload if think else {**payload, "reasoning": {"enabled": False}}, min(timeout, left))
+                if used is not None:
+                    chars = sum(len(str(m.get("content") or "")) for m in ask)
+                    used(payload["model"], getattr(last, "usage", None) or {"prompt_tokens": chars // 4, "completion_tokens": len(last) // 4})
             except NabhError as exc:  # measured: under load an answer can come back empty, and another try works
                 failure = exc
                 if attempt >= retries or exc.kind not in ("bad_response", "provider", "rate_limit", "timeout"):
@@ -312,6 +343,43 @@ class Nabh:
         if kept is not None:
             return kept
         raise failure or NabhError("bad_response", "the model's answer could not be read")
+
+    def hear(self, audio: bytes, kind: str = "audio/webm", *, languages: tuple[str, ...] = LANGUAGES, hint: str = "", timeout: float = 40.0) -> str:
+        """What was said in a recording ("" when nothing was), in whichever of ``languages`` it was. Any sound file a browser makes will do: 6 s of speech are 19 kB
+        as WebM, and came back as text in 1.5 s (2026-12-23). For XENIO Cloud: the Mac has its own ears (app/voice/stt.py)."""
+        said, language = self._heard(audio, kind, hint, timeout)
+        if language and language not in languages:  # Hindi heard as Urdu, or one short word taken for Portuguese: once more, in the nearest language you speak
+            near = _NEAREST.get(language, languages[0])
+            said, _ = self._hear(audio, kind, near if near in languages else languages[0], hint, timeout)
+        return "" if _LOOP.fullmatch(said) else said
+
+    def _heard(self, audio: bytes, kind: str, hint: str, timeout: float) -> tuple[str, str]:
+        """What you said is not said twice because the line was busy for some seconds: it is asked again, up to three times and 15 s."""
+        model, end = SPEECH_MODEL, time.monotonic() + 15
+        for tries in range(4):
+            try:
+                return self._hear(audio, kind, "", hint, timeout, model)
+            except NabhError as exc:
+                wait = 0.0 if exc.busy or exc.kind != "rate_limit" else (exc.retry_after or 2) + 0.3
+                if exc.kind not in ("rate_limit", "provider", "network", "bad_response") or tries == 3 or time.monotonic() + wait > end:
+                    raise
+                if exc.busy or exc.kind == "provider":
+                    model = SPEECH_BACKUP if model == SPEECH_MODEL else SPEECH_MODEL
+                time.sleep(wait or 0.4)
+        raise NabhError("provider", "nobody heard it")
+
+    def _hear(self, audio: bytes, kind: str, language: str, hint: str, timeout: float, model: str = "") -> tuple[str, str]:
+        mark = "xenio" + secrets.token_hex(16)
+        fields = {"model": model or SPEECH_MODEL, "response_format": "verbose_json", **({"language": language} if language else {}), **({"prompt": hint[:600]} if hint else {})}
+        name = {"audio/webm": "a.webm", "audio/mp4": "a.m4a", "audio/ogg": "a.ogg"}.get(kind, "a.wav")
+        body = b"".join(f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items())
+        body += f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\nContent-Type: {kind}\r\n\r\n'.encode() + audio + f"\r\n--{mark}--\r\n".encode()
+        data = self._send(urllib.request.Request(self.base_url + "/audio/transcriptions", data=body, method="POST", headers={
+            "Authorization": f"Bearer {self._key}", "Content-Type": f"multipart/form-data; boundary={mark}", "User-Agent": _USER_AGENT}), timeout)
+        if not isinstance(data.get("text"), str):
+            raise NabhError("bad_response", "Nabh's answer had no words")
+        heard = str(data.get("language") or "").strip().lower()
+        return data["text"].strip(), _LANGUAGE_NAMES.get(heard, heard)
 
     def embed(self, texts: list[str], model: str = "", timeout: float = 60.0) -> list[list[float]]:
         data = self.post("/embeddings", {"model": model or self.embedding_model, "input": texts}, timeout)

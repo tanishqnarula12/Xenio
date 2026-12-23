@@ -75,6 +75,8 @@ VOICE_CONTEXT = (
     "an action. Start with the answer itself in a short first sentence, then at most two more short, natural "
     "spoken sentences, with no lists, tables or markdown, unless they explicitly ask for detail.]"
 )
+# After the first time in a conversation (app/orchestrator.py): enough to stand alone.
+VOICE_REMINDER = "[XENIO voice mode: they are speaking and hear your reply: one to three short spoken sentences, the answer first, no lists or markdown.]"
 
 
 HANDS_LISTEN_S = 30.0
@@ -585,6 +587,10 @@ class VoiceAssistant:
     def _talks(self) -> bool:
         return self.talk_back and not self.hands
 
+    def about_notices(self, text: str) -> str | None:
+        """What XENIO answers to a wish about reading your Mac's notifications out loud; None: it was no such wish (the interface has it)."""
+        return None
+
     def saved_talk_back(self, on: bool) -> None:
         """Keep the talk-back choice (the page's voice saves it in Settings)."""
 
@@ -676,6 +682,11 @@ class VoiceAssistant:
                 await self.speak("Talk back on.")
             else:
                 await self._earcon()
+            return True
+        if (about := self.about_notices(text)) is not None:  # "read my notifications", "stop reading them", "read that again"
+            self.out(f"{self.name}: {about}")
+            self.set_state(State.SPEAKING)
+            await self.speak(about)
             return True
         if self.hands:
             from app import realtime

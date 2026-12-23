@@ -182,6 +182,30 @@ class TestDiscipline:
         clock.now += DAY  # the 8th: the 7th was missed
         assert coach.streak()["current"] == 0 and coach.streak()["best"] == 3
 
+    def test_solving_an_old_problem_again_keeps_the_streak(self, world, monkeypatch):
+        """2026-12-22: "my resubmissions arent counting ... make sure they count bro in daily streak"."""
+        coach, nabh, clock = world
+        monkeypatch.setattr(dsa_module, "now_iso", lambda: datetime.fromtimestamp(clock()).strftime("%Y-%m-%dT%H:%M:%S"))
+        for day in ("2026-12-01", "2026-12-02"):
+            self.solve_on(coach, nabh, clock, day)
+        old = coach.store.one("SELECT id FROM dsa_problems ORDER BY id LIMIT 1")["id"]
+        xp = coach.xp()["points"]
+        clock.now += DAY  # the 3rd: nothing new, an old one again
+        assert coach.streak()["at_risk"]
+        coach.submit(old, "python", "print(0)", typed=8)
+        assert coach.streak()["at_risk"]  # a wrong answer keeps nothing
+        out = coach.submit(old, "python", SOLUTION, typed=100)
+        coach.submit(old, "python", SOLUTION)  # twice is still one
+        s = coach.streak()
+        assert out["counted"] and s["current"] == 3 and s["done_today"] and s["today"] == 1 and not s["at_risk"]
+        assert coach.xp()["points"] == xp and coach.status()["solved"] == 2 and coach.status()["heat"][-1]["solved"] == 1  # no XP, not a new solve
+        day = coach.day("2026-12-03")
+        assert [p["id"] for p in day["again"]] == [old] and not day["solved"] and not day["worked"]
+        assert [x["counted"] for x in coach.problem(old)["submissions"]] == [1, 1, 0, 1]  # newest first; the wrong answer is the 0
+        clock.now += DAY  # the 4th: pasted in
+        out = coach.submit(old, "python", SOLUTION, pasted=5000)
+        assert not out["counted"] and "pasted" in out["flags"] and coach.streak()["at_risk"] and coach.day("2026-12-04")["worked"][0]["before"]
+
     def test_lifelines_recover_a_streak_broken_by_missed_days_two_a_month(self, world, monkeypatch):
         """2026-12-16 request: "an option to recover streak like 2 hearts or lifelines in one month"."""
         coach, nabh, clock = world
@@ -1490,3 +1514,107 @@ class TestASlowModelDoesNotHoldUpAProblem:
         with pytest.raises(dsa_module.NabhError):
             coach._hedged((Answers("a", True), "a", True), (Answers("b", True), "b", False), [], 0.6, tried)
         assert tried == {"b"}  # the failed backup is not asked again
+
+
+class Talker(FakeNabh):
+    """A model that chats: each answer is a text, or a NabhError to raise."""
+
+    def __init__(self, *answers):
+        super().__init__(*answers)
+        self.models, self.thinks = [], []
+
+    def chat(self, messages, model="", think=True, **kw):
+        self.asked.append(messages)
+        self.models.append(model)
+        self.thinks.append(think)
+        out = self.answers.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+
+class TestMarkAndAsk:
+    """2026-12-22: "mark and ask in teach mode so i can ask a specific thing"."""
+
+    def open(self, coach, reached=0, right=False):
+        TestLessonsEarnXp.lesson(coach, "Prefix sums", steps=3, reached=reached)
+
+    def test_marked_words_are_answered_from_the_step_and_kept_with_it(self, world):
+        coach, nabh, _ = world
+        self.open(coach)
+        free = Talker("It is the sum so far.", "Yes, like a running total.")
+        coach._free = lambda: free
+        out = coach.lesson_ask("arrays", "Prefix sums", 0, "what does this mean?", "idea 0", "cpp")
+        assert out["reply"] == "It is the sum so far." and out["left"] == 59
+        assert [(m["role"], m["quote"], m["step"]) for m in out["talk"]] == [("you", "idea 0", 0), ("xenio", "", 0)]
+        system, sent = free.asked[0][0]["content"], free.asked[0][-1]["content"]
+        assert "C++" in system and "Never give its answer" in system      # its exercise is still unanswered
+        assert "<<MARKED>>\nidea 0\n<<END>>" in sent and "what does this mean?" in sent
+        assert "idea 0" in free.asked[0][1]["content"] and "idea 1" not in str(free.asked[0])  # only this step, never the next
+        assert free.thinks == [False] and nabh.asked == []                # a free model, at once; nothing paid
+        coach.lesson_ask("arrays", "Prefix sums", 0, "like a total?")
+        assert "It is the sum so far." in str(free.asked[1])              # the conversation goes on
+        lesson = coach._public_lesson("arrays", "Prefix sums", coach._lesson_row("arrays", "Prefix sums"))
+        assert len(lesson["talk"]) == 4                                   # and is there when the lesson is opened again
+
+    def test_marking_alone_is_a_question_and_nothing_at_all_is_not(self, world):
+        coach, _, _ = world
+        self.open(coach)
+        coach._free = lambda: Talker("Plainly: ...")
+        assert coach.lesson_ask("arrays", "Prefix sums", 0, "", "idea 0")["talk"][0]["text"] == "Explain this part to me."
+        with pytest.raises(TeachError, match="mark something"):
+            coach.lesson_ask("arrays", "Prefix sums", 0, " ", "")
+
+    def test_a_step_not_open_yet_and_a_used_up_day_are_refused(self, world, monkeypatch):
+        from app.teacher import dsa
+
+        coach, _, _ = world
+        self.open(coach)
+        coach._free = lambda: Talker("ok")
+        for index in (1, -1, "x"):
+            with pytest.raises(TeachError):
+                coach.lesson_ask("arrays", "Prefix sums", index, "why?")
+        monkeypatch.setattr(dsa, "LESSON_ASK_PER_DAY", 1)
+        coach.lesson_ask("arrays", "Prefix sums", 0, "why?")
+        with pytest.raises(TeachError, match="more tomorrow"):
+            coach.lesson_ask("arrays", "Prefix sums", 0, "and why?")
+
+    def test_a_failed_answer_keeps_no_question_and_says_it_in_plain_words(self, world):
+        from app.integrations.nabh import NabhError
+
+        coach, _, _ = world
+        self.open(coach)
+        coach.teacher._nabh = lambda: None
+        coach._free = lambda: Talker(NabhError("bad_response", "empty"), NabhError("rejected", "no endpoint"))
+        with pytest.raises(TeachError) as said:
+            coach.lesson_ask("arrays", "Prefix sums", 0, "why?")
+        assert "rejected" not in str(said.value) and "Try again" in str(said.value)
+        assert coach.lesson_talk("arrays", "Prefix sums") == []
+
+
+class TestTranslation:
+    """2026-12-22: "the solution is in python only": the models that translate, in order, and what is taken from them."""
+
+    def run(self, coach, monkeypatch, free, verdicts):
+        from app.teacher import dsa
+
+        judged = iter(verdicts)
+        monkeypatch.setattr(dsa.judge, "judge", lambda sig, lang, code, checks: {"verdict": next(judged), "results": [], "compile_error": "x"})
+        monkeypatch.setattr(dsa.judge, "starter", lambda sig, lang: "class Solution {};")
+        coach._free = lambda: free
+        return coach._translate({}, [], "print(1)", "cpp")
+
+    def test_a_free_model_does_it_without_thinking_and_an_empty_one_is_passed_over(self, world, monkeypatch):
+        from app.integrations.nabh import NabhError
+
+        coach, nabh, _ = world
+        free = Talker(NabhError("bad_response", "empty"), "```cpp\nint x;\n```")
+        assert self.run(coach, monkeypatch, free, ["accepted"]) == "int x;\n"
+        assert free.thinks == [False, False] and len(set(free.models)) == 2 and nabh.asked == []
+
+    def test_a_model_that_fails_its_own_repair_is_replaced(self, world, monkeypatch):
+        coach, _, _ = world
+        free = Talker("a", "b", "c")
+        assert self.run(coach, monkeypatch, free, ["wrong", "wrong", "accepted"]) == "c\n"
+        assert free.models[0] == free.models[1] != free.models[2]
+        assert "it failed" in str(free.asked[1]) and "it failed" not in str(free.asked[2])

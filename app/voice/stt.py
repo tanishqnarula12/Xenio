@@ -63,6 +63,31 @@ _NEAREST = {"ur": "hi", "pa": "hi", "ne": "hi", "mr": "hi", "bn": "hi", "gu": "h
 
 
 SHORT_CLIP_S = 2.0  # a follow-up this short in a stray language gets one more try in English (see _transcribe_once)
+COMPRESS_FROM = 40_000  # bytes of a WAV recording, a little over a second: below this it is one small upload anyway
+_ENCODER = "/usr/bin/afconvert"  # part of macOS
+
+
+def smaller(audio: bytes) -> bytes | None:
+    """A WAV recording as AAC, about a seventh of the size, by macOS' own encoder (~35 ms); None where that does not work.
+    Measured 2026-12-23 on a phone's hotspot (0.9 s for each round trip): the same 14 s of speech took 26-39 s to come back as text as it was, and
+    2-17 s like this, with the same words."""
+    import os
+    import subprocess
+    import tempfile
+
+    if len(audio) < COMPRESS_FROM or audio[:4] != b"RIFF" or not os.path.exists(_ENCODER):
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="xenio-") as folder:  # yours only, and gone at once: the encoder needs files
+            wav, out = os.path.join(folder, "a.wav"), os.path.join(folder, "a.m4a")
+            with open(wav, "wb") as f:
+                f.write(audio)
+            subprocess.run([_ENCODER, "-f", "m4af", "-d", "aac", "-b", "32000", wav, out], check=True, timeout=5, capture_output=True)
+            with open(out, "rb") as f:
+                made = f.read()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return made if 0 < len(made) < len(audio) else None
 
 
 def _wav_seconds(audio: bytes) -> float | None:
@@ -100,6 +125,7 @@ class OpenAICompatibleSTT(STTProvider):
         self.strict_language = False
         self._client = new_client(settings.timeout, transport)
         self._warmer = ConnectionWarmer(self._client, settings.api_url)
+        self._as_it_is = False  # this provider does not take AAC: recordings go as WAV
 
     def warm(self) -> None:
         self._warmer.warm()
@@ -115,7 +141,8 @@ class OpenAICompatibleSTT(STTProvider):
         first answer wins; the other is cancelled."""
         if not audio_data:
             raise STTError("No audio to transcribe")
-        once = lambda: self._transcribe_once(audio_data, filename, content_type, prompt)  # noqa: E731
+        small = None if self._as_it_is else await asyncio.to_thread(smaller, audio_data)
+        once = lambda: self._transcribe_once(audio_data, filename, content_type, prompt, small=small)  # noqa: E731
         if self.hedge_after <= 0:
             return await once()
         first = asyncio.ensure_future(once())
@@ -138,7 +165,7 @@ class OpenAICompatibleSTT(STTProvider):
         raise error
 
     async def _transcribe_once(self, audio_data: bytes, filename: str, content_type: str, prompt: str | None,
-                               language: str | None = None) -> str:
+                               language: str | None = None, small: bytes | None = None) -> str:
         """V5.5 multilingual: without a forced language Whisper detects it (``verbose_json`` reports which). A
         detection outside the expected languages (measured risk: Hindi heard as Urdu, written in Urdu script) is
         transcribed once more in the nearest expected language."""
@@ -151,7 +178,8 @@ class OpenAICompatibleSTT(STTProvider):
         if prompt:
             # Whisper uses the prompt as preceding context: it biases spelling of names ("XenioTest", "hello.txt").
             data["prompt"] = prompt[:600]
-        event(log, "STT request started", host=self.host, model=s.model, bytes=len(audio_data))
+        sent = (small, "audio.m4a", "audio/mp4") if small else (audio_data, filename, content_type)
+        event(log, "STT request started", host=self.host, model=s.model, bytes=len(sent[0]))
         started = time.monotonic()
         self._warmer.touch()
         try:
@@ -162,13 +190,17 @@ class OpenAICompatibleSTT(STTProvider):
                 max_retries=s.max_retries,
                 headers={"Authorization": f"Bearer {s.api_key.reveal()}"},
                 data=data,
-                files={"file": (filename, audio_data, content_type)},
+                files={"file": (sent[1], sent[0], sent[2])},
             )
         except ProviderTimeout as exc:
             raise STTTimeout(str(exc)) from exc
         except ProviderConnectionError as exc:
             raise STTError(str(exc)) from exc
 
+        if small and response.status_code in (400, 415, 422):
+            event(log, "STT provider does not take compressed speech", status=response.status_code)
+            self._as_it_is = True
+            return await self._transcribe_once(audio_data, filename, content_type, prompt, language)
         if response.status_code >= 400:
             hint = " (check STT_API_KEY)" if response.status_code in (401, 403) else ""
             raise STTError(f"STT failed with HTTP {response.status_code}{hint}: {error_snippet(response)}", response.status_code)
@@ -186,7 +218,7 @@ class OpenAICompatibleSTT(STTProvider):
                 if seconds is not None and seconds <= SHORT_CLIP_S and not language:
                     from app.voice.turns import classify_utterance
 
-                    again = await self._transcribe_once(audio_data, filename, content_type, prompt, language=s.languages[0])
+                    again = await self._transcribe_once(audio_data, filename, content_type, prompt, language=s.languages[0], small=small)
                     if classify_utterance(again) in ("closer", "courtesy"):
                         event(log, "STT kept a short courtesy heard as another language", detected=detected, seconds=round(seconds, 2))
                         return again
@@ -195,7 +227,7 @@ class OpenAICompatibleSTT(STTProvider):
                 return ""
             retry = _NEAREST.get(detected) if near else s.languages[0]
             event(log, "STT language outside the expected ones; transcribing again", detected=detected, retry=retry)
-            return await self._transcribe_once(audio_data, filename, content_type, prompt, language=retry)
+            return await self._transcribe_once(audio_data, filename, content_type, prompt, language=retry, small=small)
         self.last_language = detected or forced or ""
         return text
 

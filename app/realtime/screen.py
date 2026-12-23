@@ -96,6 +96,19 @@ class Snapshot:
         return (self.wid, self.title, tuple((e["role"], e["name"]) for e in self.elements[:60]))
 
 
+_TEXT_ROLES = {"edit", "textfield", "textarea", "text", "document", "combobox", "searchfield"}
+
+
+def _is_the_page(e: dict, rect) -> bool:
+    """A "control" that is really the page itself: it covers most of the window and its name is everything written on it. Clicking it clicks
+    whatever is in the middle (measured 2026-12-21: "Skip to main content [ ] import numpy as np ...", the whole Colab page)."""
+    if len(str(e.get("name") or "")) <= 80 or e.get("focused") or str(e.get("role") or "") in _TEXT_ROLES or not e.get("rect"):
+        return False
+    x0, y0, x1, y1 = e["rect"]
+    wx0, wy0, wx1, wy1 = rect
+    return (x1 - x0) * (y1 - y0) >= 0.5 * max(1, (wx1 - wx0) * (wy1 - wy0))
+
+
 def _plain(name: str) -> str:
     """An app's name as people say it: no invisible direction marks (WhatsApp for Mac is "\u200eWhatsApp")."""
     return "".join(ch for ch in name if ch not in "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\ufeff").strip()
@@ -124,6 +137,11 @@ class Screen:
             # its own helper process: the main one is busy with XENIO's other work and is serialised by a lock
             self._helper = self.m.Helper(timeout=4.0)
         return self._helper
+
+    def close(self) -> None:
+        helper, self._helper = self._helper, None
+        if helper is not None and hasattr(helper, "close"):
+            helper.close()
 
     def _bundle(self, pid: int) -> str:
         if pid not in self._bundles:
@@ -159,7 +177,8 @@ class Screen:
             except Exception:  # noqa: BLE001
                 state = {"elements": [], "text": "", "title": win.get("title", ""), "app": win.get("owner", "")}
         els = []
-        for i, e in enumerate(state.get("elements") or [], 1):
+        area = tuple(state.get("rect") or win["rect"])
+        for i, e in enumerate((e for e in state.get("elements") or [] if not _is_the_page(e, area)), 1):
             els.append({**e, "n": i})
         focused = state.get("focused")
         if focused:

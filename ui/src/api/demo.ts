@@ -267,6 +267,14 @@ export class DemoApi implements XenioApi {
   async briefOp(): Promise<{ ok: boolean }> {
     throw new Error("the daily brief is not available in demo mode");
   }
+  async mail(): Promise<import("../mail/types").MailState> { throw new Error("mail needs XENIO running on your Mac: not available in demo mode"); }
+  async mailOp() { return this.mail(); }
+  async cloud() { return this.mail(); }
+  async cloudScript(): Promise<{ script: string }> { throw new Error("not available in demo mode"); }
+  async remote(op: import("./types").RemoteOp): Promise<import("./types").RemoteStatus> {
+    if (op !== "status") throw new Error("phone access is not available in demo mode");
+    return { on: false, awake: false, screen: false, state: "off", link: null, address: null, why: null, adding: 0, asking: [], devices: [] };
+  }
   async backup(op: BackupOp): Promise<BackupStatus> {
     if (op !== "status") throw new Error("backups are not available in demo mode");
     return { drive: false, account: "", drive_problem: "Google is not connected", passphrase: false, daily: true, running: false, connecting: false,

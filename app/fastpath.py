@@ -26,16 +26,20 @@ import logging
 import sys
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from app.hermes.client import ToolActivity
-from app.language.detect import Intent, detect_language, parse_command, parse_form_command, parse_image_command, parse_teach_command, parse_ui_command
+from app.language.detect import (Intent, detect_language, parse_command, parse_form_command, parse_image_command, parse_teach_command, parse_ui_command,
+                                 plays_on_screen)
 from app.logging_setup import event
 from app.media import STARTS_MUSIC, music_started
 from app.safety import policy
 from app.safety.policy import Decision, PathPolicy, RiskLevel
 
 log = logging.getLogger("xenio.fastpath")
+
+ACT_NOW: ContextVar[bool] = ContextVar("xenio_act_now", default=False)  # this one request goes to the screen agent first (asked from your phone)
 
 FAST_KINDS = {"OPEN_APPLICATION", "SWITCH_TO", "MINIMIZE", "CLOSE_APPLICATION", "PLAY_MEDIA", "MEDIA_CONTROL", "VOLUME",
               "TIME"}
@@ -122,6 +126,11 @@ class _Defer(Exception):
 
 
 class FastPath:
+    hands = False  # hands mode (Reflex): every request, not a question, goes to the screen agent first
+
+    def _acting(self) -> bool:
+        return getattr(self, "hands", False) is True or ACT_NOW.get()
+
     def __init__(self, paths: PathPolicy, music=None, desktop=None, enabled: bool = True, clock=dt.datetime.now,
                  reminders=None, tasks=None, autofill=None, teacher=None, images=None):
         self.paths = paths
@@ -137,6 +146,7 @@ class FastPath:
         self.handoff = ""  # what a quick plan already did before handing the request back to the main model
         self.on_tool = None  # tells the orb what a long job is really doing (set by the orchestrator per request)
         self.progress = None  # words to show at once before something that takes a while (set by the orchestrator per request)
+        self.outreach = None  # (text) -> the answer to a question about your outreach, or "" (set by app.main, like the brief)
         self.brief = None  # () -> app.daily_brief.DailyBrief (set by app.main once XENIO's controller exists)
 
     # ---- collaborators (built on first use: importing them costs nothing until a command needs them) ------------
@@ -180,16 +190,21 @@ class FastPath:
 
     async def handle(self, text: str) -> FastReply | None:
         """The reply, or None when Hermes should take the request."""
+        self.handoff = ""  # never one from an earlier request
         if not self.enabled:
             return None
         resumed = await self._realtime(text, follow_up_only=True)  # "yes" to its question, or "no, the other one"
         if resumed is not None:
             return resumed
-        from app.daily_brief import parse_brief_command
+        from app.daily_brief import asks_what_matters, parse_brief_command
 
         asked = parse_brief_command(text) if self.brief is not None else None
         if asked is not None:  # first: "play today's brief" is the brief, never a song on Spotify
             return await self._brief(asked)
+        if self.brief is not None and asks_what_matters(text) and (told := await self._told("attention", "what needs you", lambda _text: self.brief().attention(), text)) is not None:
+            return told
+        if self.outreach is not None and (told := await self._outreach(text)) is not None:
+            return told
         personal = await self._personal(text)
         if personal is not None:
             return personal
@@ -207,7 +222,7 @@ class FastPath:
         if picture is not None:
             return await self._image(picture, text)
         ui = parse_ui_command(text)
-        if ui is not None and getattr(self, "hands", False) is True:
+        if ui is not None and self._acting():
             # hands mode: "click on first reel", "like it", "scroll down" go to the screen agent, which sees the screen
             # (measured 2026-12-18: the one-shot click asked for a yes on "an unnamed spot" and went to Hermes, 30 s)
             live = await self._realtime(text)
@@ -218,6 +233,14 @@ class FastPath:
             if done is not None:
                 return done
             return await self._realtime(text)
+        if plays_on_screen(text):  # the video in front of the user, never a song on Spotify with that name
+            live = await self._realtime(text, on_screen=True)
+            if live is not None:
+                music_started()  # its sound must not be heard as the next request
+                return live
+            self.handoff = self.handoff or ("[XENIO: the user means the video or item on the screen, most likely in the browser. Play that one there "
+                                            "(xenio_browser); do not search for a song and do not use Spotify.]")
+            return None
         intents, complete = parse_command(text)
         if not complete or any(i.kind not in FAST_KINDS for i in intents):
             live = await self._realtime(text)
@@ -241,7 +264,7 @@ class FastPath:
             return None
         if any(s.decision.blocked or s.decision.level >= RiskLevel.CONFIRM_REQUIRED for s in steps):
             event(log, "FAST_PATH_DEFERRED", reason="needs confirmation")
-            if getattr(self, "hands", False) is True:  # hands mode: the screen agent asks only before risky steps
+            if self._acting():  # hands mode: the screen agent asks only before risky steps
                 live = await self._realtime(text)
                 if live is not None:
                     return live
@@ -311,7 +334,7 @@ class FastPath:
         return FastReply(line, True, [ToolActivity("fast-0", f"fast: {title}", "fast", "completed")],
                          f"[XENIO did this itself just now, without you: {title}]", ms)
 
-    async def _realtime(self, text: str, follow_up_only: bool = False) -> FastReply | None:
+    async def _realtime(self, text: str, follow_up_only: bool = False, on_screen: bool = False) -> FastReply | None:
         """A job on the screen, done by the real-time agent (app/realtime): it sees the screen continuously, acts as each
         command is written, and takes corrections while it works. None: not a screen job, or it handed the job on (then
         ``handoff`` says what it already did)."""
@@ -321,9 +344,9 @@ class FastPath:
 
         rt = realtime.runtime()
         follow = rt.follow_up(text)
-        hands = (getattr(self, "hands", False) is True and not realtime.is_question(text)
+        hands = (self._acting() and not realtime.is_question(text)
                  and not realtime.elsewhere(text))  # reminders, email, music...: XENIO's own tools stay faster
-        if follow is None and (follow_up_only or not (realtime.wants(text) or hands)):
+        if follow is None and (follow_up_only or not (on_screen or realtime.wants(text) or hands)):
             return None
         if rt.agent is None:
             return None
@@ -494,6 +517,26 @@ class FastPath:
         note = "[XENIO read the user their daily brief just now (calendar, mail, DSA, tasks), shown as a card with a play button.]"
         return FastReply(made["spoken"], True, [ToolActivity("fast-0", "fast: daily brief", "fast", "completed")], note, ms,
                          [{"kind": "brief", "id": made["day"]}])
+
+    async def _outreach(self, text: str) -> FastReply | None:
+        """"Who replied?", "what did Postman say?" (app/mail/say.py)."""
+        return await self._told("outreach", "your outreach", self.outreach, text)
+
+    async def _told(self, action: str, about: str, answer: Callable[[str], str], text: str) -> FastReply | None:
+        """A question answered from what XENIO knows, no model. In English; other languages go to the model, which has the same words."""
+        if detect_language(text).code != "en":
+            return None
+        started = time.monotonic()
+        try:
+            said = await asyncio.to_thread(answer, text)
+        except Exception as exc:  # noqa: BLE001 - the main model can still answer
+            event(log, "FAST_PATH_DEFERRED", reason=f"{action}: {str(exc)[:80]}")
+            return None
+        if not said:
+            return None
+        ms = int((time.monotonic() - started) * 1000)
+        event(log, "FAST_PATH", steps=1, ok=True, ms=ms, action=action)
+        return FastReply(said, True, [ToolActivity("fast-0", f"fast: {about}", "fast", "completed")], f"[XENIO told the user this about {about} just now, from its own records.]", ms)
 
     async def _dsa(self, command: dict) -> FastReply | None:
         """The DSA coach in the chat (app/teacher/dsa.py): today's problem as a card to code in, another one, the streak, the reminder,
@@ -779,6 +822,8 @@ class FastPath:
         from app.media import MediaError, split_service
 
         query, said_service = split_service(target)
+        if not said_service and re.search(r"\bvideos?\b", query, re.IGNORECASE):
+            said_service = "youtube"  # "play the video of X", "play X music video": a video is not on Spotify
         try:
             service = self.music.choose(said_service or hint)
         except MediaError as exc:  # e.g. "on Spotify" without Spotify keys: say why, never switch services silently

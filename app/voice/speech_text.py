@@ -44,6 +44,15 @@ def strip_wake_words(transcript: str, name: str) -> str:
     return re.sub(pattern, "", transcript, count=1, flags=re.IGNORECASE).strip()
 
 
+def after_wake_words(transcript: str, name: str) -> str:
+    """The request in what a phone recorded from "Hey Xenio" on: a word or two may come before it, and speech recognition
+    writes the name in many ways ("Hey Zineo", "Hey Genio")."""
+    first = "xzsgj" if name[:1].lower() in "xz" else re.escape(name[:1].lower())
+    called = re.match(rf"^(?:\W*\w+){{0,4}}?\W*\b(?:hey|hi|hello|okay|ok)\W+(?:[{first}]\w*{re.escape(name[-1:].lower())}|{re.escape(name)})\b[\s,.!?;:]*",
+                      transcript, re.IGNORECASE)
+    return strip_wake_words(transcript[called.end():] if called else transcript, name)
+
+
 _EXTENSIONS = (r"txt|md|pdf|docx?|xlsx?|pptx?|csv|json|ya?ml|xml|html?|css|js|jsx|ts|tsx|py|ipynb|java|cs|cpp|go|rs"
                r"|rb|php|sh|bat|ps1|ini|cfg|toml|log|png|jpe?g|gif|svg|webp|mp3|wav|mp4|zip|rar|7z")
 _DOT_WORD = re.compile(rf"\b([\w-]+)\s+dot\s+({_EXTENSIONS})\b", re.IGNORECASE)          # "hello dot txt"

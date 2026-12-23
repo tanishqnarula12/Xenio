@@ -11,6 +11,7 @@ export default defineConfig({
     sourcemap: false,
     target: "es2022",
     chunkSizeWarningLimit: 700,
+    rollupOptions: { input: ["index.html", "cloud.html"] }, // cloud.html: XENIO Cloud's own page (app/cloud/service.py)
   },
   server: {
     port: 5173,
@@ -20,7 +21,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    css: false,
+    css: { include: [/phone\.css/] }, // one test reads its rules
     restoreMocks: true,
   },
 });

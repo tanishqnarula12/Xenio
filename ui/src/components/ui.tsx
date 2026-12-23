@@ -132,7 +132,7 @@ export function Loaded<T>({ resource, what, children }: {
 }) {
   if (resource.loading) return <Loading what={what} />;
   if (resource.error && !resource.data) {
-    return <ErrorNote message={`The ${what} could not be loaded: ${resource.error}`} retry={resource.reload} />;
+    return <ErrorNote message={`${/^(the|this|your|a|an) /i.test(what) ? what.charAt(0).toUpperCase() + what.slice(1) : `The ${what}`} could not be loaded: ${resource.error}`} retry={resource.reload} />;
   }
   if (!resource.data) return null;
   return (

@@ -1,4 +1,5 @@
 // Domain models: exactly what XENIO's /api/v1 returns (app/ui/controller.py). Nothing here is invented by the page.
+import type { Agreed, DayCount, Matter, Need, NeedKind } from "../mail/types";
 
 export const ORB_STATES = [
   "DISCONNECTED", "CONNECTING", "INITIALIZING", "IDLE", "LISTENING", "PROCESSING", "THINKING", "SEARCHING",
@@ -36,8 +37,12 @@ export interface AssistantSnapshot {
   meeting?: MeetingCapture | null;
   /** hands mode (the chat's hands button): always listening, XENIO acts on the screen, short text replies */
   hands?: boolean;
+  /** the song playing on this Mac now, in Spotify or Music */
+  playing?: { app: string; title: string; artist: string } | null;
   /** in hands mode: the words heard so far of what the user is saying */
   heard?: string | null;
+  /** why this answer takes long, when it is the internet connection */
+  net?: string;
 }
 
 export interface MeetingLine {
@@ -670,6 +675,8 @@ export interface UiSettings {
   voice_approvals?: boolean;
   speak_notifications?: boolean;
   talk_back?: boolean;
+  read_notices?: "off" | "names" | "all";
+  notice_apps?: Record<string, boolean>;
   realtime_model?: string;
   orb_overlay?: boolean;
   orb_overlay_mode?: "active" | "always";
@@ -845,8 +852,10 @@ export interface DsaLessonCheck {
   signature?: DsaSignature; starters?: Record<string, string>; examples?: { input: string; output: string }[];
 }
 export interface DsaLessonStep { title: string; teach: string; check: DsaLessonCheck; answered: { right: boolean; tries: number; given?: string; revealed?: boolean } | null; again: string }
+/** a question about a step (with the words marked in it) or XENIO's answer */
+export interface DsaLessonTalk { step: number; role: "you" | "xenio"; quote: string; text: string; at: string }
 /** the step-by-step lesson on one pattern: only the steps reached so far are sent */
-export interface DsaLesson { state: DsaLessonState["state"]; reached: number; stage_key: string; idea: string; title: string; hook: string; steps: DsaLessonStep[]; total: number; recap: string[] }
+export interface DsaLesson { state: DsaLessonState["state"]; reached: number; stage_key: string; idea: string; title: string; hook: string; steps: DsaLessonStep[]; total: number; recap: string[]; /** what was asked about its steps */ talk?: DsaLessonTalk[] }
 export interface DsaLessonAnswer {
   right: boolean; tries: number; why?: string; hint?: string; lesson: DsaLesson; lesson_xp?: number; xp?: unknown;
   result: { verdict: string; passed: number; total: number; compile_error: string; failing: { stdin: string; expected: string; got: string; error: string } | null } | null;
@@ -953,7 +962,9 @@ export interface DsaTest {
 export interface DsaDay {
   day: string; empty: boolean; xp: number; minutes: number; submissions: number; accepted: number;
   solved: { id: number; title: string; level: string; concept: string; points: number; seen: boolean; fixes: number; mode: string; at: string }[];
-  worked: { id: number; title: string; level: string; concept: string; status: string; submissions: number }[];
+  /** solved on an earlier day and accepted again on this one: it keeps the streak */
+  again?: { id: number; title: string; level: string; concept: string }[];
+  worked: { id: number; title: string; level: string; concept: string; status: string; submissions: number; before?: boolean }[];
   lessons: { stage: string; idea: string; steps_done: number; steps: number; reached: number; state: string; finished: boolean; opened: boolean; xp: number }[];
   drills: { id: number; score: number; correct: number; total: number }[];
   interviews: { id: number; problem_id: number; title: string; outcome: string }[];
@@ -996,6 +1007,15 @@ export interface BackupStatus {
   backups: { name: string; size: number; created: string }[]; seconds?: number;
 }
 
+// XENIO on your phone (app/ui/remote.py): the switch, Tailscale's state, phones asking and phones allowed
+export type RemoteOp = "status" | "on" | "off" | "link" | "add" | "done" | "allow" | "refuse" | "remove" | "awake" | "screen" | "test";
+export interface RemoteStatus {
+  on: boolean; awake: boolean; screen: boolean; state: "off" | "missing" | "starting" | "sign_in" | "https" | "ready" | "problem";
+  link: string | null; address: string | null; why: string | null; adding: number;
+  asking: { id: string; name: string; code: string; at: string }[];
+  devices: { id: string; name: string; added: string; seen: string; notes: boolean }[];
+}
+
 // The weekly weak-spot plan (dsa.plan): made from the last 14 days' mistakes, slow solves and due re-solves; no model
 export interface DsaPlanItem { type: "resolve" | "optimise" | "drill"; id: number; title: string; why: string; kind?: string; done: boolean }
 export interface DsaPlan {
@@ -1022,7 +1042,7 @@ export interface DsaMockScore {
 /** The daily brief (app/daily_brief.py): every section from its real source, or why it could not be read. */
 export interface BriefSection { available: boolean; reason?: string }
 export interface BriefEvent { id?: string; title: string; start: string; end: string; all_day?: boolean; location?: string; link?: string }
-export interface BriefMail { id: string; from: string; subject: string; snippet: string; date: string }
+export interface BriefMail { id: string; from: string; subject: string; snippet: string; date: string; unread?: boolean; important?: boolean }
 export interface BriefTask { id: number; title: string; due?: string; priority?: string; overdue?: boolean; project?: string }
 export interface BriefDsa extends BriefSection {
   started?: boolean;
@@ -1032,18 +1052,23 @@ export interface BriefDsa extends BriefSection {
   resolves_due?: number; resolves?: { id: number; title: string; level: string }[];
   rating?: number; level?: { level: number; title: string };
 }
-export interface BriefThing { kind: "meeting" | "task" | "streak" | "dsa" | "plan" | "resolve" | "open"; title: string; why: string; href: string; action: string }
+export interface BriefThing { kind: "meeting" | "approval" | "task" | "streak" | "dsa" | "plan" | "resolve" | "open" | NeedKind; title: string; why: string; href: string; action: string }
+/** What the mailroom has for the day: what went out, what came back, what is coming. Without the numbers it is switched off. */
+export interface BriefPost extends BriefSection {
+  on?: boolean; account?: string; outreach?: boolean; did?: string; next?: string; matters?: Matter[]; coming?: Agreed[]; today?: DayCount; yesterday?: DayCount;
+}
 export interface BriefSettings { on: boolean; time: string; speak: boolean; name: string; on_open?: boolean }
 export interface DailyBriefData {
   made: string; day: string; date: string; part: "morning" | "afternoon" | "evening" | "night"; name: string;
-  lines: string[]; one_thing: BriefThing; spoken: string; took?: number; cached?: boolean; seen: boolean; settings: BriefSettings;
+  lines: string[]; one_thing: BriefThing; /** all that needs you, the most important first */ needs?: Need[]; spoken: string; took?: number; cached?: boolean; seen: boolean; settings: BriefSettings;
   sections: {
     schedule?: BriefSection & { events?: BriefEvent[] };
-    inbox?: BriefSection & { account?: string; messages?: BriefMail[] };
+    inbox?: BriefSection & { account?: string; unread?: number; important?: number; messages?: BriefMail[] };
     dsa?: BriefDsa;
     tasks?: BriefSection & { counts?: Record<string, number>; top?: BriefTask[] };
     reminders?: BriefSection & { items?: { text: string; at: string }[] };
-    heads_up?: BriefSection & { items?: { tone: "warn" | "info"; text: string; href: string }[] };
+    heads_up?: BriefSection & { items?: { tone: "warn" | "info"; text: string; href: string }[]; approvals?: number };
+    mail?: BriefPost;
   };
 }
 export type BriefOp = "settings" | "seen" | "speak" | "opened";

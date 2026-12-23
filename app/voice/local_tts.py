@@ -15,10 +15,8 @@ import asyncio
 import io
 import logging
 import os
-import re
 import threading
 import time
-import unicodedata
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -26,42 +24,15 @@ from pathlib import Path
 import numpy as np
 
 from app.logging_setup import event
+from app.voice import kokoro
+from app.voice.kokoro import MODEL_DIR, VOICES, available, cleaned
 from app.voice.tts import TTSError, TTSProvider
+
+__all__ = ["MODEL_DIR", "VOICES", "LocalKokoroTTS", "RoutedTTS", "available", "cleaned"]
 
 log = logging.getLogger("xenio.voice.tts")
 
-MODEL_DIR = "kokoro-int8-multi-lang-v1_0"
-# Kokoro v1.0's voices in the model's own order (its metadata, "speaker2id"): the index is the speaker id
-VOICES = ("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric "
-          "am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george "
-          "bm_lewis ef_dora em_alex ff_siwis hf_alpha hf_beta hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi "
-          "jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia "
-          "zm_yunyang em_santa").split()
-_LATIN_ONLY = re.compile(r"^[\x00-\x7F -ɏ‐-›€]*$")  # English and Latin text, punctuation, quotes, dashes
-# 2026-12-16 ("still the old voice playing"): one ₹ or emoji sent a whole English sentence to the remote voice. Symbols are now
-# said or dropped here; only letters of another script (Hindi, Chinese...) still go to the remote voice.
-_SAID = {"₹": " rupees ", "£": " pounds ", "¥": " yen ", "°": " degrees ", "×": " times ", "→": ", ", "←": ", ", "•": ", ", "·": ", ", "…": "..."}
-
-
-def cleaned(text: str) -> str:
-    """The text with symbols said in words or dropped (emoji, pictographs, arrows): what Kokoro reads."""
-    out = []
-    for ch in text or "":
-        if ch in _SAID:
-            out.append(_SAID[ch])
-        elif _LATIN_ONLY.match(ch) or unicodedata.category(ch)[0] in "LMN":  # letters of another script stay, so they are routed away
-            out.append(ch)
-        elif unicodedata.category(ch) == "Zs":
-            out.append(" ")
-        # anything else (emoji, symbols, marks) is not read aloud
-    return re.sub(r"\s+([,.!?])", r"\1", re.sub(r"[ \t]{2,}", " ", "".join(out))).strip()
 THREADS = 4  # measured: 2x real time from 4 threads up; more only takes cores from the rest of XENIO
-
-
-def available(directory: Path) -> bool:
-    """The model's files are all in ``directory``."""
-    d = Path(directory)
-    return all((d / f).exists() for f in ("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "espeak-ng-data"))
 
 
 def wav_bytes(samples: np.ndarray, rate: int) -> bytes:
@@ -85,20 +56,23 @@ class LocalKokoroTTS(TTSProvider):
         self._lock = threading.Lock()
 
     def can_speak(self, text: str) -> bool:
-        return bool(_LATIN_ONLY.match(cleaned(text)))
+        return kokoro.can_speak(text)
 
     def _load(self):
         if self._engine is None:
-            import sherpa_onnx as so
-
-            d = self._dir
-            kokoro = so.OfflineTtsKokoroModelConfig(model=str(d / "model.int8.onnx"), voices=str(d / "voices.bin"), tokens=str(d / "tokens.txt"),
-                                                    data_dir=str(d / "espeak-ng-data"), lexicon=str(d / "lexicon-us-en.txt"), lang="en-us")
-            config = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(kokoro=kokoro, num_threads=min(THREADS, os.cpu_count() or THREADS), provider="cpu"))
             started = time.monotonic()
-            self._engine = so.OfflineTts(config)
+            self._engine = kokoro.engine(self._dir, min(THREADS, os.cpu_count() or THREADS))
             event(log, "Local voice loaded", ms=int((time.monotonic() - started) * 1000), voice=self.voice)
         return self._engine
+
+    def say_as(self, text: str, voice: str) -> tuple[np.ndarray, int] | None:
+        """For your phone (app/cloud/lend.py). None: the words are not for this voice."""
+        text = cleaned(text)
+        if not text or not self.can_speak(text) or voice not in VOICES:
+            return None
+        with self._lock:
+            audio = self._load().generate(text, sid=VOICES.index(voice), speed=self.speed)
+        return np.asarray(audio.samples, dtype=np.float32), int(audio.sample_rate)
 
     def _generate(self, text: str) -> tuple[np.ndarray, int]:
         with self._lock:

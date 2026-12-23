@@ -233,3 +233,48 @@ async def test_a_false_success_claim_is_replaced_before_it_is_spoken():
     response = await make(FalselyDoneHermes(), None).process_text("add lunch to my calendar")
     assert response.text == "The operation failed: Google refused the request (HTTP 403)."
     assert "Done" not in response.text and response.ok
+
+
+# ---- rules that stand for a whole conversation (2026-12-23: 2,800 characters of the user's words had 258,000 of rules around them) ----
+
+async def test_a_standing_rule_is_told_once_in_a_conversation_and_then_in_a_line():
+    from app.voice.assistant import VOICE_CONTEXT, VOICE_REMINDER
+
+    hermes = FakeHermes()
+    hermes.session_id = "one"
+    orch = make(hermes)
+    lock = '[XENIO DSA coach: the user is solving "3Sum" (Pointers) in XENIO\'s coach, where solves count only if they are their own work. Do not write it.]'
+    orch.coach_lock = lambda: lock
+    for words in ("first", "second"):
+        await orch.process_text(words, context=VOICE_CONTEXT)
+    assert hermes.messages[0] == f"first\n\n{VOICE_CONTEXT}\n{lock}"
+    assert hermes.messages[1].startswith(f"second\n\n{VOICE_REMINDER}\n[XENIO DSA coach: still solving \"3Sum\" (Pointers) in the coach: hints only") and len(hermes.messages[1]) < 330
+    await orch.process_text("a file", context=f"{VOICE_CONTEXT}\n[a file]")
+    assert hermes.messages[2].startswith(f"a file\n\n{VOICE_REMINDER}\n[a file]")
+    lock = lock.replace("3Sum", "Two Sum")  # another problem: its rule in full
+    await orch.process_text("fourth")
+    assert hermes.messages[3] == f"fourth\n\n{lock}"
+    hermes.session_id = "two"  # Hermes lost the session and started another: it knows none of this
+    await orch.process_text("fifth", context=VOICE_CONTEXT)
+    assert hermes.messages[4] == f"fifth\n\n{VOICE_CONTEXT}\n{lock}"
+
+
+async def test_a_rule_is_told_in_full_again_after_a_while_and_in_a_new_conversation():
+    from app.orchestrator import TELL_AGAIN
+    from app.voice.assistant import VOICE_CONTEXT
+
+    hermes = FakeHermes()
+    orch = make(hermes)
+    for n in range(TELL_AGAIN + 2):
+        await orch.process_text(f"message {n}", context=VOICE_CONTEXT)
+    assert [i for i, m in enumerate(hermes.messages) if VOICE_CONTEXT in m] == [0, TELL_AGAIN + 1]
+    await orch.new_session()
+    await orch.process_text("again", context=VOICE_CONTEXT)
+    assert VOICE_CONTEXT in hermes.messages[-1]
+
+
+async def test_a_fresh_session_for_the_same_conversation_keeps_what_the_teacher_knows():
+    orch = make(FakeHermes())
+    await orch.process_text("what is a heap")
+    talk = list(orch._talk)
+    assert await orch.refresh() and orch._talk == talk and talk and orch._told == set()

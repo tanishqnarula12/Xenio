@@ -16,7 +16,7 @@ describe("while XENIO answers", () => {
 
   it("shows that line live, and a new answer settles in while older ones stay still", async () => {
     const api = new FakeApi();
-    await renderApp(api);
+    await renderApp(api, "chat");
     act(() => {
       api.emit("chat.user", { id: "t1-u", turn: "t1", role: "user", text: "find laptops", at: "" });
       api.emit("chat.tool", { turn: "t1", id: "c1", title: "web_search: laptops", status: "in_progress" });
@@ -30,7 +30,7 @@ describe("while XENIO answers", () => {
 
   it("an empty Enter nudges the bar instead of doing nothing, and sends nothing", async () => {
     const api = new FakeApi();
-    await renderApp(api);
+    await renderApp(api, "chat");
     const box = await screen.findByLabelText("Message XENIO");
     await userEvent.type(box, "{Enter}");
     expect(box.closest(".composer__row")).toHaveAttribute("data-nudge");

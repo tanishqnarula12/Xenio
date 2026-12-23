@@ -9,6 +9,7 @@ import { useRoute, type Route, PAGES } from "./state/router";
 
 // Home is the first screen; every other page loads when it is first opened.
 const TodayPage = lazy(() => import("./pages/Today").then((m) => ({ default: m.TodayPage })));
+const MailPage = lazy(() => import("./pages/Mail").then((m) => ({ default: m.MailPage })));
 const ChatPage = lazy(() => import("./pages/Chat").then((m) => ({ default: m.ChatPage })));
 const WarRoomPage = lazy(() => import("./pages/WarRoom").then((m) => ({ default: m.WarRoomPage })));
 const MeetingsPage = lazy(() => import("./pages/Meetings").then((m) => ({ default: m.MeetingsPage })));
@@ -27,11 +28,12 @@ const IntegrationsPage = lazy(() => import("./pages/SystemPages").then((m) => ({
 const SystemPage = lazy(() => import("./pages/SystemPages").then((m) => ({ default: m.SystemPage })));
 const SettingsPage = lazy(() => import("./pages/SystemPages").then((m) => ({ default: m.SettingsPage })));
 
-function Page({ route }: { route: Route }) {
+export function Page({ route }: { route: Route }) {
   switch (route.page) {
     case "home": return <HomePage />;
     case "today": return <TodayPage />;
     case "chat": return <ChatPage />;
+    case "mail": return <MailPage param={route.param} />;
     case "agents": return <AgentsPage />;
     case "warroom": return <WarRoomPage workflowId={route.param} />;
     case "meetings": return <MeetingsPage />;
@@ -47,7 +49,7 @@ function Page({ route }: { route: Route }) {
     case "approvals": return <ApprovalsPage />;
     case "integrations": return <IntegrationsPage />;
     case "system": return <SystemPage />;
-    case "settings": return <SettingsPage />;
+    case "settings": return <SettingsPage part={route.param} />;
   }
 }
 

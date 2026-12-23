@@ -7,6 +7,7 @@ training. One spotter listens for the wake phrase *and* the stop phrases used fo
 
 from __future__ import annotations
 
+import copy
 import logging
 import tarfile
 import urllib.request
@@ -159,6 +160,12 @@ class SherpaWakeWord(WakeWordDetector):
     def reset(self) -> None:
         self._stream = self._spotter.create_stream()
 
+    def another(self) -> SherpaWakeWord:
+        """The same loaded model with ears of its own (each phone has one). Not for two threads at once."""
+        twin = copy.copy(self)
+        twin.reset()
+        return twin
+
 
 _WAKE_PREFIXES = ("hey ", "ok ", "okay ", "hi ", "hello ")
 
@@ -190,6 +197,13 @@ def create_busy_stop_detector(models_dir: Path, data_dir: Path, sensitivity: flo
     "stop" cannot interrupt itself."""
     return SherpaWakeWord({word: word for word in BUSY_STOP_WORDS}, ensure_kws_model(models_dir),
                           data_dir / "kws_busy_stop.txt", sensitivity)
+
+
+def create_phone_detector(settings) -> SherpaWakeWord:
+    """What phones say, listened to here on the Mac (app/ui/remote.py). Apart from the Mac's own ears, which are always busy."""
+    v = settings.voice
+    return SherpaWakeWord(wake_keywords(v.wake_phrase, v.wake_name_only), ensure_kws_model(settings.models_dir),
+                          settings.data_dir / "kws_phone.txt", v.wake_sensitivity)
 
 
 def create_detectors(

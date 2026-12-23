@@ -408,4 +408,50 @@ describe("the LeetCode-style judge", () => {
     expect(await screen.findByLabelText("nums for case 1")).toBeInTheDocument();
     expect((screen.getByLabelText("Your code") as HTMLTextAreaElement).value).toContain("def twoSum");
   });
+
+  it("the solution is in the language being written: never Python unless it is asked for", async () => {
+    const over = { status: "solved" as const, style: "function" as const, language: "cpp", approach: "One pass.", solution: "print('python')", solutions: {}, code: "int mine;",
+      starter: { python: "class Solution:", cpp: "class Solution {};" } };
+    const api = new FakeApi();
+    api.dsa.mockResolvedValue(status());
+    api.dsaProblem.mockResolvedValue(problem(over as never));
+    let asked = 0;
+    api.changeLearning.mockImplementation(async (c: Record<string, unknown>) => {
+      if (c.action !== "dsa_solution") return { ok: true } as never;
+      expect(c.language).toBe("cpp");
+      if (++asked <= 2) throw new Error("XENIO could not answer now: the models are busy. Try again in a moment");
+      return { problem: problem({ ...over, solutions: { cpp: "int theirs;" } } as never) } as never;
+    });
+    const { container } = within_app(api, <PracticePage param="7" />);
+    await userEvent.click(await screen.findByRole("tab", { name: /Solution/ }));
+    expect(await screen.findByText(/the models are busy/)).toBeInTheDocument();
+    expect(asked).toBe(2);  // tried twice before saying so, and said beside the solution: no message left over the page
+    expect(container.querySelector(".px-toast")).toBeNull();
+    expect(container.textContent).not.toContain("print('python')");
+    await userEvent.click(screen.getByRole("button", { name: /Show the Python one meanwhile/ }));
+    expect(container.textContent).toContain("print('python')");
+    await userEvent.click(screen.getByRole("button", { name: /Write it in C\+\+/ }));
+    await waitFor(() => expect(container.querySelector(".px-solution")?.textContent).toContain("int theirs;"));
+    expect(container.textContent).not.toContain("print('python')");
+  });
+
+  it("an error leaves by itself after a few seconds, or when it is closed", async () => {
+    const api = new FakeApi();
+    api.dsa.mockResolvedValue(status());
+    api.dsaProblem.mockResolvedValue(problem({ code: "x = 1" }));
+    api.changeLearning.mockImplementation(async (c: Record<string, unknown>) => { if (c.action === "dsa_submit") throw new Error("it broke"); return { ok: true } as never; });
+    within_app(api, <PracticePage param="7" />);
+    const submit = await screen.findByRole("button", { name: /^Submit/ });
+    await userEvent.click(submit);
+    expect(await screen.findByText("it broke")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Close this message" }));
+    expect(screen.queryByText("it broke")).toBeNull();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await userEvent.click(submit);
+      expect(await screen.findByText("it broke")).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(6500); });
+      expect(screen.queryByText("it broke")).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
 });

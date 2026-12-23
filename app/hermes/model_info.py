@@ -34,7 +34,9 @@ class ModelSetup:
 
 def _block(text: str, name: str) -> str:
     """The indented lines under a top-level ``name:`` key (blank and indented comment lines included)."""
-    m = re.search(rf"^{re.escape(name)}:[ \t]*\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)", text, re.M)
+    # a comment may follow the key ("fallback_providers:  # why"): 2026-12-21 XENIO said "no fallback models" for a
+    # chain Hermes was using
+    m = re.search(rf"^{re.escape(name)}:[ \t]*(?:#[^\n]*)?\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)", text, re.M)
     return m.group(1) if m else ""
 
 

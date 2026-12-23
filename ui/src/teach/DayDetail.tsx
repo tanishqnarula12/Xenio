@@ -1,7 +1,7 @@
 // What one day on the heat map holds (2026-12-14: "if I click on a particular day it must show which lesson and whatever progress was
 // completed that day"). Everything comes from the coach's own record for that date: solves, attempts, time, lesson steps, drills,
 // interviews, contests, weekly tests and badges. Lesson steps answered before 2026-12-14 have no time, so those days say "opened".
-import { BookOpen, CheckCircle2, CircleDashed, Clock, Medal, Mic, Swords, Trophy, X, Zap } from "lucide-react";
+import { BookOpen, CheckCircle2, CircleDashed, Clock, Medal, Mic, RotateCcw, Swords, Trophy, X, Zap } from "lucide-react";
 import type { DsaDay } from "../api/types";
 import { ErrorNote } from "../components/ui";
 import { useApp } from "../state/context";
@@ -26,6 +26,7 @@ export function DayDetail({ day, onClose }: { day: string; onClose: () => void }
   const { app } = useApp();
   const res = useResource((s) => app.api.dsaDay(day, s), ["learning"], [day]);
   const d = res.data;
+  const again = d?.again ?? [];
   return (
     <section className="dd" aria-label={`What you did on ${dayName(day)}`} key={day}>
       <header className="dd__head">
@@ -33,7 +34,7 @@ export function DayDetail({ day, onClose }: { day: string; onClose: () => void }
           <h3>{dayName(day)}</h3>
           {d && !d.empty && (
             <p className="meta tabular">
-              {d.solved.length} solved{d.minutes ? ` · ${d.minutes} min` : ""}{d.submissions ? ` · ${d.submissions} submission${d.submissions === 1 ? "" : "s"}` : ""}{d.xp ? ` · +${d.xp} XP` : ""}
+              {d.solved.length || !again.length ? `${d.solved.length} solved` : ""}{d.solved.length && again.length ? " · " : ""}{again.length ? `${again.length} solved again` : ""}{d.minutes ? ` · ${d.minutes} min` : ""}{d.submissions ? ` · ${d.submissions} submission${d.submissions === 1 ? "" : "s"}` : ""}{d.xp ? ` · +${d.xp} XP` : ""}
             </p>
           )}
         </div>
@@ -50,6 +51,11 @@ export function DayDetail({ day, onClose }: { day: string; onClose: () => void }
               <span className="dd__xp tabular">+{p.points} XP</span>
               <span className="meta dd__sub">{p.concept}</span></li>)}
           </Group>}
+          {again.length > 0 && <Group icon={<RotateCcw size={14} aria-hidden="true" />} title="Solved again">
+            {again.map((p) => <li key={p.id}><a href={href("practice", String(p.id))}>{p.title}</a>
+              <span className={`dd__tag dd__tag--${p.level.toLowerCase()}`}>{p.level}</span>
+              <span className="meta dd__sub">{p.concept} · counts for your streak</span></li>)}
+          </Group>}
           {d.lessons.length > 0 && <Group icon={<BookOpen size={14} aria-hidden="true" />} title="Lessons">
             {d.lessons.map((l) => <li key={`${l.stage}/${l.idea}`}><strong>{l.idea}</strong>
               {l.xp > 0 && <span className="dd__xp tabular">+{l.xp} XP</span>}
@@ -58,7 +64,7 @@ export function DayDetail({ day, onClose }: { day: string; onClose: () => void }
           {d.worked.length > 0 && <Group icon={<CircleDashed size={14} aria-hidden="true" />} title="Worked on">
             {d.worked.map((p) => <li key={p.id}><a href={href("practice", String(p.id))}>{p.title}</a>
               <span className={`dd__tag dd__tag--${p.level.toLowerCase()}`}>{p.level}</span>
-              <span className="meta dd__sub">{p.submissions} submission{p.submissions === 1 ? "" : "s"} · {p.status === "solved" ? "solved later" : p.status === "revealed" ? "solution seen" : "not solved yet"}</span></li>)}
+              <span className="meta dd__sub">{p.submissions} submission{p.submissions === 1 ? "" : "s"} · {p.before ? "solved before" : p.status === "solved" ? "solved later" : p.status === "revealed" ? "solution seen" : "not solved yet"}</span></li>)}
           </Group>}
           {d.drills.length > 0 && <Group icon={<Zap size={14} aria-hidden="true" />} title="Speed drills">
             {d.drills.map((x) => <li key={x.id}><span className="tabular">{x.correct} of {x.total} right</span><span className="dd__xp tabular">{x.score} pts</span></li>)}
@@ -76,7 +82,7 @@ export function DayDetail({ day, onClose }: { day: string; onClose: () => void }
           {d.awards.length > 0 && <Group icon={<Medal size={14} aria-hidden="true" />} title="Badges earned">
             {d.awards.map((a) => <li key={a}>{a}</li>)}
           </Group>}
-          {d.minutes > 0 && !d.solved.length && !d.worked.length && <p className="meta"><Clock size={13} aria-hidden="true" /> {d.minutes} min in the editor</p>}
+          {d.minutes > 0 && !d.solved.length && !again.length && !d.worked.length && <p className="meta"><Clock size={13} aria-hidden="true" /> {d.minutes} min in the editor</p>}
         </div>
       )}
     </section>

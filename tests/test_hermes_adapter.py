@@ -235,6 +235,43 @@ async def test_new_session(client_factory, tmp_path):
     assert client.session_id == "new-session"
 
 
+async def test_how_full_the_conversation_is_belongs_to_its_session(client_factory):
+    client = client_factory()
+    await client.start()
+    said = lambda session, used: client._on_notification("session/update", {"sessionId": session, "update": {"sessionUpdate": "usage_update", "size": 262144, "used": used}})  # noqa: E731
+    assert client.context_used == 0
+    said(client.session_id, 120_575)
+    assert client.context_used == 120_575
+    said("another-session", 5)
+    assert client.context_used == 0
+    said(client.session_id, 41_000)
+    await client.new_session()
+    assert client.context_used == 0
+    await client.close()
+
+
+async def test_how_long_a_resumed_conversation_is_is_known_before_its_first_answer(client_factory, make_settings, tmp_path):
+    """Hermes says it only after an answer: the first one after a start would be as slow as ever."""
+    import sqlite3
+
+    home, session_file = tmp_path / "hermes", tmp_path / "session.json"
+    home.mkdir()
+    saved = {"session_id": "known-session", "workspace": str(make_settings().hermes.workspace), "policy_version": POLICY_VERSION}
+    session_file.write_text(json.dumps(saved))
+    client = client_factory(session_file=session_file, hermes_home=home)
+    saved["prompt"] = client._prompt_signature()
+    session_file.write_text(json.dumps(saved))
+    await client.start()
+    assert client.session_id == "known-session" and client.context_used == 0  # Hermes keeps no store here: not known
+    with sqlite3.connect(home / "state.db") as db:
+        db.execute("CREATE TABLE messages (session_id, content, api_content, tool_calls, active)")
+        db.executemany("INSERT INTO messages VALUES (?,?,?,?,?)", [("known-session", "a" * 10, "b" * 200_000, None, 1), ("known-session", "c" * 100_000, None, "d" * 20_000, 1),
+                                                                   ("known-session", "e" * 400_000, None, None, 0), ("another", "f" * 400_000, None, None, 1)])
+    again = client_factory(session_file=session_file, hermes_home=home)
+    await again.start()
+    assert again.session_id == "known-session" and again.context_used == again.RULES + 80_000
+
+
 async def test_failed_tool_calls_keep_hermes_error_text(client_factory):
     from app.orchestrator import describe_actions
 
@@ -275,3 +312,15 @@ def test_pick_option_never_grants_standing_permission():
     assert _pick_option(options, True) == "allow_once"
     assert _pick_option(options, False) == "deny"
     assert _pick_option([{"optionId": "x", "kind": "allow_always"}], True) is None
+
+
+def test_read_model_setup_with_a_comment_after_the_key(tmp_path):
+    from app.hermes.model_info import read_model_setup
+
+    (tmp_path / "config.yaml").write_text(
+        'model:  # chosen by XENIO\n  default: "a/b:free"\n  provider: openrouter\n'
+        "fallback_providers:  # Nabh models do not expire\n  - provider: nabh\n    model: deepseek-v4-pro   # fast\n"
+        "  - provider: nabh\n    model: glm-5-2\n\nother: 1\n", encoding="utf-8")
+    setup = read_model_setup(tmp_path)
+    assert setup.model == "a/b:free" and setup.provider == "openrouter"
+    assert setup.fallbacks == (("nabh", "deepseek-v4-pro"), ("nabh", "glm-5-2"))

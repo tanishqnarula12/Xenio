@@ -235,12 +235,14 @@ const DOING: ReadonlySet<string> = new Set(["SEARCHING", "EXECUTING", "PLANNING"
 function WorkingLine({ tools, writing }: { tools: ToolActivity[]; writing: boolean }) {
   const orb = useOrbState(); // the same words as the orb, at the same moment
   const label = DOING.has(orb.state) ? orb.label : workingLabel(tools, writing);
+  const net = useAppState((s) => (writing ? undefined : s.assistant?.net)); // it is the internet, not XENIO: said, so nobody has to guess
   const [shown, setShown] = useState<{ cur: string; prev: string | null; n: number }>({ cur: label, prev: null, n: 0 });
   useEffect(() => { setShown((s) => (s.cur === label ? s : { cur: label, prev: s.cur, n: s.n + 1 })); }, [label]);
   return (
     <p className="working" role="status" aria-live="polite">
       {shown.prev !== null && <span key={`p${shown.n}`} className="working__label working__label--out" aria-hidden="true">{shown.prev}</span>}
       <span key={`c${shown.n}`} className="working__label working__label--in">{shown.cur}<span className="working__dots" aria-hidden="true"><i /><i /><i /></span></span>
+      {net && <span className="working__net">{net}</span>}
     </p>
   );
 }

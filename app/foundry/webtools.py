@@ -286,6 +286,28 @@ class WebTools:
         parser = self._robots[origin]
         return parser is None or parser.can_fetch(BOT_NAME, url)
 
+    def markup(self, url: str, workflow: str = "") -> str:
+        """A page as its site wrote it, under the same rules as ``read``. For XENIO's own code (the mailroom looks for a company's published address), never for an agent."""
+        url = check_url(url, self.resolver)
+        self._count(workflow, "reads", READS_PER_WORKFLOW)
+        if not self._allowed_by_site(url):
+            raise WebError("That site asks automated readers to stay out of this page.")
+        kind, body = self._fetch(url)
+        if not any(known in kind for known in READABLE):
+            raise WebError(f"That is not a page of text ({kind.split(';')[0]}).")
+        return body
+
+    def script(self, url: str, workflow: str = "") -> str:
+        """A script that a page of yours is built by, for the words in it (app/mail/me.py). Never run."""
+        url = check_url(url, self.resolver)
+        self._count(workflow, "reads", READS_PER_WORKFLOW)
+        if not self._allowed_by_site(url):
+            raise WebError("That site asks automated readers to stay out of this page.")
+        kind, body = self._fetch(url)
+        if "javascript" not in kind:
+            raise WebError("That is not a script.")
+        return body
+
     def read(self, url: str, workflow: str = "", part: int = 1) -> dict:
         url = check_url(url, self.resolver)
         page = self._pages.get(url)

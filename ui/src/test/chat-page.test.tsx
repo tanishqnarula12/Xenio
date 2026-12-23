@@ -85,25 +85,23 @@ describe("the Chat page", () => {
     expect(await screen.findByRole("article", { name: /Approval needed: run: pip install requests/ })).toBeInTheDocument();
   });
 
-  it("starts a new conversation, and leads back to the orb", async () => {
+  it("starts a new conversation, and leads back to talking", async () => {
     const api = new FakeApi();
     await renderApp(api, "chat");
     await userEvent.click(await screen.findByRole("button", { name: "New conversation" }));
     expect(api.newConversation).toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "Talk to XENIO, with the orb" })).toHaveAttribute("href", "#/home");
+    expect(screen.getByRole("link", { name: "Talk to XENIO" })).toHaveAttribute("href", "#/home");
   });
 });
 
 describe("Home", () => {
-  it("is still the orb, with only the latest exchange and a way to the full chat", async () => {
+  it("shows XENIO's agent and none of the chat, with a way to it", async () => {
     const api = new FakeApi();
     api.snap = snapshot({ conversation: talk });
     const { container } = await renderApp(api, "home");
-    expect(await screen.findByText("second answer")).toBeInTheDocument();
-    expect(screen.getByText("second question")).toBeInTheDocument();
-    expect(screen.queryByText("first answer")).toBeNull();
-    expect(container.querySelector("[data-state]")).not.toBeNull();
-    expect(screen.getByRole("link", { name: /Open the full chat/ })).toHaveAttribute("href", "#/chat");
+    expect(await screen.findByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "#/chat");
+    for (const m of talk) expect(screen.queryByText(m.text)).toBeNull(); // said before this page opened: not said again
+    expect(container.querySelector(".agent-figure[data-state]")).not.toBeNull();
   });
 });
 
@@ -266,13 +264,12 @@ describe("what a reply offers next", () => {
     await waitFor(() => expect(screen.queryByRole("group", { name: "What next?" })).toBeNull());
   });
 
-  it("are spoken on Home, as its replies are", async () => {
+  it("are not on Home, which is for talking", async () => {
     const api = new FakeApi();
     api.snap = snapshot({ conversation: [said(1, "user", "q"), offered] });
     await renderApp(api, "home");
-    await userEvent.click(await screen.findByRole("button", { name: "Walk through factorial(3)" }));
-    await waitFor(() => expect(api.chat).toHaveBeenCalled());
-    expect(api.chat.mock.calls[0]![2]).toBeFalsy();
+    await screen.findByRole("button", { name: "Speak to XENIO" });
+    expect(screen.queryByRole("button", { name: "Walk through factorial(3)" })).toBeNull();
   });
 });
 

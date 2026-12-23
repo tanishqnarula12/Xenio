@@ -1,9 +1,12 @@
 """Google sign-in and REST access for Calendar and Gmail - standard library only.
 
 XENIO asks Google for the smallest useful permissions:
-  * ``gmail.readonly``   - search and read email (V4 never sends email)
-  * ``calendar.events``  - read events; creating one is always confirmed by the user first
+  * ``gmail.readonly``   - search and read email
+  * ``gmail.send``       - optional: send the letters you approve in the mailroom (app/mail), nothing else
+  * ``calendar.events``  - read events; the chat's tool creates one only after your yes, and the mailroom puts interviews and calls that
+                            you agreed on by mail into your own calendar (app/mail/diary.py; a switch in Mail settings turns that off)
   * ``drive.file``       - backups only: the files XENIO itself made in Drive, nothing else there
+  * ``spreadsheets.readonly`` - optional: look at the Google Sheet whose link you gave a campaign (app/mail/link.py), never change it
 (Hermes' google-workspace skill asks for much more: sending mail, Drive, Docs, Sheets.)
 
 Sign-in (``python -m app.main --connect-google``) is the standard "installed app" flow: XENIO opens
@@ -38,7 +41,11 @@ SCOPES = ("https://www.googleapis.com/auth/gmail.readonly", "https://www.googlea
 # Backups (app/backup.py): drive.file lets XENIO see and change ONLY the files it made itself in Drive, never the rest of it.
 # Optional: Gmail and Calendar work without it; a backup asks for it when it is missing.
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
-OPTIONAL_SCOPES = (DRIVE_SCOPE,)
+# The mailroom (app/mail): lets XENIO send the letters you approve. It cannot delete or change any email. Optional, like Drive.
+SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+# A campaign that follows a Google Sheet (app/mail/link.py): lets XENIO look at sheets, never change one. Optional too.
+SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
+OPTIONAL_SCOPES = (DRIVE_SCOPE, SEND_SCOPE, SHEETS_SCOPE)
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 REVOKE_URL = "https://oauth2.googleapis.com/revoke"
@@ -102,12 +109,17 @@ class GoogleAuth:
 
     def save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        # owner-only: it holds a refresh token (the default umask makes new files readable by every account on a Mac)
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, indent=1))
-        os.chmod(tmp, 0o600)  # also when an older .tmp was left behind with wider permissions
-        os.replace(tmp, self.path)
+        # a temporary file of its own for each write (2026-12-21: XENIO and its desktop helper refreshed the token at the
+        # same moment into one shared .tmp, the shorter copy landed on the longer one, the file ended in a stray "}" and
+        # Google and email showed as not connected). Owner-only: it holds a refresh token.
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(data, indent=1))
+            os.replace(tmp, self.path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def state(self) -> AuthState:
         data = self.load()
@@ -156,6 +168,12 @@ class GoogleClient:
 
     def post(self, url: str, body: dict, params: dict[str, Any] | None = None) -> dict:
         return self._request("POST", url, params, body)
+
+    def patch(self, url: str, body: dict) -> dict:
+        return self._request("PATCH", url, None, body)
+
+    def delete(self, url: str) -> dict:
+        return self._request("DELETE", url, None)
 
     def _request(self, method: str, url: str, params: dict[str, Any] | None, body: dict | None = None) -> dict:
         query = urllib.parse.urlencode([(k, v) for k, v in (params or {}).items() if v is not None], doseq=True)

@@ -1,6 +1,7 @@
 // The typed client for XENIO's local API (/api/v1). The page holds no secrets: only the per-start session token XENIO
 // printed (it arrives in the URL fragment, which browsers never send to a server, and lives in this tab only).
 
+import type { MailOp, MailState } from "../mail/types";
 import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
   Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaDay, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
@@ -155,6 +156,11 @@ export interface XenioApi {
   voiceHands(on: boolean): Promise<{ hands: boolean }>;
   voiceLevel(signal?: AbortSignal): Promise<{ level: number; phase: string | null }>;
   backup(op: BackupOp, extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus>;
+  remote(op: import("./types").RemoteOp, extra?: { id?: string; on?: boolean }): Promise<import("./types").RemoteStatus>;
+  mail(signal?: AbortSignal): Promise<MailState>;
+  mailOp(op: MailOp, extra?: Record<string, unknown>): Promise<MailState>;
+  cloud(op: "begin" | "update" | "leave", extra?: { line?: string; anyway?: boolean }): Promise<MailState>;
+  cloudScript(): Promise<{ script: string }>;
   brief(fresh?: boolean, signal?: AbortSignal): Promise<import("./types").DailyBriefData>;
   briefOp(op: import("./types").BriefOp, extra?: Partial<import("./types").BriefSettings>): Promise<import("./types").DailyBriefData | { ok: boolean }>;
   notifications(signal?: AbortSignal): Promise<import("./types").NotificationCentre>;
@@ -192,16 +198,19 @@ function withTimeout(ms: number, signal?: AbortSignal): AbortSignal {
 export class HttpApi implements XenioApi {
   readonly demo = false;
   private readonly base: string;
-  private readonly token: string;
+  /** null on your phone: it is known by a cookie no script can read (app/ui/remote.py) */
+  private readonly token: string | null;
+  /** the phone's Reflex switch: what is sent goes straight to XENIO's hands on the Mac */
+  act = false;
 
-  constructor(token: string, base = "/api/v1") {
+  constructor(token: string | null, base = "/api/v1") {
     this.token = token;
     this.base = base;
   }
 
   private async request<T>(method: string, path: string, options: { body?: unknown; raw?: BodyInit; type?: string;
     signal?: AbortSignal; timeout?: number; binary?: boolean; headers?: Record<string, string> } = {}): Promise<T> {
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.token}`, ...options.headers };
+    const headers: Record<string, string> = { ...(this.token === null ? {} : { Authorization: `Bearer ${this.token}` }), ...options.headers };
     let body: BodyInit | undefined;
     if (options.raw !== undefined) {
       body = options.raw;
@@ -212,14 +221,14 @@ export class HttpApi implements XenioApi {
     }
     let response: Response;
     try {
-      response = await fetch(this.base + path, { method, headers, body, credentials: "omit", cache: "no-store",
+      response = await fetch(this.base + path, { method, headers, body, credentials: this.token === null ? "same-origin" : "omit", cache: "no-store",
         signal: withTimeout(options.timeout ?? 20_000, options.signal) });
     } catch (error) {
       if (error instanceof DOMException && error.name === "TimeoutError") {
         throw new ApiError("XENIO did not answer in time", 504);
       }
       if (error instanceof DOMException && error.name === "AbortError") throw error;
-      throw new ApiError("XENIO is not reachable. Is `python -m app.main --ui` still running?", 0);
+      throw new ApiError(this.token === null ? "Your Mac did not answer. Is it awake, with XENIO open?" : "XENIO is not reachable. Is `python -m app.main --ui` still running?", 0);
     }
     if (!response.ok) {
       let message = `XENIO answered ${response.status}`;
@@ -236,7 +245,7 @@ export class HttpApi implements XenioApi {
 
   snapshot(signal?: AbortSignal) { return this.request<Snapshot>("GET", "/snapshot", { signal }); }
   chat(text: string, via: "text" | "voice", quiet = false, files: string[] = []) {
-    return this.request<{ turn: string }>("POST", "/chat", { body: { text, via, ...(quiet ? { quiet } : {}), ...(files.length ? { files } : {}) } });
+    return this.request<{ turn: string }>("POST", "/chat", { body: { text, via, ...(quiet ? { quiet } : {}), ...(files.length ? { files } : {}), ...(this.act ? { act: true } : {}) } });
   }
   upload(file: File) {
     return this.request<UploadedFile>("POST", "/uploads", { raw: file, type: "application/octet-stream", timeout: 180_000, headers: { "X-File-Name": encodeURIComponent(file.name) } });
@@ -423,7 +432,7 @@ export class HttpApi implements XenioApi {
   settings(signal?: AbortSignal) { return this.request<UiSettings>("GET", "/settings", { signal }); }
   saveSettings(changes: Partial<UiSettings>) { return this.request<UiSettings>("PUT", "/settings", { body: changes }); }
   transcribe(wav: Blob) {
-    return this.request<{ text: string }>("POST", "/voice/transcribe", { raw: wav, type: "audio/wav", timeout: 70_000 });
+    return this.request<{ text: string }>("POST", "/voice/transcribe", { raw: wav, type: wav.type || "audio/wav", timeout: 70_000 });
   }
   speak(text: string, signal?: AbortSignal) {
     return this.request<ArrayBuffer>("POST", "/voice/speak", { body: { text }, binary: true, signal, timeout: 70_000 });
@@ -443,6 +452,14 @@ export class HttpApi implements XenioApi {
   }
   briefOp(op: import("./types").BriefOp, extra: Partial<import("./types").BriefSettings> = {}) {
     return this.request<import("./types").DailyBriefData | { ok: boolean }>("POST", "/brief", { body: { op, ...extra }, timeout: 30_000 });
+  }
+  mail(signal?: AbortSignal) { return this.request<MailState>("GET", "/mail", { signal, timeout: 30_000 }); }
+  mailOp(op: MailOp, extra: Record<string, unknown> = {}) { return this.request<MailState>("POST", "/mail", { body: { ...extra, op }, timeout: 100_000 }); }
+  cloud(op: "begin" | "update" | "leave", extra: { line?: string; anyway?: boolean } = {}) { return this.request<MailState>("POST", "/cloud", { body: { ...extra, op }, timeout: 60_000 }); }
+  cloudScript() { return this.request<{ script: string }>("POST", "/cloud", { body: { op: "script" } }); }
+  remote(op: import("./types").RemoteOp, extra: { id?: string; on?: boolean } = {}) {
+    return op === "status" ? this.request<import("./types").RemoteStatus>("GET", "/remote")
+      : this.request<import("./types").RemoteStatus>("POST", "/remote", { body: { op, ...extra }, timeout: 40_000 });
   }
   backup(op: BackupOp, extra: { passphrase?: string; on?: boolean } = {}) {
     return op === "status" ? this.request<BackupStatus>("GET", "/backup") : this.request<BackupStatus>("POST", "/backup", { body: { op, ...extra } });
@@ -466,7 +483,7 @@ export class EventStream {
   private attempt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly url: string, private readonly token: string,
+  constructor(private readonly url: string, private readonly token: string | null,
     private readonly onEvent: (event: XenioEvent) => void, private readonly onStatus: (status: StreamStatus) => void) {}
 
   start(since: number): void {
@@ -501,8 +518,8 @@ export class EventStream {
     let stall: ReturnType<typeof setInterval> | undefined;
     try {
       const response = await fetch(`${this.url}?since=${this.lastSeq}`, {
-        headers: { Authorization: `Bearer ${this.token}`, Accept: "text/event-stream" },
-        credentials: "omit", cache: "no-store", signal: this.controller.signal,
+        headers: { ...(this.token === null ? {} : { Authorization: `Bearer ${this.token}` }), Accept: "text/event-stream" },
+        credentials: this.token === null ? "same-origin" : "omit", cache: "no-store", signal: this.controller.signal,
       });
       if (response.status === 401) {
         this.onStatus("unauthorized");

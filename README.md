@@ -23,6 +23,8 @@
   <a href="#the-war-room">The War Room</a> ·
   <a href="#xenio-code">XENIO Code</a> ·
   <a href="#the-dsa-coach">DSA coach</a> ·
+  <a href="#xenio-mobile">XENIO Mobile</a> ·
+  <a href="#outreach-that-runs-itself">Outreach</a> ·
   <a href="#what-is-verified-and-what-is-not-yet">What works today</a> ·
   <a href="docs/INSTALLATION.md">Install</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
@@ -61,7 +63,8 @@ Talk naturally. XENIO handles the voice, your desktop, approvals and the interfa
 - **Mac users who want a real assistant**: one that opens apps, plays music, handles your day and talks back, not only a chat window.
 - **Developers**: a coding agent in the terminal and in VS Code, and a team of agents that builds, tests and reviews whole apps.
 - **Students preparing for coding interviews**: a DSA coach that teaches each pattern, judges your code on your Mac and keeps you consistent.
-- **People who care about control**: risky actions wait for your yes, agents never see your passwords, and the interface stays on your Mac.
+- **People writing to companies**: XENIO writes a letter for each company in your sheet, follows up, and calls you when one is interested.
+- **People who care about control**: risky actions wait for your yes, agents never see your passwords, and nothing of XENIO has a public address.
 
 ## Reflex
 
@@ -133,6 +136,8 @@ flowchart LR
 Built-in roles (planner, engineers, tester, reviewers, documentation) plus specialists XENIO creates for a job. Reviewers are read-only. Only you can widen an agent's permissions.
 </details>
 
+**It remembers your projects.** Each project keeps an `XENIO.md` with how it starts, how it is tested and what was decided, and every agent reads it first. Commits are yours, with XENIO as co-author.
+
 **Beyond code:** research and reports (Word, Excel, PowerPoint, checked when made), work on websites in your own Safari where you are already signed in, designs in Figma through XENIO's plugin, and any service you connect over MCP. Passwords go into a vault agents can use but never read. More in [WAR_ROOM.md](docs/WAR_ROOM.md).
 
 ## XENIO Code
@@ -167,8 +172,38 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 - **Teach & Solve:** the roadmap one pattern at a time: a lesson, then problems on that pattern. The interview classics and your own sheets sit beside it.
 - **A real judge:** your code runs against the tests and you get a verdict. A C++ step-through shows what your code does line by line, and a Big-O check compares your complexity with the expected one.
 - **Interview practice:** strict mock interviews by level, a talking interviewer, timed contests with an Elo rating, speed drills, and a replay of each interview.
-- **Habits:** a daily goal, streaks with **two lifelines a month** to cover missed days, XP and levels, a heat map where each day opens what you did, and weekly and monthly reports.
+- **Habits:** a daily goal, a plan for the week, streaks with **two lifelines a month** to cover missed days, XP and levels, a heat map where each day opens what you did, and weekly and monthly reports.
 - **Honest XP:** solving after seeing the solution earns less, and each "fix my code" costs a little.
+
+## XENIO Mobile
+
+**XENIO in your pocket, also while your Mac is off.** An Android app, and a small server of your own behind it.
+
+<p align="center">
+  <img src="native/phone/res/drawable-nodpi/p_day.png" alt="The day widget: what is next as a clock made of dots, how long until then, a button to talk, and three numbers" height="130">
+  <img src="native/phone/res/drawable-nodpi/p_next.png" alt="The next widget: the time and a countdown" height="130">
+  <img src="native/phone/res/drawable-nodpi/p_streak.png" alt="The streak widget: your DSA streak" height="130">
+  <img src="native/phone/res/drawable-nodpi/p_talk.png" alt="The talk widget: XENIO's orb in dots" height="130"><br>
+  <sub>Some of its widgets, with sample data. They take the colours of your wallpaper.</sub>
+</p>
+
+- **It calls you.** Before your reminders and what is in your calendar, for urgent mail, and when a company you wrote to is interested. The phone rings, you pick up, hear what it is about and settle it by talking: "tell them Monday at four", "yes, send it", "stop it". When all is settled it asks whether it may hang up, and does.
+- **It speaks.** XENIO's notifications are read to you in the same voice as on your Mac, also while the phone is locked. Your briefing comes by itself every morning at nine.
+- **Answer from the notification.** A reply that XENIO wrote shows up with *Send it* and *Change it*.
+- **One XENIO on both.** Chats, reminders and tasks stay in sync between the phone and the Mac, and its figure moves with the music you play.
+- **Your Mac from your phone.** While the Mac is on you can also open XENIO there: give it commands, answer approvals, and watch the screen live.
+
+**XENIO Cloud** is the part that stays awake: mail, reminders, the briefing and talking run on a small Ubuntu server of yours (it was built on a free Azure for Students machine). Only your own devices reach it, over your Tailscale network. How to set it up, build the app, and what each part does: **[docs/XENIO_CLOUD.md](docs/XENIO_CLOUD.md)**.
+
+## Outreach that runs itself
+
+Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Google Sheet that you (or another tool) keep filling. You press **Start** once.
+
+- **A letter for each company,** written for the role and the company from your resume, GitHub, LinkedIn and portfolio. XENIO looks companies up first and finds a shared address on their website when you have none.
+- **At a human pace:** weekdays in working hours, ten letters on the first day and then up to 15 a day, two follow-ups, and never the same address twice.
+- **It reads the answers.** What it can surely answer, it answers by itself after a pause in which you can stop it. For what only you know, it writes the reply and asks you. Interviews go into your Google Calendar.
+- **It tells you:** who answered, what waits for you and what goes out next, in the briefing, in the app, and whenever you ask.
+- **Cheap:** it runs on small models with a monthly limit that you set.
 
 ## Everything else XENIO does
 
@@ -179,6 +214,11 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 | **Fast without a model round-trip**<br>Common commands like opening apps, volume, music and time use a fast path. | **Learn anything**<br>The Teacher explains in the chat, step by step, with diagrams and follow-ups. |
 | **A voice that runs on your Mac**<br>English replies are spoken by an on-device Kokoro model: no network round-trip for each sentence. Other languages use a remote voice. | **Today**<br>A morning brief from your calendar, important mail, tasks, reminders and your DSA streak. It names the one thing to do first and can read it aloud. No model is involved. |
 | **Meetings**<br>Live transcription of a Google Meet, then minutes with decisions and action items, a shared whiteboard, and a briefing before the next meeting. | **Phantom Mode**<br>XENIO takes over a chat or a task while you watch. A glow around the screen shows it is working, and Stop is always on screen. |
+| **Mail that sorts itself**<br>XENIO reads new mail, tells you what matters and why, drafts the answers, and sends one alone only when your rules allow it. | **Notifications out loud**<br>Your Mac reads the banners of the apps you choose, and never a one-time code. |
+| **A figure with a life**<br>Home shows XENIO as a figure made of particles. Listening, thinking, searching and speaking each look different, and it moves with your music. | **Mark and ask**<br>In a lesson, mark any sentence or line of code and ask about just that. Solutions come in the language you are coding in. |
+| **Ask about your screen**<br>"What does this error mean?" XENIO looks at what is on your screen when you ask, and only then. | **Forms, filled for you**<br>"Fill this form" uses your saved details, checks every field and leaves the submit to you. The details are encrypted on your Mac. |
+| **Pictures**<br>Say "generate an image of a harbour at dawn" and it appears in the chat while you go on talking. Then vary, refine or crop it. | **Checks on a schedule**<br>"Tell me if an important email arrives", "check my GitHub issues every morning". XENIO looks by itself and speaks up only when something matters. |
+| **It gets to know you**<br>XENIO learns your habits and what you correct, and uses it next time. You see all of it on the Memory page and can change or delete it. | **Your languages**<br>Talk in English, Hindi, a mix of both, or German, and it answers in the same one. |
 | **Chats like the apps you know**<br>Chats get short titles written by a model. You can pin, rename and search them, and Phantom chats are kept apart from normal ones. | **Your data stays yours**<br>Memory you can read and edit, and backups encrypted with AES-256-GCM before they leave the Mac. |
 
 ## How it works
@@ -300,6 +340,8 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Figma | The plugin and its bridge are built and tested against a stand-in for Figma; a full design inside the Figma app is not yet proven |
 | DSA coach: lessons, judge, interviews, contests, streaks | Used daily. The judge runs Python, C++ and JavaScript on the Mac against each problem's tests |
 | On-device voice (Kokoro) | Used daily for English replies; other languages use the remote voice |
+| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: calls that end by themselves, calls about interested companies, and recording with the phone's own recorder |
+| Mail and outreach | Tested end to end against a stand-in for Gmail, with real models, and connected to a real inbox and sheet. The first real campaign is only just starting, so there are no real reply numbers yet |
 | Meetings | Capture and live transcription verified on a real Google Meet in Safari; the later phases (minutes, room, whiteboard, briefings) are built and tested, with fewer real meetings behind them |
 | Phantom Mode | Reading WhatsApp chats verified live; sending as you in a real chat is not yet proven |
 | Canva | Not built |
@@ -329,7 +371,8 @@ On a Mac, once built, click XENIO's Dock icon to start it or show its window. Cl
 - Every tool request is checked against XENIO's permission policy before it runs. Destructive, external or sensitive actions need your approval; high-risk ones need a stronger confirmation; secrets are blocked.
 - Code XENIO did not write runs in the macOS sandbox: no network beyond the Mac, your home folder unreadable, writes only in its own folder. Without a sandbox it is refused, never run unprotected. [How, and its limits](docs/SANDBOX.md).
 - Agents never see a password. Logins are placed by a native helper after your fingerprint; tokens live in the macOS Keychain.
-- The interface listens on this Mac only and needs a per-run key.
+- The interface listens on this Mac only and needs a per-run key. Phone access is off until you set it up, and then only your own devices reach it, over your Tailscale network. Nothing has a public address.
+- A campaign never starts without your press of *Start*. Silence on a call never sends or approves anything.
 
 More: [security model](docs/SECURITY_MODEL.md) · [prompt-injection defenses](docs/PROMPT_INJECTION_SECURITY.md) · [War Room security](docs/FOUNDRY_SECURITY.md) · [reporting a vulnerability](SECURITY.md).
 
@@ -347,9 +390,12 @@ app/                 assistant, orchestration, safety, voice, tools, integration
 app/foundry/         the War Room: engine, agent runtime, sandbox, connectors, GitHub, Figma bridge
 app/engineering/     isolated workspaces, tests, reviews
 app/realtime/        Reflex: the real-time screen agent (planner, executor, screen reader, cursor)
+app/mail/            mail: reading, answers, outreach, interviews
+app/cloud/           XENIO Cloud: the part that runs on your server, with calls and its voice
 app/ui/              local API, events, approvals, and UI controller
 ui/                  React + TypeScript interface
 native/              Swift helpers (orb, hands, vault) and the Figma plugin
+native/phone/        XENIO Mobile, the Android app (plain Java, no libraries)
 hermes_plugin/       xenio-guard: policy enforcement inside Hermes
 tests/               Python test suite (the interface's tests are in ui/src/test)
 docs/                guides, architecture, security, media
@@ -369,11 +415,13 @@ CI runs all of this on every pull request, plus a dependency audit and a secret 
 
 ## FAQ
 
+**Is there an iPhone app?** No, the app is for Android. The same page opens in any phone's browser, without the calls, the widgets and the voice on a locked phone.
+
 **Does it run on Windows or Linux?** Not yet. XENIO drives macOS itself (apps, windows, Safari, the Keychain, the sandbox), so it needs macOS 26 or later. XENIO Code's terminal agent is the most portable part.
 
 **Which models does it use? Does it cost money?** You choose. The chat runs through Hermes Agent with the model you set, and XENIO has a model picker that can switch to a fallback when one is slow. Free models on OpenRouter work for chat; speech and some War Room work use the keys in your `.env`. The War Room lets you set a token limit for a whole job and for each agent's task.
 
-**Is my data sent anywhere?** Your memory, chats, learning progress and settings stay on your Mac. What you ask goes to the model provider you configured. Backups are encrypted before they leave the Mac. The interface listens only on this Mac.
+**Is my data sent anywhere?** Your memory, learning progress and settings stay on your Mac, and your chats too, unless you set up XENIO Cloud: then your own server keeps a copy of the chats, mail and reminders that it works with. What you ask goes to the model provider you configured. Backups are encrypted before they leave the Mac. The interface listens only on this Mac, and on your own Tailscale network if you switch on phone access.
 
 **Can it do something dangerous on my Mac?** Every action passes the safety policy first. Deleting, sending, installing, pushing or paying waits for your yes; secrets and system files are blocked. See the [security model](docs/SECURITY_MODEL.md).
 
@@ -393,6 +441,7 @@ If XENIO helps you, star the repo: it is the simplest way to help other people f
 - **The War Room:** [your digital company](docs/WAR_ROOM.md) · [the vault](docs/VAULT.md) · [the Foundry](docs/FOUNDRY.md) · [API](docs/FOUNDRY_API.md) · [acceptance results](docs/FOUNDRY_ACCEPTANCE.md)
 - **Safety:** [Security model](docs/SECURITY_MODEL.md) · [The sandbox](docs/SANDBOX.md) · [War Room security](docs/FOUNDRY_SECURITY.md) · [Engineering security](docs/ENGINEERING_SECURITY.md) · [Prompt injection](docs/PROMPT_INJECTION_SECURITY.md)
 - **How it works:** [Architecture](docs/ARCHITECTURE.md) · [Hermes integration](docs/HERMES_INTEGRATION.md) · [Interface and local API](docs/UI.md) · [Real-time desktop](docs/REALTIME_DESKTOP.md) · [Memory](docs/MEMORY_ARCHITECTURE.md)
+- **Always on:** [XENIO Cloud, outreach and XENIO Mobile for Android](docs/XENIO_CLOUD.md)
 - **Features:** [Profile vault and forms](docs/AUTOFILL.md) · [The Teacher](docs/TEACHER.md) · [Image Studio](docs/IMAGE_STUDIO.md) · [Personal integrations](docs/PERSONAL_INTEGRATIONS.md) · [Screen awareness](docs/VISION_CAPABILITIES.md)
 - **Team:** [Engineering team](docs/ENGINEERING_TEAM.md) · [Agent roles](docs/AGENT_ROLES.md)
 

@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/all" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/card" android:padding="16dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/w_ink" android:textSize="14sp" android:fontFamily="sans-serif-light" android:maxLines="2" android:ellipsize="end" />
+    <ImageView android:id="@+id/hero" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:scaleType="fitCenter" android:contentDescription="" />
+    <Chronometer android:id="@+id/count" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/w_red" android:textSize="14sp" android:maxLines="1" android:visibility="gone" />
+    <TextView android:id="@+id/when" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/w_dim" android:textSize="14sp" android:maxLines="1" android:visibility="gone" />
+</LinearLayout>

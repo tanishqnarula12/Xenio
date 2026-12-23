@@ -1,5 +1,5 @@
-"""The daily brief (2026-12-11): one look at the day - the calendar, important mail, the DSA coach, tasks, reminders and
-anything that needs attention - with "the one thing" to do first and a short spoken version.
+"""The daily brief (2026-12-11): one look at the day - what needs you, the most important first (2026-12-23), the calendar, important mail,
+what XENIO sent and what came back, the DSA coach, tasks and reminders - with "the one thing" to do first and a short spoken version.
 
 Every section comes from its real source, gathered side by side so the slowest one sets the pace. A source that is not
 connected or fails says so and why; nothing is ever filled in. The words (headline, spoken text, the one thing) are built
@@ -18,10 +18,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.integrations.base import IntegrationError, clip
+from app.mail.digest import said
+from app.mail.say import and_
 
 SOURCE_TIMEOUT = 12.0  # one slow source is reported as slow; the rest of the brief still arrives
 FRESH_FOR = 600.0  # a brief opened again within 10 minutes is the same brief (Refresh makes a new one)
-DEFAULTS = {"on": True, "time": "08:00", "speak": True, "name": "", "on_open": True}
+RETRY_AFTER = 20.0  # ...but one with a source that did not answer is tried again soon, not kept for 10 minutes (2026-12-22)
+HERE = ("mail", "heads_up", "tasks", "dsa", "reminders")  # known on this Mac: no question to Google
+DEFAULTS = {"on": True, "time": "09:00", "speak": True, "name": "", "on_open": True}
 DAY_STARTS = 6  # "the first time I open XENIO today" counts from 6 AM: opening it at 1 AM is still last night
 LATEST_HOUR = 14  # XENIO started after 2 PM: no "morning" brief is pushed (it still opens on request)
 SOON_MIN = 90  # a meeting within this many minutes becomes the one thing
@@ -107,9 +111,67 @@ def upcoming(events: list[dict], now: datetime) -> list[dict]:
     return sorted(left, key=lambda e: e.get("start") or "")
 
 
+# what one press on an item does or opens, by the mailroom's word for it (app/mail/digest.py)
+_PRESS = {"letter": "Read it", "campaign": "Open it", "allow": "Open Mail", "date_in": "Put it in", "seen": "Done", "": "Open Mail"}
+FIRST = 4  # up to this rank an item can be the one thing of the day
+
+
+def needs(sections: dict, now: datetime) -> list[dict]:
+    """Everything that needs you, the most important first: a meeting that starts soon, what waits in your mail, an approval, a task that is overdue, a streak that ends tonight."""
+    out: list[dict] = []
+
+    def add(rank: float, kind: str, title: str, text: str, told: str, href: str, action: str, **more) -> None:
+        out.append({"rank": rank, "kind": kind, "title": title, "text": text, "said": told, "href": href, "action": action, "id": "", "do": "", "thread": "", "letter": "", "link": "", **more})
+
+    if soon := meeting_soon(sections, now):
+        add(0, "meeting", soon["title"], soon["why"], f"{soon['title']}: {soon['why'][:1].lower()}{soon['why'][1:]}", soon["href"], soon["action"])
+    mail = sections.get("mail") or {}
+    for x in (mail.get("needs") or []) if mail.get("available") else []:
+        if x["kind"] == "date" and out and out[0]["kind"] == "meeting" and x["title"].split(",")[0] in out[0]["title"]:
+            continue  # it is the meeting that starts soon
+        opens = x.get("letter") or (x["id"] if x["do"] in ("letter", "campaign") else "")
+        where = f"#/mail/{opens}" if opens else "#/mail"
+        add(x["rank"], x["kind"], x["title"], x["text"], x["said"], where, _PRESS.get(x["do"], "Open Mail"), id=x["id"], do=x["do"] if x["do"] in ("date_in", "seen") else "", thread=x["thread"], letter=x.get("letter", ""), link=x.get("link", ""))
+    if waiting := (sections.get("heads_up") or {}).get("approvals"):
+        add(1, "approval", f"{_plural(waiting, 'approval')} waiting for you", "Something is held until you say yes or no.", f"{_plural(waiting, 'approval')} {'waits' if waiting == 1 else 'wait'} for your yes or no.", "#/approvals", "Look")
+    tasks = sections.get("tasks") or {}
+    late = [t for t in tasks.get("top") or [] if t.get("overdue")] if tasks.get("available") else []
+    for t in late[:2]:
+        add(4, "task", f"Finish: {t['title']}", f"It was due {t.get('due', 'earlier')}.", f"Overdue: {t['title']}.", "#/tasks", "Open tasks")
+    dsa = sections.get("dsa") or {}
+    streak = (dsa.get("streak") or {}) if dsa.get("available") and dsa.get("started") else {}
+    if streak.get("at_risk") and not streak.get("done_today"):
+        problem = dsa.get("today") or {}
+        add(4, "streak", f"Keep your {streak['current']}-day streak", f"Solve {problem.get('title') or 'one problem'} before midnight.", f"Your {streak['current']}-day DSA streak ends tonight.",
+            f"#/practice/{problem['id']}" if problem.get("id") else "#/practice", "Solve it")
+    return sorted(out, key=lambda x: x["rank"])
+
+
 def one_thing(sections: dict, now: datetime) -> dict:
-    """The single most useful next step, by a fixed order: a meeting soon, an overdue task, a streak about to end, today's
-    problem, the weekly plan, re-solves; otherwise the day is open. Each carries where to go to do it."""
+    """The single most useful next step: the first of what needs you, else today's problem, the weekly plan, a re-solve; otherwise the day is open. Each carries where to go to do it."""
+    first = next(iter(needs(sections, now)), None)
+    if first and first["rank"] <= FIRST:
+        return {"kind": first["kind"], "title": first["title"], "why": first["text"], "href": first["href"], "action": first["action"] if not first["do"] else "Open it"}
+    dsa = sections.get("dsa") or {}
+    if dsa.get("available") and dsa.get("started"):
+        streak = dsa.get("streak") or {}
+        problem = dsa.get("today")
+        if not streak.get("done_today") and problem and problem.get("status") != "solved":
+            return {"kind": "dsa", "title": f"Solve {problem['title']}", "why": f"{problem.get('level', '')} · {problem.get('concept', '')}".strip(" ·"),
+                    "href": f"#/practice/{problem['id']}", "action": "Start"}
+        left = [i for i in dsa.get("plan") or [] if not i.get("done")]
+        if left:
+            first = left[0]
+            return {"kind": "plan", "title": first["title"], "why": f"{first.get('why') or 'From your weekly plan'} · {_plural(len(left), 'plan item')} left today.",
+                    "href": f"#/practice/{first['id']}" if first.get("id") else "#/practice", "action": "Start"}
+        if dsa.get("resolves_due"):
+            return {"kind": "resolve", "title": f"Re-solve {dsa['resolves'][0]['title']} from memory",
+                    "why": f"{_plural(dsa['resolves_due'], 're-solve')} due today.", "href": f"#/practice/{dsa['resolves'][0]['id']}", "action": "Re-solve"}
+    return {"kind": "open", "title": "Your day is open", "why": "Nothing urgent. A good time to build something or learn something new.",
+            "href": "#/learn", "action": "Learn something"}
+
+
+def meeting_soon(sections: dict, now: datetime) -> dict | None:
     soon = upcoming(_events(sections), now)
     if soon:
         first = soon[0]
@@ -123,39 +185,11 @@ def one_thing(sections: dict, now: datetime) -> dict:
             when = "now" if minutes <= 0 else f"in {minutes} min"
             return {"kind": "meeting", "title": f"Get ready for {first['title']}", "why": f"It starts {when}, at {_say_clock(_clock(first['start']))}.",
                     "href": "#/meetings", "action": "Open Meetings"}
-    tasks = sections.get("tasks") or {}
-    if tasks.get("available"):
-        late = [t for t in tasks.get("top") or [] if t.get("overdue")]
-        if late:
-            return {"kind": "task", "title": f"Finish: {late[0]['title']}", "why": f"It was due {late[0].get('due', 'earlier')}.",
-                    "href": "#/tasks", "action": "Open tasks"}
-    dsa = sections.get("dsa") or {}
-    if dsa.get("available") and dsa.get("started"):
-        streak = dsa.get("streak") or {}
-        problem = dsa.get("today")
-        if not streak.get("done_today"):
-            target = f"#/practice/{problem['id']}" if problem else "#/practice"
-            name = problem["title"] if problem else "today's problem"
-            if streak.get("at_risk"):
-                return {"kind": "streak", "title": f"Keep your {streak['current']}-day streak", "why": f"Solve {name} before midnight.",
-                        "href": target, "action": "Solve it"}
-            if problem and problem.get("status") != "solved":
-                return {"kind": "dsa", "title": f"Solve {problem['title']}", "why": f"{problem.get('level', '')} · {problem.get('concept', '')}".strip(" ·"),
-                        "href": target, "action": "Start"}
-        left = [i for i in dsa.get("plan") or [] if not i.get("done")]
-        if left:
-            first = left[0]
-            return {"kind": "plan", "title": first["title"], "why": f"{first.get('why') or 'From your weekly plan'} · {_plural(len(left), 'plan item')} left today.",
-                    "href": f"#/practice/{first['id']}" if first.get("id") else "#/practice", "action": "Start"}
-        if dsa.get("resolves_due"):
-            return {"kind": "resolve", "title": f"Re-solve {dsa['resolves'][0]['title']} from memory",
-                    "why": f"{_plural(dsa['resolves_due'], 're-solve')} due today.", "href": f"#/practice/{dsa['resolves'][0]['id']}", "action": "Re-solve"}
-    return {"kind": "open", "title": "Your day is open", "why": "Nothing urgent. A good time to build something or learn something new.",
-            "href": "#/learn", "action": "Learn something"}
+    return None
 
 
 def headline(sections: dict, now: datetime) -> list[str]:
-    """Up to four short lines, each a fact from a source."""
+    """A few short lines, each a fact from a source."""
     out = []
     cal = sections.get("schedule") or {}
     if cal.get("available"):
@@ -165,18 +199,31 @@ def headline(sections: dict, now: datetime) -> list[str]:
             first = left[0]
             out.append(f"{_plural(len(left), 'event')} left today, first {first['title']} at {_say_clock(_clock(first['start']))}.")
         elif all_day:
-            out.append(f"No meetings, {_plural(len(all_day), 'all-day item')} on the calendar.")
+            out.append("No meetings today.")
         else:
             out.append("Your calendar is clear.")
-    mail = sections.get("inbox") or {}
-    if mail.get("available"):
-        msgs = mail.get("messages") or []
-        if msgs:
-            names = list(dict.fromkeys(m.get("from") or sender_name(m.get("sender", "")) for m in msgs))
+        if all_day:
+            out.append(f"All day: {and_([clip(e['title'], 60) for e in all_day[:3]])}.")
+    due = [r for r in (sections.get("reminders") or {}).get("items") or [] if str(r.get("at") or "")[:10] == now.strftime("%Y-%m-%d") and str(r["at"])[11:16] >= now.strftime("%H:%M")]
+    if due:
+        out.append(f"{_plural(len(due), 'reminder')} today, {'the first: ' if len(due) > 1 else ''}{clip(due[0]['text'], 80).rstrip('.')} at {_say_clock(str(due[0]['at'])[11:16])}.")
+    mail, room = sections.get("inbox") or {}, sections.get("mail") or {}
+    if room.get("available") and room.get("matters"):  # read and weighed by the mailroom, which knows more than Gmail's own mark
+        also = room["matters"]
+        out.append(("Important mail: " if len(also) == 1 else f"{len(also)} important emails: ") + " ".join(f"{m['sender']}: {clip(m['summary'], 90).rstrip('.')}." for m in also[:2]))
+    elif mail.get("available"):
+        msgs = [m for m in mail.get("messages") or [] if m.get("unread", True)]
+        important = [m for m in msgs if m.get("important", True)]
+        total, count = mail.get("unread", len(msgs)), mail.get("important", len(important))
+        name = lambda m: m.get("from") or sender_name(m.get("sender", ""))  # noqa: E731
+        if important:
+            names = list(dict.fromkeys(name(m) for m in important))
             who = names[0] if len(names) == 1 else f"{names[0]} and {_plural(len(names) - 1, 'other')}"
-            out.append(f"{_plural(len(msgs), 'important email')} from {who}.")
+            out.append(f"{_plural(count, 'important email')} from {who}" + (f", and {total - count} more unread." if total > count else "."))
+        elif msgs:
+            out.append(f"{_plural(total, 'unread email')}, the latest from {name(msgs[0])}.")
         else:
-            out.append("No important unread email.")
+            out.append("No unread email.")
     dsa = sections.get("dsa") or {}
     if dsa.get("available") and dsa.get("started"):
         streak = dsa.get("streak") or {}
@@ -196,14 +243,16 @@ def headline(sections: dict, now: datetime) -> list[str]:
             out.append(f"{_plural(counts['overdue'], 'task')} overdue.")
         elif counts.get("due_today"):
             out.append(f"{_plural(counts['due_today'], 'task')} due today.")
-    return out[:4]
+    return out[:6] + ([x for x in (room.get("did"), room.get("next")) if x] if room.get("available") else [])  # your outreach: what went out, what came back, what goes out today
 
 
-def spoken(name: str, now: datetime, lines: list[str], thing: dict, missing: list[str]) -> str:
-    """The brief out loud: greeting, the facts, the one thing. Short enough to hear in about 20 seconds."""
+def spoken(name: str, now: datetime, lines: list[str], thing: dict, missing: list[str], wants: list[dict]) -> str:
+    """The brief out loud: greeting, what needs you, the facts, the one thing. Short enough to hear in about 20 to 30 seconds."""
     greet = f"Good {part_of_day(now.hour) if part_of_day(now.hour) != 'night' else 'evening'}{', ' + name if name else ''}."
-    parts = [greet, now.strftime("It's %A, %-d %B.")] + lines
-    if thing.get("kind") != "open":
+    parts = [greet, now.strftime("It's %A, %-d %B."), *([said(wants)] if wants else []), *lines]
+    if any(x["title"] == thing["title"] for x in wants[:3]):
+        pass  # said first already
+    elif thing.get("kind") != "open":
         parts.append(f"Your one thing: {thing['title']}.")
     else:
         parts.append("Nothing urgent today.")
@@ -213,12 +262,12 @@ def spoken(name: str, now: datetime, lines: list[str], thing: dict, missing: lis
 
 
 def compose(sections: dict, now: datetime, name: str = "") -> dict:
-    lines = headline(sections, now)
+    lines, wants = headline(sections, now), needs(sections, now)
     thing = one_thing(sections, now)
     labels = {"schedule": "your calendar", "inbox": "your email", "dsa": "the DSA coach", "tasks": "your tasks"}
     missing = [labels[k] for k in labels if k in sections and not sections[k].get("available")]
     return {"made": now.isoformat(timespec="seconds"), "day": now.strftime("%Y-%m-%d"), "date": now.strftime("%A, %-d %B"),
-            "part": part_of_day(now.hour), "name": name, "lines": lines, "one_thing": thing, "spoken": spoken(name, now, lines, thing, missing),
+            "part": part_of_day(now.hour), "name": name, "lines": lines, "one_thing": thing, "needs": wants, "spoken": spoken(name, now, lines, thing, missing, wants),
             "sections": sections}
 
 
@@ -230,6 +279,7 @@ class DailyBrief:
         self._sources, self._clock = sources, clock
         self._last: dict | None = None
         self._last_at = 0.0
+        self._fresh_for = FRESH_FOR
 
     def _state(self) -> dict:
         try:
@@ -282,16 +332,30 @@ class DailyBrief:
         return datetime.fromtimestamp(self._clock()).astimezone()
 
     def brief(self, fresh: bool = False) -> dict:
-        if (not fresh and self._last is not None and self._clock() - self._last_at < FRESH_FOR and self._last["day"] == self.now().strftime("%Y-%m-%d")
+        if (not fresh and self._last is not None and self._clock() - self._last_at < self._fresh_for and self._last["day"] == self.now().strftime("%Y-%m-%d")
                 and self._last["name"] == self.settings()["name"]):
-            return {**self._with_meta(self._last), "cached": True}
+            return {**self._with_meta(self._looked_again(self._last)), "cached": True}
         started = time.monotonic()
         sections = gather(self._sources())
         made = compose(sections, self.now(), self.settings()["name"])
         made["took"] = round(time.monotonic() - started, 2)
         made["cached"] = False
         self._last, self._last_at = made, self._clock()
+        self._fresh_for = RETRY_AFTER if any(not s.get("available") for s in sections.values()) else FRESH_FOR
         return self._with_meta(made)
+
+    def _looked_again(self, made: dict) -> dict:
+        """The brief of some minutes ago, without what you have done since: what XENIO itself knows is read again (quick, it is all on this Mac), your calendar and Gmail stay as they were."""
+        sections = {**made["sections"], **gather({k: v for k, v in self._sources().items() if k in HERE}, 4.0)}
+        return {**compose(sections, self.now(), made["name"]), "made": made["made"], "took": made["took"]}
+
+    def attention(self) -> str:
+        """"What needs my attention?": the list and nothing else."""
+        made = self.brief()
+        if made["needs"]:
+            return said(made["needs"], 5)
+        thing = made["one_thing"]
+        return "Nothing needs you right now." + (f" A good next step: {thing['title'][0].lower()}{thing['title'][1:]}." if thing["kind"] != "open" else "")
 
     def _with_meta(self, made: dict) -> dict:
         state = self._state()
@@ -320,6 +384,20 @@ class DailyBrief:
             return False
         now = self.now()
         return now.hour >= DAY_STARTS and self._state().get("delivered") != now.strftime("%Y-%m-%d")
+
+    def due_on_phone(self) -> bool:
+        """The same for your phone, which hears it at the chosen time also when you had opened XENIO on the Mac before that."""
+        s, now, state = self.settings(), self.now(), self._state()
+        h, m = (int(x) for x in s["time"].split(":"))
+        return s["on"] and (h, m) <= (now.hour, now.minute) and now.hour < max(LATEST_HOUR, h + 1) and state.get("phoned") != now.strftime("%Y-%m-%d")
+
+    def mark_phoned(self) -> None:
+        state = self._state()
+        state["phoned"] = self.now().strftime("%Y-%m-%d")
+        self._save(state)
+
+    def phoned(self) -> str:
+        return self._state().get("phoned") or ""
 
     def mark_delivered(self) -> None:
         state = self._state()
@@ -354,10 +432,14 @@ def schedule_section(calendar, now: datetime) -> dict:
 
 
 def inbox_section(email) -> dict:
-    data = email.search(important_only=True, limit=6)
-    return {"account": data.get("account", ""), "messages": [{"id": m.get("id"), "from": sender_name(m.get("sender", "")), "subject": m.get("subject", ""),
-                                                             "snippet": clip(m.get("snippet", ""), 140), "date": m.get("date", "")}
-                                                            for m in data.get("messages") or []]}
+    """Unread mail, the important first; with everything read, the last few that came in, marked as read: never an empty box while there is mail."""
+    data = email.recent()
+    every = data.get("messages") or []
+    unread = [m for m in every if m.get("unread")]
+    return {"account": data.get("account", ""), "unread": len(unread), "important": sum(bool(m.get("important")) for m in unread),
+            "messages": [{"id": m.get("id"), "from": sender_name(m.get("sender", "")), "subject": m.get("subject", ""),
+                          "snippet": clip(m.get("snippet", ""), 140), "date": m.get("date", ""), "unread": bool(m.get("unread")),
+                          "important": bool(m.get("important"))} for m in (unread[:6] or every[:3])]}
 
 
 def tasks_section(tasks) -> dict:
@@ -383,6 +465,20 @@ _NOT_THE_BRIEF = re.compile(
     r"|a brief (summary|answer|reply|explanation|description|overview|history|note|look|intro)|legal brief|design brief|creative brief|project brief"
     r"|spotify|youtube|song|songs|music|soundtrack|album|playlist|movie|film|track|podcast)\b",  # named media: music, not the brief
     re.IGNORECASE)
+
+
+_WHAT_MATTERS = re.compile(
+    r"\b(?:what|which things?|anything|something|everything|things?|stuff)\b(?: all| else| that| which| here| today| now| really| currently| still){0,3} (?:needs?|requires?|wants?|deserves?) (?:my|me|attention)\b|"
+    r"\bwhat (?:do you|does xenio) need from me\b|\bdo you need (?:anything|something|me)\b|"
+    r"\b(?:what|anything|something|what all)(?:'s| is| are)?(?: still)? (?:pending|waiting|left)(?: today)? for me\b|"
+    r"^\W*(?:hey xenio,? |xenio,? |so |and |bro,? |tell me |give me |show me ){0,3}(?:is there |do i have )?(?:anything|something|what(?:'s| is| all is))(?: really| so| that is| that's)? (?:important|urgent)(?: (?:today|now|right now|for me|for today|this morning|bro))*\W*$|"
+    r"\bwhat (?:do|should|must) i (?:need to |have to )?(?:do|focus on|take care of|get done) (?:today|this morning)\b", re.IGNORECASE)
+
+
+def asks_what_matters(text: str) -> bool:
+    """"What needs my attention?", "anything important?", "what should I do first?": about the whole day, not one letter or one task."""
+    t = " ".join((text or "").split())
+    return 0 < len(t) <= 120 and bool(_WHAT_MATTERS.search(t))
 
 
 def parse_brief_command(text: str) -> dict | None:

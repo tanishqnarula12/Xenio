@@ -134,7 +134,7 @@ class Runtime:
             return False
         if _STOP.match(text.strip()):
             agent.stop("you said stop")
-        elif steers(text):
+        elif steers(text) or agent.names_a_control(text):
             agent.steer(text)
         else:
             # words that are not a correction: most likely the video or call playing on the Mac (measured 2026-12-18:
@@ -148,6 +148,12 @@ class Runtime:
             return True
         self.pending = None
         return False
+
+    def close(self) -> None:
+        """XENIO is closing: whatever Reflex is doing ends now, and nothing of it is left running."""
+        self.pending = self.last = None
+        if self._agent is not None and hasattr(self._agent, "close"):
+            self._agent.close()
 
     def follow_up(self, text: str) -> tuple[str, dict] | None:
         """A yes/no to a pending confirmation, or a correction right after a stopped task: (task, run kwargs)."""
@@ -270,6 +276,11 @@ def steers(text: str) -> bool:
     return bool(_CORRECTION.match(t) or _ADDRESSED.match(t) or _STEER_VERB.match(t))
 
 
+# someone talking, not telling XENIO to do something ("I'm going to go back to the next video", 2026-12-22, was done as a command)
+_TALK = re.compile(r"^(?:i'?m|i am|i was|i will|i'?ll|we|we'?re|he|she|they|they'?re|it'?s|there'?s|that'?s|this is|my|his|her|their)\b", re.I)
+_TO_XENIO = re.compile(r"\b(?:xenio|i (?:said|want|need|told|asked)|i'?d like)\b", re.I)
+
+
 def hands_command(text: str) -> bool:
     """Hands mode listens all the time, so the Mac's own audio is heard too: act only on what reads as a command
     ("Reels.", "like it", "open YouTube"), never on laughter or a sentence from a video."""
@@ -279,6 +290,8 @@ def hands_command(text: str) -> bool:
     if re.search(r"[\u0900-\u097F]", t):  # Devanagari: only with a command word
         return bool(_HINDI_DO.search(t))
     lead = re.sub(r"^(?:(?:ok(?:ay)?|then|so|bro|now|and|please|hey|yeah|alright|right)[\s,.!]+)+", "", t, flags=re.I)
+    if _TALK.match(lead) and not _TO_XENIO.search(t):
+        return False
     if wants(t) or _ADDRESSED.match(t) or _STEER_VERB.match(lead):
         return True
     words = re.findall(r"[A-Za-z0-9']+", t)

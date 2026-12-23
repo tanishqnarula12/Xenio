@@ -1,11 +1,12 @@
 import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronRight, CircleDashed, Lightbulb, Lock, Play, RotateCcw, Sparkles, Target, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { DsaLesson, DsaLessonAnswer, DsaLessonStep, DsaPath, DsaPathStep } from "../api/types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { DsaLesson, DsaLessonAnswer, DsaLessonStep, DsaLessonTalk, DsaPath, DsaPathStep } from "../api/types";
 import { RichText } from "../components/RichText";
 import { ErrorNote, Loading } from "../components/ui";
 import { useApp } from "../state/context";
 import { useResource } from "../state/useResource";
 import { editKey, highlight, LANGUAGE_NAMES, Thinking } from "./code";
+import { AskPanel, inAskPanel, MarkBubble, useMark, type Marked } from "./MarkAsk";
 
 /**
  * Teach & Solve (2026-12-09: "first build my core understanding and then solve ... not the whole topic at once"). The roadmap,
@@ -158,7 +159,7 @@ export function TeachSolve({ start, open, onFocus }: { start: Start; open: (id: 
 /** One pattern's lesson, one small step at a time. */
 const typing = (e: globalThis.KeyboardEvent) => {
   const t = e.target as HTMLElement | null;
-  return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+  return !!t && (inAskPanel(t) || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 };
 
 /** A lesson in focus mode (2026-12-09: "whole attention has to be on learning"): only the step being learned is on screen, a rail of
@@ -171,6 +172,9 @@ function PatternLesson({ stage, idea, language, back, solve }: { stage: string; 
   const [waited, setWaited] = useState(0);  // seconds on the first writing: shown, so a slow model never looks like a frozen page
   const [at, setAt] = useState<number | null>(null);  // the step on screen
   const top = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  const [asking, setAsking] = useState(false);  // the panel beside the lesson
+  const { mark, keep, drop } = useMark();
   const ask = (payload: Record<string, unknown>) => app.api.changeLearning({ stage, idea, ...payload });
   useEffect(() => {
     let live = true;
@@ -183,10 +187,23 @@ function PatternLesson({ stage, idea, language, back, solve }: { stage: string; 
   useEffect(() => { if (lesson && at === null) setAt(Math.min(lesson.reached, lesson.total)); }, [lesson, at]);
   useEffect(() => { top.current?.scrollIntoView?.({ block: "start", behavior: "smooth" }); }, [at]);
   useEffect(() => {
-    const key = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape" && !typing(e)) back(); };
+    const key = (e: globalThis.KeyboardEvent) => {  // Esc closes the panel first, then the lesson
+      if (e.key !== "Escape" || typing(e)) return;
+      if (asking) { setAsking(false); drop(); } else back();
+    };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [back]);
+  }, [back, asking, drop]);
+
+  useEffect(() => { drop(); }, [at, drop]);  // the marked words were of the step before
+
+  const question = useCallback(async (text: string, quote: string) => {
+    let spoken = language;
+    try { spoken = localStorage.getItem(LANG_KEY) || language; } catch { /* the coach's language then */ }
+    const out = await app.api.changeLearning({ action: "dsa_lesson_ask", stage, idea, index: at ?? 0, text, quote, language: spoken }) as unknown as { talk: DsaLessonTalk[] };
+    setLesson((l) => (l ? { ...l, talk: out.talk } : l));
+  }, [app, stage, idea, at, language]);
+  const [explain, setExplain] = useState<Marked | null>(null);  // "Explain this": asked at once, once the panel is there
 
   const total = lesson?.total ?? 0;
   const view = at ?? 0;
@@ -209,7 +226,11 @@ function PatternLesson({ stage, idea, language, back, solve }: { stage: string; 
         <span className="meta tabular tsf-count">{view < total ? `Step ${view + 1} of ${total}` : "Done"}</span>
         </div>
       ) : <span />}
-      <span className="meta tsf-where">{idea}</span>
+      <div className="tsf-side">
+        <span className="meta tsf-where">{idea}</span>
+        {step && <button type="button" className={`btn btn--quiet btn--small tsf-ask ${asking ? "is-on" : ""}`} aria-expanded={asking} onClick={() => { if (asking) drop(); setAsking(!asking); }}
+          title="Ask about this step, or mark words in it first"><Sparkles size={13} aria-hidden="true" /> Ask</button>}
+      </div>
     </div>
   );
 
@@ -224,9 +245,12 @@ function PatternLesson({ stage, idea, language, back, solve }: { stage: string; 
     return <div className="tsf">{bar}<div className="tsf-col"><Thinking label={`Preparing your lesson on ${idea}: planning it and writing the first step, with its exercise checked · ${waited} s (usually under a minute the first time; then it opens at once)`} /></div></div>;
   }
   return (
-    <div className="tsf" ref={top}>
+    <div className={`tsf ${asking && step ? "tsf--asking" : ""}`} ref={top}>
       {bar}
-      <div className="tsf-col">
+      {step && <MarkBubble box={column} onAsk={(m) => { keep(m); setAsking(true); }} onExplain={(m) => { setExplain(m); setAsking(true); }} />}
+      {step && <AskPanel open={asking} close={() => { setAsking(false); drop(); }} where={`Step ${view + 1}: ${step.title}`} step={view} talk={lesson.talk ?? []} mark={mark} dropMark={drop}
+        ask={question} now={explain?.text} asked={() => setExplain(null)} />}
+      <div className="tsf-col" ref={column}>
         {view === 0 && lesson.hook && <p className="tsf-hook"><BookOpen size={14} aria-hidden="true" /> {lesson.hook}</p>}
         {step ? (
           <LessonStep key={view} index={view} step={step} current={view === lesson.reached} ask={ask} onLesson={setLesson} language={language}

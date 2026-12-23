@@ -73,8 +73,10 @@ What XENIO asks Google for:
 
 | Permission | Why |
 |---|---|
-| `gmail.readonly` | search and read email. Google itself refuses any send, delete or label change with this token. |
+| `gmail.readonly` | search and read email. With this permission alone Google itself refuses any send, delete or label change. |
 | `calendar.events` | read events; creating one is always confirmed by you first |
+| `gmail.send` | optional: send the letters you approved, and those of a campaign you started |
+| `spreadsheets.readonly` | optional: read the Google Sheet you link to a campaign. It cannot change a sheet |
 
 Hermes' own `google-workspace` skill asks for much more (send mail, Drive, Docs, Sheets, full Calendar), so
 XENIO does not reuse it. The token is stored in `%LOCALAPPDATA%\xenio\google_token.json`:

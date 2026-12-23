@@ -10,15 +10,14 @@ beforeEach(() => {
 });
 
 describe("deciding from Home", () => {
-  it("keeps questions in view above the message box, not inside the scrolled conversation", async () => {
+  it("keeps questions in view, right above the Talk button", async () => {
     const api = new FakeApi();
     api.snap = { ...api.snap, approvals: [approval({ description: "create snake/game.js in the XENIO workspace", confined: true })],
       conversation: Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, turn: `t${i}`, role: "user" as const, text: `message ${i}`, at: "" })) };
     const { container } = await renderApp(api);
     const card = await screen.findByRole("article", { name: /Approval needed: create snake/ });
     expect(card.closest(".decision-tray")).not.toBeNull();
-    expect(card.closest(".home-chat__scroll")).toBeNull();
-    expect(container.querySelector(".decision-tray")!.nextElementSibling).toHaveClass("composer");
+    expect(container.querySelector(".decision-tray")!.nextElementSibling).toContainElement(screen.getByRole("button", { name: /XENIO$/, pressed: false }));
   });
 
   it("offers 'allow for this task' only when XENIO says the action stays in its workspace", async () => {

@@ -9,7 +9,7 @@ from app import followups
 from app.followups import StreamFilter, split
 from app.orchestrator import Orchestrator
 from app.safety import policy
-from app.teacher.modes import TEACHING_NOTE
+from app.teacher.modes import TEACHING_NOTE, TEACHING_REMINDER
 
 
 class TestTheLine:
@@ -82,6 +82,18 @@ class TestTheNote:
         monkeypatch.setitem(sys.modules, "guard_for_note", guard)
         spec.loader.exec_module(guard)
         assert guard._teaching_note("session-1") == TEACHING_NOTE and guard._teaching_note("cron_1") == ""
+        assert guard._teaching_note("cron_1", [{}] * 3) == ""
+        # in full once in a conversation, a line after that, nothing after a spoken request (its own note says how to answer)
+        assert guard._teaching_note("session-1", [{}] * 2) == guard._teaching_note("session-1", [{}] * 8, "why?") == TEACHING_REMINDER
+        assert guard._teaching_note("session-1", [{}] * 10, "hi\n\n[XENIO voice mode: x]") == ""
+        assert guard._teaching_note("session-2", [], "hi\n\n[XENIO voice mode: x]") == TEACHING_NOTE  # the first of a conversation, also when spoken
+        # in full again when it is far back, and when the start of the conversation was summed up and is gone
+        assert guard._teaching_note("session-1", [{}] * guard.TEACH_AGAIN) == TEACHING_NOTE
+        assert guard._teaching_note("session-1", [{}] * 5) == TEACHING_NOTE
+
+    def test_the_short_note_stands_alone_and_ends_where_the_others_do(self):
+        assert TEACHING_REMINDER.count("]") == 1 and TEACHING_REMINDER.endswith("]") and "<<next:" in TEACHING_REMINDER and len(TEACHING_REMINDER) < 420
+        assert policy.own_words(f"what is gravity\n\n{TEACHING_REMINDER}") == "what is gravity" and not policy.wants_image(f"what is gravity\n\n{TEACHING_REMINDER}")
 
 
 class TestInTheApp:

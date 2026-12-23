@@ -24,10 +24,12 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from app import __version__
 from app.config import PROJECT_ROOT, Settings, default_hermes_home
 from app.logging_setup import Redactor, event
+from app.mail import aloud
 from app.safety.policy import secret_env_values
 from app.ui.approvals import WebConfirmer
 from app.ui.assistant import AssistantState
@@ -35,6 +37,7 @@ from app.ui.events import EventHub
 
 log = logging.getLogger("xenio.ui")
 
+SAME_CALL = 2.5  # "Hey XENIO" heard by the Mac and by a phone beside it within this many seconds is one call
 START_WAIT = 20.0  # seconds a message sent while XENIO starts waits for Hermes
 MAX_MESSAGE = 32_000  # a long pasted prompt (2026-12-06: one was cut at 4,000 characters, mid-sentence)
 MAX_AUDIO_BYTES = 12_000_000
@@ -44,17 +47,19 @@ SETTINGS_DEFAULTS = {"motion": "system", "speak_replies": True, "orb_detail": "a
                      "orb_overlay": True, "orb_overlay_mode": "active", "summon_shortcut": "triple_space",
                      "summon_interval_ms": 450, "device_location": False, "orb_summon_mode": "choose",
                      "activity_retention_days": 90, "text_size": "default", "speak_notifications": True,
-                     "talk_back": False, "realtime_model": "deepseek-v4-1-flash"}
+                     "talk_back": False, "realtime_model": "deepseek-v4-1-flash", "read_notices": "off", "notice_apps": {}}
 SETTINGS_SCHEMA = {"motion": ("system", "full", "reduced"), "speak_replies": bool, "orb_detail": ("auto", "low", "high"),
                    "notifications": bool, "transcript_lines": int, "wake_word": bool, "desktop_notifications": bool,
                    "voice_approvals": bool, "orb_overlay": bool, "orb_overlay_mode": ("active", "always"),
                    "summon_shortcut": ("triple_space", "ctrl_option_space", "off"), "summon_interval_ms": int,
                    "device_location": bool, "orb_summon_mode": ("choose", "chat", "talk"),
                    "activity_retention_days": (7, 30, 90, 365), "text_size": ("default", "large"),
-                   "speak_notifications": bool, "talk_back": bool,
+                   "speak_notifications": bool, "talk_back": bool, "read_notices": ("off", "names", "all"),
+                   "notice_apps": dict,  # app -> False when its notifications are not read out (app/notices.py)
                    "realtime_model": ("auto", "llama-3-70b-instruct", "deepseek-v4-1-flash", "qwen2-5-vl-72b",
                                       "mistral-small-24b")}
 NOTICE_WAIT = 600.0  # a notice XENIO could not say yet (busy talking with you) is tried again for up to 10 minutes
+MAX_APPS = 80
 INT_RANGES = {"transcript_lines": (10, 200), "summon_interval_ms": (200, 1000)}
 
 
@@ -83,8 +88,12 @@ STEER_NOTE = ("[XENIO: the user is guiding you while you work. Your last request
               "way so you can take this in. If the message is guidance for that work (\"no, the second one\", \"use my college "
               "email\", \"skip that\"), carry on with the SAME task from where it stands now: read the page again first, do not "
               "start over or repeat steps already done, and keep going until it is finished. If it is a new request, do that instead.]")
+PHONE_NOTE = ("[XENIO: the user sent this from their phone and may be away from the Mac. They cannot see its screen, so say in one or "
+              "two short sentences what was done or found. \"Here\", \"open\", \"play\" still mean on this Mac.]")
+ASKS = "Approve on Home or say yes"
 _STARTUP = "startup"  # the session Hermes resumed by itself when XENIO started
 _REWOUND = "rewound"  # the chat was cut back (edit, regenerate): the next message starts a session from what is left
+_FRESH = "fresh"  # a new, empty session is waiting: the next message brings a record of its chat
 SHARE_LIMIT = 24 * 1024 * 1024  # a whole chat as one page: diagrams and pictures included
 _SHARE_CSP = ('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; '
               'font-src data:; base-uri \'none\'; form-action \'none\'">')
@@ -113,6 +122,8 @@ class UiController:
         self._history = None
         self.chat_id: str | None = None  # the chat on screen; a chat begins with its first message
         self._session_for: str | None = _STARTUP  # whose words the Hermes session holds
+        self._quiet_since = time.monotonic()  # when the last turn ended
+        self._slow_task: asyncio.Task | None = None  # measures the internet when an answer takes long
         self.memory = memory
         self.stt = stt
         self.tts = tts
@@ -121,14 +132,19 @@ class UiController:
         self.loop: asyncio.AbstractEventLoop | None = None
         self._notice_lock: asyncio.Lock | None = None
         self.conversation: list[dict] = []
+        self.remote = None  # the phone's door (app/ui/remote.py), once app/main.py has made it
+        self._woke, self._woke_lock = ("", 0.0), threading.Lock()  # who heard "Hey XENIO" last, and when
+        self._phone_turns: dict[str, dict] = {}  # turns asked from a phone: which one, and whether it wants the Mac's hands
         self._turn_task: asyncio.Task | None = None
         self._hands_task: asyncio.Task | None = None  # follows a running desktop tool
         self._health: tuple[float, list[dict]] | None = None
         self._last_health: dict[str, str] = {}
         self._runs_seen: dict[str, str] = {}
         self._settings_file = settings.data_dir / "ui" / "settings.json"
+        self.notices = None  # app.notices.Reader, once XENIO runs
         self.voice = None  # the talk engine (app/ui/voice.py) once it runs; None = the page records itself
         self._backups = None  # backups to Google Drive (app/backup.py), made on first use
+        self._post, self._post_lock = None, threading.Lock()  # the mail page and XENIO Cloud (app/ui/post.py), made on first use
         self._daily_brief = None  # the daily brief (app/daily_brief.py), made on first use
         self.overlay = None  # app.overlay.OrbHelper: the floating orb and summon shortcut (macOS)
         self._aura = None  # app.live.aura.Aura: the glow and XENIO's cursor while its hands work
@@ -196,10 +212,52 @@ class UiController:
             asyncio.ensure_future(self._brief_ahead())
         if hasattr(self.orchestrator.hermes, "set_model"):
             asyncio.ensure_future(self._watch_model())
+        if hasattr(self.orchestrator, "refresh"):
+            asyncio.ensure_future(self._keep_light())
         if not ok:
             self.state.error = "Hermes could not be started. Run `python -m app.main --health` for details."
             self.hub.publish("assistant.error", {"error": self.state.error})
         self.publish_state()
+
+    LIGHT_CHECK_S = 10.0
+    LONG_CHAT, LONG_PAUSE = 45_000, 900.0  # tokens and seconds of quiet: XENIO's own rules and tools are about 27,000 of them
+    FULL_CHAT, FULL_PAUSE = 90_000, 25.0  # Hermes itself sums up at about 130,000, which costs one very slow answer
+
+    async def _keep_light(self) -> None:
+        """Everything said in a conversation is sent again with every message, so one that never ends gets slower and slower (2026-12-23: 120,000
+        tokens to tell a joke). In a quiet moment the model gets a fresh session: the chat on screen stays, and the next message brings a record of it."""
+        while True:
+            try:
+                await self._lighten()
+            except Exception:  # noqa: BLE001 - tried again in a moment
+                log.exception("A long conversation could not be given a fresh start")
+            await asyncio.sleep(self.LIGHT_CHECK_S)
+
+    async def _lighten(self) -> bool:
+        used = int(getattr(self.orchestrator.hermes, "context_used", 0) or 0)
+        if used < self.LONG_CHAT or self.turn_running() or self.state.voice or self.state.approvals or self.state.phantom:
+            return False
+        quiet = time.monotonic() - self._quiet_since
+        if self._session_for != _STARTUP and quiet < (self.FULL_PAUSE if used >= self.FULL_CHAT else self.LONG_PAUSE):
+            return False
+        self._session_for = _FRESH  # first: a message that comes in now waits for the new session, and brings the record
+        event(log, "A long conversation gets a fresh session", tokens=used, quiet_s=int(quiet))
+        return await self.orchestrator.refresh()
+
+    async def _say_if_slow(self, turn_id: str) -> None:
+        """No word yet after some seconds: is it the internet connection? Then the page says so."""
+        from app import net
+
+        await asyncio.sleep(self.SLOW_AFTER_S)
+        if self.state.turn != turn_id or self.state.phase != "PROCESSING":
+            return
+        why = await net.why_slow(urlsplit(self.settings.stt.api_url or "").hostname or "one.one.one.one")
+        if why and self.state.turn == turn_id:
+            event(log, "Slow internet", why=why)
+            self.state.net = why
+            self.publish_state()
+
+    SLOW_AFTER_S = 6.0
 
     async def _bring_in_old_chats(self) -> None:
         try:
@@ -274,9 +332,10 @@ class UiController:
             out.append(info)
         return out
 
-    def chat(self, text: str, via: str = "text", quiet: bool = False, files: list | None = None) -> dict:
+    def chat(self, text: str, via: str = "text", quiet: bool = False, files: list | None = None, phone: dict | None = None) -> dict:
         """``quiet``: answer on screen only, never out loud (typed in the floating orb: the user may not be able to
-        listen right now). ``files``: ids from ``upload``, read and given to the model with this message."""
+        listen right now). ``files``: ids from ``upload``, read and given to the model with this message. ``phone``: sent from
+        your phone (app/ui/remote.py): never said on the Mac, and the answer follows you there."""
         attached = self._attached(files)
         text = (text or "").strip() or ("Look at the attached file." if len(attached) == 1 else "Look at the attached files." if attached else "")
         if not text:
@@ -284,6 +343,7 @@ class UiController:
         if len(text) > MAX_MESSAGE:
             raise UiError(f"messages are limited to {MAX_MESSAGE} characters", 422)
         turn_id = uuid.uuid4().hex[:12]
+        quiet = self._from_phone(turn_id, phone) or quiet
         if self.turn_running() and not self.state.paused and self.state.connection == "connected":
             # typed while XENIO works: guidance for what it is doing, never "still answering"
             self.run(self._steer(turn_id, text, via, quiet, attached), timeout=20)
@@ -295,6 +355,12 @@ class UiController:
             raise refusal
         self.run(self._begin(turn_id, text, via, quiet, attached), timeout=10)
         return {"turn": turn_id}
+
+    def _from_phone(self, turn_id: str, phone: dict | None) -> bool:
+        if phone is None:
+            return False
+        self._phone_turns = {**dict(list(self._phone_turns.items())[-20:]), turn_id: phone}
+        return True
 
     def _wait_for_start(self, seconds: float = START_WAIT) -> None:
         """A message sent while XENIO is starting waits for Hermes rather than being refused (2026-12-07: "sometimes when
@@ -319,6 +385,22 @@ class UiController:
         if self.turn_running():
             raise UiError("XENIO is still stopping its last step: send that again in a moment", 409)
         self._turn_task = asyncio.ensure_future(self._turn(turn_id, text, via, quiet=quiet, attached=attached))
+
+    def woke(self, who: str) -> bool:
+        """"Hey XENIO" was heard by the Mac or by a phone. False: the other one had it a moment ago, or the Mac is already
+        listening or speaking, so this is the same call and must not start a second answer."""
+        with self._woke_lock:
+            by, at = self._woke
+            if by not in ("", who) and time.monotonic() - at < SAME_CALL:
+                return False
+            if who != "mac" and self.state.voice in ("listening", "speaking"):  # or it hears the Mac say its own name
+                return False
+            self._woke = (who, time.monotonic())
+            return True
+
+    def woken_by_phone(self) -> bool:
+        by, at = self._woke
+        return by not in ("", "mac") and time.monotonic() - at < SAME_CALL
 
     def turn_running(self) -> bool:
         return bool(self.orchestrator.busy) or (self._turn_task is not None and not self._turn_task.done())
@@ -439,7 +521,7 @@ class UiController:
         self.orchestrator.chat_id = self.chat_id  # recall brings back other chats, not this one
         if holds == self.chat_id:
             return None
-        if earlier or holds not in (None, _STARTUP):
+        if holds != _FRESH and (earlier or holds not in (None, _STARTUP)):
             try:
                 await self.orchestrator.new_session()
             except Exception:  # noqa: BLE001 - the record below still carries it
@@ -493,7 +575,7 @@ class UiController:
             raise UiError("this conversation is not kept yet: write something first", 409)
         return self.history.messages(self.chat_id)
 
-    def _rewind_and_send(self, message_id: str, text: str, files: list | None) -> dict:
+    def _rewind_and_send(self, message_id: str, text: str, files: list | None, phone: dict | None = None) -> dict:
         """The chat goes back to just before ``message_id``, then ``text`` is sent from there. The model is told only what is left:
         its session starts again from that record, so nothing said after that point leads it."""
         refusal = self._refusal()
@@ -516,17 +598,17 @@ class UiController:
         self.hub.publish("chat.opened", {"id": self.chat_id, "conversation": self.conversation[-self.ui_settings()["transcript_lines"]:]})
         self.hub.publish("chats.changed", {})
         turn_id = uuid.uuid4().hex[:12]
-        self.run(self._begin(turn_id, text, "text", False, attached), timeout=10)
+        self.run(self._begin(turn_id, text, "text", self._from_phone(turn_id, phone), attached), timeout=10)
         return {"turn": turn_id}
 
-    def chat_edit(self, message_id: str, text: str, files: list | None = None) -> dict:
+    def chat_edit(self, message_id: str, text: str, files: list | None = None, phone: dict | None = None) -> dict:
         """Your message, changed and sent again: what came after it is replaced by the new answer."""
         mine = next((m for m in self._chat_messages() if m.get("id") == message_id), None)
         if mine is None or mine.get("role") != "user":
             raise UiError("only your own messages can be edited", 422)
-        return self._rewind_and_send(message_id, text, files)
+        return self._rewind_and_send(message_id, text, files, phone)
 
-    def chat_regenerate(self, message_id: str) -> dict:
+    def chat_regenerate(self, message_id: str, phone: dict | None = None) -> dict:
         """A new answer to the same message: that answer, and anything after it, is replaced."""
         said = self._chat_messages()
         at = next((i for i, m in enumerate(said) if m.get("id") == message_id), None)
@@ -540,7 +622,7 @@ class UiController:
             self._attached(files)
         except UiError:
             files = []  # a file that is gone: the question is asked again without it
-        return self._rewind_and_send(asked["id"], str(asked.get("text") or ""), files)
+        return self._rewind_and_send(asked["id"], str(asked.get("text") or ""), files, phone)
 
     def chat_branch(self, message_id: str) -> dict:
         """A new chat that goes on from that message; this one stays as it is."""
@@ -645,8 +727,10 @@ class UiController:
         earlier = await self._join_chat(text)
         steer = self._cut_short if self._cut_short and time.monotonic() - self._cut_short[1] < STEER_SECONDS else None
         self._cut_short = None
+        phone = self._phone_turns.get(turn_id)
+        away = PHONE_NOTE if phone else None
         guidance = STEER_NOTE.format(request=self.redact(steer[0])[:300].replace('"', "'")) if steer else None
-        context = "\n".join(c for c in (context, earlier, guidance) if c) or None
+        context = "\n".join(c for c in (context, earlier, guidance, away) if c) or None
         self._request_now = text
         self.conversation.append(message)
         self._keep(message)
@@ -680,8 +764,11 @@ class UiController:
             if voice_tool is not None:
                 voice_tool(activity)
 
+        from app.fastpath import ACT_NOW
         from app.orchestrator import XenioResponse
 
+        ACT_NOW.set(bool(phone and phone.get("act")))  # this turn only (its own task): straight to the screen agent, as in Reflex
+        self._slow_task = asyncio.ensure_future(self._say_if_slow(turn_id))
         try:
             extra = {"context": context} if context else {}
             if attached:  # read before the model starts; the words of a file never decide a fast command
@@ -704,6 +791,7 @@ class UiController:
                                            "actions": [], "sources": []})
             self.hub.publish("assistant.error", {"turn": turn_id, "error": self.state.error})
             self.publish_state()
+            self._tell_phone(phone, "That did not work. The details are in the chat.")
             return XenioResponse(text="That request failed; the details are on screen.", ok=False, error="hermes_error")
         self._work_ended()  # a stopped turn never reports its running tool as ended
         if response.cancelled:
@@ -718,6 +806,8 @@ class UiController:
         self._keep(reply)
         self.state.turn_finished(response.ok, response.text if not response.ok else "", response.cancelled)
         self.hub.publish("chat.done", reply)
+        if not response.cancelled:
+            self._tell_phone(phone, reply["text"] or "Done.")
         if not response.ok and not response.cancelled:
             self.hub.publish("assistant.error", {"turn": turn_id, "error": response.error or "failed"})
         self.publish_state()
@@ -725,6 +815,25 @@ class UiController:
                 and self.ui_settings()["speak_replies"]):
             asyncio.ensure_future(self.voice.speak_reply(response.text or ""))  # typed: answered out loud too
         return response
+
+    def _tell_phone(self, phone: dict | None, text: str) -> None:
+        """The answer to something asked from the phone, as a notification there: you may have put it away meanwhile (the
+        phone shows none while XENIO is open on it)."""
+        if phone is not None and self.remote is not None:
+            words = re.sub(r"[*_`#>|]+", "", text)
+            self.remote.notify("XENIO", words, page="chat", ttl=3600, urgent=True, only=phone["id"], tag="answer")
+
+    # ---- XENIO on your phone (app/ui/remote.py) ------------------------------------------------------------------------
+
+    def remote_op(self, op: str, payload: dict) -> dict:
+        if self.remote is None:
+            raise UiError("phone access is not available in this XENIO", 404)
+        from app.ui.remote import RemoteError
+
+        try:
+            return self.remote.status() if op == "status" else self.remote.op(op, payload)
+        except RemoteError as exc:
+            raise UiError(str(exc), exc.status) from None
 
     def _follow_hands(self, title: str, status: str) -> None:
         """Keep the orb and Mission Control on what a desktop tool is really doing: it runs inside Hermes, which reports a
@@ -799,6 +908,10 @@ class UiController:
                 self.publish_state()
 
     def _work_ended(self) -> None:
+        self._quiet_since = time.monotonic()
+        if self._slow_task is not None:
+            self._slow_task.cancel()
+            self._slow_task = None
         if self._steps_task is not None:
             self._steps_task.cancel()
             self._steps_task = None
@@ -1228,6 +1341,31 @@ class UiController:
             except Exception as exc:  # noqa: BLE001 - tried again on the next look
                 event(log, "Model watch skipped", logging.INFO, error=str(exc)[:160])
 
+    MUSIC_CHECK_S = 2.0
+    MUSIC_CLOSED_S = 6.0  # no player is open: looked at less often
+
+    async def watch_music(self, music=None) -> None:
+        """The song that is really playing (Spotify or Music), for Home. Only shown: never logged or kept."""
+        if sys.platform != "darwin" and music is None:
+            return
+        if music is None:
+            from app.media import Music
+
+            music = Music()
+        failed = 0
+        while failed < 5:  # not allowed to ask, or no such app: it stops trying
+            try:
+                is_open, song = await asyncio.to_thread(music.playing_now)
+                failed = 0
+            except Exception as exc:  # noqa: BLE001 - a look that failed says nothing about the music
+                failed += 1
+                is_open, song = False, None
+                event(log, "Music watch skipped", logging.INFO, error=type(exc).__name__)
+            if song != self.state.playing:
+                self.state.playing = song
+                self.publish_state()
+            await asyncio.sleep(self.MUSIC_CHECK_S if is_open else self.MUSIC_CLOSED_S)
+
     # ---- before the meeting (Phase 9) ------------------------------------------------------------------------------------
 
     BRIEF_BEFORE_S = 30 * 60   # a briefing is made by itself this long before a meeting
@@ -1518,7 +1656,7 @@ class UiController:
         try:
             item = self.meeting_board(mid).apply(str(payload.get("op") or ""), dict(payload.get("item") or {}), "user",
                                                  int(base) if base is not None else None)
-        except BoardConflict as exc:
+        except BoardConflict:
             raise UiError("Someone changed this meanwhile; the board now shows their version", 409) from None
         except BoardError as exc:
             raise UiError(str(exc), 422) from None
@@ -2003,6 +2141,27 @@ class UiController:
         threading.Thread(target=go, name="xenio-drive-connect", daemon=True).start()
         return b.status()
 
+    # ---- the mailroom and XENIO Cloud (app/ui/post.py) ------------------------------------------------------------------
+
+    @property
+    def post(self):
+        with self._post_lock:
+            if self._post is None:
+                from app.ui.post import Post
+
+                self._post = Post(self)
+            return self._post
+
+    def post_op(self, what: str, op: str, payload: dict, phone: bool = False) -> dict:
+        from app.mail.room import MailError
+
+        try:
+            if what == "cloud":
+                return self.post.cloud(op, payload)
+            return self.post.mail(op, payload, phone) if op else self.post.state(phone)
+        except MailError as exc:
+            raise UiError(str(exc), 409) from None
+
     # ---- the daily brief (app/daily_brief.py): the day at one look, made from the real sources -------------------------
 
     def _brief_sources(self) -> dict:
@@ -2011,7 +2170,7 @@ class UiController:
 
         now = datetime.now().astimezone()
         sources = {"dsa": lambda: db.dsa_section(self._dsa()), "tasks": lambda: db.tasks_section(self._tasks()),
-                   "reminders": lambda: db.reminders_section(self._reminders(), now), "heads_up": self._brief_heads_up}
+                   "reminders": lambda: db.reminders_section(self._reminders(), now), "heads_up": self._brief_heads_up, "mail": self._brief_mail}
         if self.calendar is not None:
             sources["schedule"] = lambda: db.schedule_section(self.calendar, now)
         sources["inbox"] = lambda: db.inbox_section(self._email())
@@ -2022,15 +2181,19 @@ class UiController:
 
         return EmailIntegration()
 
+    def _brief_mail(self) -> dict:
+        """What the mailroom has for the brief (app/mail/digest.py): what needs you there, what went out, what came back, what is coming."""
+        mail = self.post.office.state()
+        digest = mail.get("digest") if mail["on"] else None
+        return {"on": bool(mail["on"]), "account": mail["account"], "outreach": bool(mail["campaigns"]), **({k: digest[k] for k in ("needs", "n", "did", "next", "matters", "coming", "today", "yesterday")} if digest else {})}
+
     def _brief_heads_up(self) -> dict:
-        """Small things worth a glance: approvals waiting, the backup. Read from XENIO's own state only."""
+        """Approvals that wait, and the backup. Read from XENIO's own state only."""
         items = []
         try:
             waiting = len(self.approvals().get("pending") or [])
         except Exception:  # noqa: BLE001
             waiting = 0
-        if waiting:
-            items.append({"tone": "warn", "text": f"{waiting} approval{'s' if waiting > 1 else ''} waiting for you", "href": "#/approvals"})
         try:
             b = self.backups.status()
             if not b["drive"] or not b["passphrase"]:
@@ -2043,7 +2206,7 @@ class UiController:
                     items.append({"tone": "warn", "text": f"Last backup was {age} days ago", "href": "#/settings"})
         except Exception:  # noqa: BLE001
             pass
-        return {"items": items}
+        return {"items": items, "approvals": waiting}
 
     @property
     def daily_brief(self):
@@ -2086,20 +2249,42 @@ class UiController:
         while True:
             try:
                 b = self.daily_brief
-                if await asyncio.to_thread(b.due):
+                here, phones = await asyncio.to_thread(b.due), await asyncio.to_thread(b.due_on_phone)
+                if phones:
+                    b.mark_phoned()
+                    await self._phone_brief()
+                if here:
                     b.mark_delivered()
-                    await self._deliver_brief()
+                    await self._deliver_brief(aloud=not (phones and self.remote is not None and self.remote.apps().get("apps")))  # your phone reads it: not two voices at once
             except Exception:  # noqa: BLE001 - the brief must never take XENIO down
                 log.warning("The daily brief check failed", exc_info=True)
             await asyncio.sleep(every)
 
-    async def _deliver_brief(self) -> None:
-        """Today's brief, made fresh: the page is told, and it is read out on XENIO's voice when that is on."""
+    async def _phone_brief(self) -> None:
+        """Today's brief on your phone, which reads it to you: the short form on its screen, all of it out loud."""
+        if self.remote is None:
+            return
+        from app.mail.digest import said
+
         try:
             made = await asyncio.to_thread(self.daily_brief.brief, True)
-            self.hub.publish("brief.ready", {"day": made["day"], "one_thing": made["one_thing"]["title"]})
+            n = len(made["needs"])
+            greeting = f"Good morning{', ' + made['name'] if made['name'] else ''}" + (f": {n} thing{'s need' if n > 1 else ' needs'} you" if n else "")
+            self.remote.notify(greeting, self.redact(" ".join(x for x in (said(made["needs"]), *made["lines"]) if x)), page="today", tag="brief", say=self.redact(made["spoken"]))
+        except Exception:  # noqa: BLE001 - the brief must never take XENIO down
+            log.warning("The daily brief did not reach the phone", exc_info=True)
+
+    async def _deliver_brief(self, aloud: bool = True) -> None:
+        """Today's brief, made fresh: the page is told, and it is read out on XENIO's voice when that is on."""
+        from app.mail.say import full
+
+        try:
+            made = await asyncio.to_thread(self.daily_brief.brief, True)
+            self.post.office.room.told_needs()
+            thing = made["one_thing"]
+            self.hub.publish("brief.ready", {"day": made["day"], "one_thing": " ".join(full(x) for x in (thing["title"], thing["why"].split(". ")[0]) if x)})
             self.record_system("Your daily brief is ready", "info")
-            if made["settings"]["speak"] and self.voice is not None:
+            if aloud and made["settings"]["speak"] and self.voice is not None:
                 await self._say_when_free(made["spoken"])
         except Exception:  # noqa: BLE001 - the brief must never take XENIO down
             log.warning("The daily brief could not be delivered", exc_info=True)
@@ -3135,6 +3320,9 @@ class UiController:
                         out = dsa.reveal_step(str(get("stage") or ""), str(get("idea") or ""), get("index"), str(get("language") or ""))
                     elif action == "dsa_lesson_again":  # one step explained again, simpler
                         out = dsa.explain_again(str(get("stage") or ""), str(get("idea") or ""), get("index"), str(get("question") or ""))
+                    elif action == "dsa_lesson_ask":  # a question about a step, or about the words marked in it
+                        out = dsa.lesson_ask(str(get("stage") or ""), str(get("idea") or ""), get("index"), str(get("text") or ""), str(get("quote") or ""),
+                                             str(get("language") or ""))
                     elif action == "dsa_lesson_skip":  # "I already know this pattern"
                         out = dsa.skip_lesson(str(get("stage") or ""), str(get("idea") or ""))
                     elif action == "dsa_pattern_problem":  # the next problem on one pattern
@@ -3461,6 +3649,8 @@ class UiController:
                 raise UiError(f"unknown setting {key!r}", 422)
             if rule is bool and not isinstance(value, bool):
                 raise UiError(f"{key} must be true or false", 422)
+            if rule is dict and not (isinstance(value, dict) and len(value) <= MAX_APPS and all(isinstance(k, str) and 0 < len(k) <= 60 and isinstance(v, bool) for k, v in value.items())):
+                raise UiError(f"{key} must be app names, each true or false", 422)
             low, high = INT_RANGES.get(key, (10, 200))
             if rule is int and (not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high):
                 raise UiError(f"{key} must be a number from {low} to {high}", 422)
@@ -3506,8 +3696,8 @@ class UiController:
                                               "priority": note.priority, "source": note.source})
             reminder = note.source == "reminder"
             if settings["notifications"] or reminder or note.priority == "high":
-                self.desktop_notify(note.title, message, "Reminder" if reminder else "Scheduled check")
-            self.speak_notice(f"Reminder: {message}" if reminder else f"{note.title}: {message}")
+                self.desktop_notify(note.title, message, "Reminder" if reminder else "Scheduled check", tag=f"rem-{note.id}" if reminder else "")
+            self.speak_notice(aloud.words("Reminder" if reminder else note.title, message))
         if self.notifications is not None and notes:
             self.notifications.mark_delivered([n.id for n in notes if n.id is not None])
 
@@ -3534,7 +3724,41 @@ class UiController:
             return
         asyncio.run_coroutine_threadsafe(self._say_when_free(self.redact(text)), self.loop)
 
-    async def _say_when_free(self, text: str, wait: float = NOTICE_WAIT, every: float = 3.0) -> bool:
+    # ---- what other apps notify you of, said out loud (app/notices.py) ----
+
+    def read_mac_notices(self):
+        """Starts to watch for them; nothing is read while the setting is off."""
+        from app.notices import Reader
+
+        def say(text: str):
+            return asyncio.run_coroutine_threadsafe(self._say_when_free(self.redact(text), wait=60.0, every=1.0, chime=False), self.loop)
+
+        def choice() -> tuple[str, dict]:
+            settings = self.ui_settings()
+            return (settings["read_notices"] if self.voice is not None and self.loop is not None else "off"), settings["notice_apps"]
+
+        def met(app: str) -> None:
+            apps = self.ui_settings()["notice_apps"]
+            if app not in apps and len(apps) < MAX_APPS:
+                self.save_ui_settings({"notice_apps": {**apps, app: True}})
+
+        self.notices = Reader(say, choice, met)
+        self.notices.start()
+        return self.notices
+
+    def notices_said(self, text: str) -> str | None:
+        """You told XENIO to read your notifications, to stop, or to say the last one again: what it answers. None: it was about something else."""
+        from app.notices import asked
+
+        what = asked(text)
+        if not what:
+            return None
+        if what == "again":
+            return (self.notices.again() if self.notices is not None else "") or "Nothing came in that I read to you."
+        self.save_ui_settings({"read_notices": what})
+        return {"off": "Okay, I no longer read your notifications.", "names": "Okay, I only say who it is.", "all": "Okay, I read your notifications out loud from now on."}[what]
+
+    async def _say_when_free(self, text: str, wait: float = NOTICE_WAIT, every: float = 3.0, chime: bool = True) -> bool:
         """One notice at a time, in order; each waits until XENIO is free (up to ``wait`` seconds)."""
         if self.voice is None:
             return False
@@ -3544,7 +3768,7 @@ class UiController:
             deadline = time.monotonic() + wait
             while True:
                 try:
-                    if await self.voice.announce(text):
+                    if await (self.voice.announce(text) if chime else self.voice.announce(text, chime=False)):
                         return True
                 except Exception:  # noqa: BLE001 - a voice hiccup must not stop the queue
                     log.debug("A notice could not be said", exc_info=True)
@@ -3572,8 +3796,11 @@ class UiController:
             item["title"], item["message"] = self.redact(item["title"]), self.redact(item["message"])[:600]
         return {**out, "available": True}
 
-    def desktop_notify(self, title: str, message: str, subtitle: str = "") -> None:
-        """A macOS notification (in the background: never delays XENIO), when the user has them switched on."""
+    def desktop_notify(self, title: str, message: str, subtitle: str = "", tag: str = "") -> None:
+        """A macOS notification (in the background: never delays XENIO), when the user has them switched on. Your phone gets
+        it too, whatever the Mac's own switch says: it has one of its own."""
+        if self.remote is not None and subtitle != ASKS:
+            self.remote.notify(self.redact(title), self.redact(message), page="reminders" if tag.startswith("rem-") else "home", tag=tag, urgent=tag.startswith("rem-"))
         if not self.ui_settings()["desktop_notifications"]:
             return
         import threading
@@ -3586,7 +3813,10 @@ class UiController:
     def announce_approval(self, record: dict) -> None:
         """A question from the gate: also on the desktop, so it is seen even when the page is not."""
         self.desktop_notify("XENIO needs your approval", f"XENIO wants to {record.get('description', '')}.",
-                            "Approve on Home or say yes")
+                            ASKS)
+        if self.remote is not None:
+            self.remote.notify("XENIO needs your yes", f"XENIO wants to {record.get('description', '')}.", page="inbox",
+                               ttl=int(self.settings.hermes.permission_timeout), urgent=True, tag="approval")
 
     async def ask_aloud(self, request, strict: bool, approval_id: str) -> None:
         """The question asked by the talk engine too (Settings: answer approvals by voice)."""

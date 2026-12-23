@@ -226,9 +226,13 @@ class Music:
         """Start ``track`` in the Spotify app and read back what is playing (opens Spotify when it is closed)."""
         if not re.fullmatch(r"spotify:track:[A-Za-z0-9]{8,40}", str(track.url or "")):  # it goes into a script: only a real track address may
             raise MediaError("that is not a Spotify track address")
-        out = _osascript(f'tell application "Spotify"\nplay track "{track.url}"\ndelay 0.6\n'
+        # just opened, Spotify has no current track for a moment, and asking for its name is an error: asked again, up to 5 s
+        out = _osascript(f'tell application "Spotify"\nplay track "{track.url}"\nrepeat 24 times\ndelay 0.2\ntry\n'
+                         f'if (id of current track) is "{track.url}" and player state is playing then exit repeat\n'
+                         'end try\nend repeat\ntry\n'
                          'return (player state as string) & "|" & (name of current track) & "|" & '
-                         '(artist of current track)\nend tell', timeout=15, runner=self._run)
+                         '(artist of current track)\non error\nreturn (player state as string) & "||"\nend try\nend tell',
+                         timeout=20, runner=self._run)
         state, _, rest = out.partition("|")
         name, _, artist = rest.partition("|")
         return {"player": "Spotify", "verified": state == "playing" and name.strip().lower() == track.title.lower(),
@@ -245,6 +249,23 @@ class Music:
                 state, _, track = out.partition("|")
                 found[app] = (state, track)
         return found
+
+    def playing_now(self) -> tuple[bool, dict | None]:
+        """(is a player open, the song that is really playing or None), in one quick question to Spotify and Music. It never
+        opens either. MediaError when macOS does not let XENIO ask."""
+        ask = "".join(f'''if application "{app}" is running then
+set found to found & "o"
+tell application "{app}"
+if player state is playing then return "{app}" & sep & (name of current track) & sep & (artist of current track)
+end tell
+end if
+''' for app in ("Spotify", "Music"))
+        out = _osascript(f'set sep to character id 31\nset found to ""\n{ask}return found', runner=self._run)
+        app, _, rest = out.partition("\x1f")
+        if not rest:
+            return bool(out), None
+        title, _, artist = rest.partition("\x1f")
+        return True, {"app": app, "title": title.strip()[:120], "artist": artist.strip()[:80]}
 
     def control(self, action: str) -> dict:
         """play | pause | next | previous, for the player that is really playing. Spotify or Music only count when they

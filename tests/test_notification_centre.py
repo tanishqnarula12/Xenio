@@ -127,7 +127,7 @@ def test_schedule_results_and_dsa_reminders_are_spoken_and_kept(stack, tmp_path)
             if len(voice.said) == 2:
                 break
             threading.Event().wait(0.05)
-        assert voice.said == ["Morning check: Two new emails from Priya", "Reminder: Today's problem is ready"]
+        assert voice.said == ["Sir, Morning check. Two new emails from Priya.", "Sir, reminder: Today's problem is ready."]
         items = stack.ctl.notifications.centre()["items"]
         assert {i["title"] for i in items} == {"Morning check", "DSA"}  # the DSA coach's notice is in the centre too
         assert stack.ctl.notifications.pending() == []

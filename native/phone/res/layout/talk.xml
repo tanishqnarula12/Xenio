@@ -1,0 +1,4 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/all" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pill" android:contentDescription="Talk to XENIO">
+    <ViewFlipper android:id="@+id/orb" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_margin="13dp" android:autoStart="true" android:flipInterval="150" />
+    <TextView android:id="@+id/badge" android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="top|end" android:layout_margin="6dp" android:gravity="center" android:background="@drawable/red" android:textColor="#ffffff" android:textSize="12sp" android:visibility="gone" />
+</FrameLayout>

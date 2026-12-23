@@ -54,11 +54,46 @@ def test_finished_meetings_are_not_the_one_thing_and_the_headline_counts_what_is
 
 def test_mail_headline_names_the_senders():
     class Mail:  # through inbox_section, as the brief gets it (the bug on 2026-12-11: "from someone")
-        def search(self, important_only=False, limit=6):
-            return {"account": "", "messages": [{"id": "1", "sender": "Priya <p@x.com>"}, {"id": "2", "sender": "Priya <p@x.com>"}, {"id": "3", "sender": "Rahul <r@x.com>"}]}
+        def recent(self):
+            return {"account": "", "messages": [{"id": str(i), "sender": who, "unread": True, "important": True} for i, who in
+                                                enumerate(("Priya <p@x.com>", "Priya <p@x.com>", "Rahul <r@x.com>"))]}
 
     sections = {"inbox": {"available": True, **db.inbox_section(Mail())}}
     assert db.headline(sections, NINE) == ["3 important emails from Priya and 1 other."]
+
+
+def test_mail_gmail_did_not_mark_important_still_shows():
+    """2026-12-22: "nothing shows in the daily brief ... mails are there": 10 unread, 1 marked important by Gmail."""
+    def said(*mails):
+        box = type("Mail", (), {"recent": lambda self: {"account": "me@gmail.com", "messages": list(mails)}})()
+        section = {"available": True, **db.inbox_section(box)}
+        return db.headline({"inbox": section}, NINE), section
+
+    mail = lambda i, who, **k: {"id": f"m{i}", "sender": f"{who} <a@x.com>", "unread": True, **k}  # noqa: E731
+    lines, box = said(mail(1, "Bank"), mail(2, "College"))
+    assert lines == ["2 unread emails, the latest from Bank."] and [m["from"] for m in box["messages"]] == ["Bank", "College"]
+    lines, box = said(mail(0, "Priya", important=True), *(mail(i, f"P{i}") for i in range(1, 10)))
+    assert lines == ["1 important email from Priya, and 9 more unread."] and box["unread"] == 10 and len(box["messages"]) == 6
+    lines, box = said(*(mail(i, f"P{i}", unread=False) for i in range(5)))
+    assert lines == ["No unread email."] and len(box["messages"]) == 3 and not box["messages"][0]["unread"]  # read ones, marked as read
+    assert said()[0] == ["No unread email."]
+
+
+def test_a_brief_with_a_source_that_did_not_answer_is_tried_again_soon(tmp_path):
+    now, asked = [1_797_900_000.0], []
+
+    def inbox():
+        asked.append(1)
+        if len(asked) == 1:
+            raise IntegrationError("Could not reach Google")
+        return {"messages": []}
+
+    brief = db.DailyBrief(tmp_path, lambda: {"inbox": inbox}, clock=lambda: now[0])
+    assert not brief.brief()["sections"]["inbox"]["available"] and brief.brief()["cached"]
+    now[0] += 30
+    assert brief.brief()["sections"]["inbox"]["available"] and len(asked) == 2
+    now[0] += 300
+    assert brief.brief()["cached"] and len(asked) == 2
 
 
 def test_a_broken_or_slow_source_is_reported_never_filled_in():
@@ -95,16 +130,16 @@ def test_made_once_a_morning_at_the_chosen_time(tmp_path):
     clock = Clock(datetime(2026, 12, 11, 7, 30).astimezone())
     calls = []
     b = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: calls.append(1) or dsa()}, clock=clock)
-    assert b.settings() == {"on": True, "time": "08:00", "speak": True, "name": "", "on_open": True}
-    assert not b.due()  # before 8
-    clock.t += 45 * 60
+    assert b.settings() == {"on": True, "time": "09:00", "speak": True, "name": "", "on_open": True}
+    assert not b.due()  # before 9
+    clock.t += 105 * 60
     assert b.due()
     b.brief(fresh=True)
     b.mark_delivered()
     assert not b.due()  # once a day
     clock.t += 24 * 3600
     assert b.due()  # the next morning again
-    clock.t += 7 * 3600  # 15:15: too late for a morning brief to be pushed
+    clock.t += 6 * 3600  # 15:15: too late for a morning brief to be pushed
     assert not b.due()
     b.set_settings({"on": False})
     clock.t += 17 * 3600
@@ -119,7 +154,7 @@ def test_the_first_open_after_6_am_reads_the_brief_once_a_day(tmp_path):
     clock.t += 40 * 60
     assert b.due_on_open()  # 6:10
     b.mark_delivered()
-    assert not b.due_on_open() and not b.due()  # opened again, and the 8 AM one: not a second time today
+    assert not b.due_on_open() and not b.due()  # opened again, and the 9 AM one: not a second time today
     clock.t += 24 * 3600 - 9 * 60  # 6:01 the next day
     assert b.due_on_open()
     clock.t += 16 * 3600  # 22:01: still the first open of that day
@@ -130,18 +165,22 @@ def test_the_first_open_after_6_am_reads_the_brief_once_a_day(tmp_path):
     assert not b.due_on_open()  # the brief switched off: nothing on open either
 
 
-def test_a_brief_is_kept_for_ten_minutes_unless_refreshed(tmp_path):
-    clock = Clock(NINE)
-    calls = []
-    b = db.DailyBrief(tmp_path, lambda: {"dsa": lambda: calls.append(1) or dsa()}, clock=clock)
-    b.brief()
-    b.brief()
-    assert len(calls) == 1
+def test_google_is_asked_every_ten_minutes_and_what_is_here_every_time(tmp_path):
+    clock, google = Clock(NINE), []
+    letters = [item(2, "todo", "Send your transcript", do="seen", id="m1"), item(3, "letter", "Acme is interested", do="letter", id="L1")]
+    b = db.DailyBrief(tmp_path, lambda: {"schedule": lambda: google.append(1) or {"events": []}, "mail": lambda: mail(*letters)}, clock=clock)
+    first = b.brief()
+    assert [x["title"] for x in first["needs"]] == ["Send your transcript", "Acme is interested"] and not first["cached"]
+    letters.pop(0)  # you pressed Done
+    clock.t += 60
+    again = b.brief()
+    assert [x["title"] for x in again["needs"]] == ["Acme is interested"] and again["one_thing"]["title"] == "Acme is interested" and "transcript" not in again["spoken"]
+    assert again["cached"] and again["made"] == first["made"] and len(google) == 1
     b.brief(fresh=True)
-    assert len(calls) == 2
+    assert len(google) == 2
     clock.t += 11 * 60
     b.brief()
-    assert len(calls) == 3
+    assert len(google) == 3
 
 
 def test_settings_are_checked(tmp_path):
@@ -158,7 +197,7 @@ def test_the_sources_shape_real_integration_output():
             return {"events": [{"title": "Standup", "start": "2026-12-11T10:00", "end": "2026-12-11T10:15", "description": "secret notes", "attendees": 4}]}
 
     class Mail:
-        def search(self, important_only=False, limit=6):
+        def recent(self):
             return {"account": "me@gmail.com", "messages": [{"id": "m1", "sender": "Priya <p@x.com>", "subject": "Hi", "snippet": "x" * 400}]}
 
     assert db.schedule_section(Cal(), NINE) == {"events": [{"title": "Standup", "start": "2026-12-11T10:00", "end": "2026-12-11T10:15"}]}
@@ -243,3 +282,81 @@ def test_play_todays_brief_is_the_brief_never_spotify(tmp_path, monkeypatch):
     assert reply.text.startswith("Good") and "Your one thing: Solve Two Sum." in reply.text
     assert reply.attachments == [{"kind": "brief", "id": b.brief()["day"]}]
     assert asyncio.run(fp.handle("play today's brief again")).text  # "again": made fresh
+
+
+# ---- what needs you, first (2026-12-23) --------------------------------------------------------------------------------------
+
+def item(rank, kind, title, **more):
+    return {"rank": rank, "kind": kind, "title": title, "text": f"About {title}.", "said": f"{title}.", "id": "x1", "do": "", "mail": "", "thread": "", "at": 0.0, **more}
+
+
+def mail(*needs, **more):
+    return {"available": True, "on": True, "outreach": True, "needs": list(needs), "n": len(needs), "did": "", "next": "", "matters": [], "coming": [], **more}
+
+
+def test_what_needs_you_is_said_first_and_the_first_of_it_is_the_one_thing():
+    sections = {"mail": mail(item(2, "letter", "Acme is interested", do="letter", id="L1"), item(2, "date", "Interview with Bolt, tomorrow at 11 AM"), item(5, "start", "“Summer” is ready to start", do="campaign", id="K1"),
+                             did="Since yesterday: I wrote to 8 companies.", next="10 letters go out today."),
+                "heads_up": {"available": True, "approvals": 1, "items": []}, "tasks": {"available": True, "counts": {"overdue": 1}, "top": [{"title": "Lab file", "overdue": True, "due": "2026-12-10"}]}, "dsa": dsa()}
+    made = db.compose(sections, NINE, "Tanishq")
+    assert [x["kind"] for x in made["needs"]] == ["approval", "letter", "date", "task", "start"]
+    assert made["one_thing"]["kind"] == "approval" and made["needs"][1]["href"] == "#/mail/L1" and made["needs"][1]["action"] == "Read it" and made["needs"][-1]["href"] == "#/mail/K1"
+    assert made["spoken"].startswith("Good morning, Tanishq. It's Friday, 11 December. Five things need you. 1 approval waits for your yes or no. Acme is interested. Interview with Bolt, tomorrow at 11 AM. And 2 more.")
+    assert made["spoken"].endswith("Since yesterday: I wrote to 8 companies. 10 letters go out today.") and "one thing" not in made["spoken"]
+    del sections["heads_up"], sections["tasks"]
+    made = db.compose(sections, NINE)
+    assert made["one_thing"] == {"kind": "letter", "title": "Acme is interested", "why": "About Acme is interested.", "href": "#/mail/L1", "action": "Read it"}
+
+
+def test_small_things_are_listed_but_todays_problem_stays_the_one_thing():
+    made = db.compose({"mail": mail(item(7, "missing", "2 companies need you", do="campaign", id="K1")), "dsa": dsa()}, NINE)
+    assert made["one_thing"]["kind"] == "dsa" and len(made["needs"]) == 1
+    assert "One thing needs you. 2 companies need you." in made["spoken"] and made["spoken"].endswith("Your one thing: Solve Two Sum.")
+
+
+def test_an_interview_that_starts_soon_is_there_once():
+    sections = {"schedule": {"available": True, "events": [ev("Interview with Bolt (Data intern)", "09:30", "10:15")]}, "mail": mail(item(2, "date", "Interview with Bolt, today at 9:30 AM"))}
+    wants = db.needs(sections, NINE)
+    assert [x["kind"] for x in wants] == ["meeting"] and wants[0]["said"] == "Get ready for Interview with Bolt (Data intern): it starts in 30 min, at 9:30 AM."
+
+
+def test_important_mail_is_told_with_what_it_says():
+    also = [{"sender": "HDFC Bank", "summary": "A new device signed in to your account.", "importance": "urgent"}, {"sender": "Priya", "summary": "The lab moved to Friday", "importance": "important"}]
+    inbox = {"available": True, "messages": [{"from": "Shop", "unread": True, "important": True}], "unread": 1, "important": 1}
+    assert db.headline({"mail": mail(matters=also), "inbox": inbox}, NINE) == ["2 important emails: HDFC Bank: A new device signed in to your account. Priya: The lab moved to Friday."]
+    assert db.headline({"mail": {"available": True, "on": False}, "inbox": inbox}, NINE) == ["1 important email from Shop."]
+
+
+@pytest.mark.parametrize("text", ["what needs my attention?", "Does anything need my attention", "what all needs my attention today", "anything important?", "xenio, anything urgent today?", "give me what is important",
+                                  "what's important today bro", "what do you need from me?", "is there anything waiting for me", "what is pending for me", "what should i do today", "what do I have to do today?", "is there anything that needs me"])
+def test_asking_what_matters(text):
+    assert db.asks_what_matters(text)
+
+
+@pytest.mark.parametrize("text", ["what does my mom want me to buy", "what should I do now", "what is important in a system design interview", "remind me to call mom", "what needs to be installed for this project",
+                                  "why is attention important in transformers", "what do you want to eat", "tell me something interesting", "what should I do first in this code", ""])
+def test_other_questions_about_what_to_do_go_on_to_the_model(text):
+    assert not db.asks_what_matters(text)
+
+
+def test_the_answer_looks_again_at_what_xenio_knows_but_not_at_google(tmp_path):
+    asked = []
+    now = [NINE.timestamp()]
+    letters = [item(2, "letter", "Acme is interested", do="letter")]
+    b = db.DailyBrief(tmp_path, lambda: {"schedule": lambda: asked.append("google") or {"events": []}, "mail": lambda: mail(*letters), "dsa": lambda: dsa()}, clock=lambda: now[0])
+    assert b.attention() == "One thing needs you. Acme is interested."
+    letters.clear()
+    now[0] += 60
+    assert b.attention() == "Nothing needs you right now. A good next step: solve Two Sum." and asked == ["google"]
+
+
+def test_the_chat_tells_what_needs_you_without_the_model(tmp_path):
+    import asyncio
+
+    from app.fastpath import FastPath
+    from app.safety import policy as p
+
+    fp = FastPath(p.PathPolicy(workspace=tmp_path))
+    fp.brief = lambda: db.DailyBrief(tmp_path, lambda: {"mail": lambda: mail(item(2, "letter", "Acme is interested"))})
+    reply = asyncio.run(fp.handle("what needs my attention?"))
+    assert reply.ok and reply.text == "One thing needs you. Acme is interested." and "own records" in reply.note

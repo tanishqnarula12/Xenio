@@ -1,10 +1,10 @@
-"""Email, READ ONLY in V4: search, recent important messages, read one message.
+"""Email: search, recent important messages, read one message. Sending is the mailroom's (app/mail), through ``GmailBackend.send`` only.
 
 Two backends, the first one that is set up wins:
-  * Gmail   - through XENIO's Google sign-in (gmail.readonly: Google itself refuses any send/delete)
+  * Gmail   - through XENIO's Google sign-in (gmail.readonly; gmail.send only once you allowed the mailroom to send)
   * Himalaya - the Himalaya CLI (any IMAP account, e.g. a Gmail app password or a college mailbox);
                set up by the user with `himalaya` (its wizard), passwords stay in Himalaya's own config
-Sending email is not a capability at all in V4 (and `himalaya ... send` is blocked by XENIO's policy).
+No tool of a model sends email: it can only put a letter in the mailroom's queue, for your yes (`himalaya ... send` stays blocked).
 
 Everything an email contains (sender name, subject, body) was written by someone else and is returned
 as untrusted content.
@@ -18,18 +18,22 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from html import unescape
 from pathlib import Path
 
 from app.integrations.base import AuthState, Capability, Integration, IntegrationError, clip
-from app.integrations.google import SCOPES, GoogleAuth, GoogleClient
+from app.integrations.google import SCOPES, SEND_SCOPE, GoogleAuth, GoogleClient
 from app.safety.policy import RiskLevel
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 _SCOPE = SCOPES[0]
+AT_ONCE = 5  # messages fetched at the same time (Gmail allows far more; this is gentle)
 BODY_LIMIT = 6000
 IMPORTANT_QUERY = "is:unread (is:important OR is:starred) newer_than:7d"
+# 2026-12-22 ("mails are there but nothing shows"): Gmail had marked 1 of 10 unread emails important, so the daily brief was often empty
+RECENT_QUERY = "in:inbox -category:promotions -category:social -category:forums newer_than:2d"
 HIMALAYA_SETUP = ("No email account is connected. Either connect Google (`python -m app.main --connect-google`) "
                   "or set up any mailbox in Himalaya by running `himalaya` in a terminal (its wizard asks for the "
                   "address and an app password).")
@@ -97,18 +101,24 @@ class GmailBackend:
 
     def search(self, query: str, limit: int) -> list[Message]:
         listing = self.client.get(f"{GMAIL}/messages", {"q": query or "in:inbox", "maxResults": limit})
-        out = []
-        for ref in (listing.get("messages") or [])[:limit]:
+        refs = (listing.get("messages") or [])[:limit]
+
+        def one(ref: dict) -> Message:
             meta = self.client.get(f"{GMAIL}/messages/{ref['id']}", {
                 "format": "metadata", "metadataHeaders": ["From", "Subject", "Date"]})
             headers = {h.get("name", "").lower(): h.get("value", "") for h in (meta.get("payload") or {}).get("headers") or []}
             labels = list(meta.get("labelIds") or [])
-            out.append(Message(id=str(meta.get("id") or ref["id"]), sender=clip(headers.get("from"), 120),
-                               subject=clip(headers.get("subject") or "(no subject)", 200), date=clip(headers.get("date"), 60),
-                               snippet=clip(unescape(meta.get("snippet") or ""), 240), unread="UNREAD" in labels,
-                               important="IMPORTANT" in labels or "STARRED" in labels,
-                               labels=[label for label in labels if not label.startswith("CATEGORY_")][:6]))
-        return out
+            return Message(id=str(meta.get("id") or ref["id"]), sender=clip(headers.get("from"), 120),
+                           subject=clip(headers.get("subject") or "(no subject)", 200), date=clip(headers.get("date"), 60),
+                           snippet=clip(unescape(meta.get("snippet") or ""), 240), unread="UNREAD" in labels,
+                           important="IMPORTANT" in labels or "STARRED" in labels,
+                           labels=[label for label in labels if not label.startswith("CATEGORY_")][:6])
+
+        if len(refs) < 2:
+            return [one(ref) for ref in refs]
+        # each message is a request of its own: one after another, ten took 7.4 s (2026-12-22). In Gmail's order, a few at a time.
+        with ThreadPoolExecutor(max_workers=AT_ONCE, thread_name_prefix="xenio-mail") as pool:
+            return list(pool.map(one, refs))
 
     def read(self, message_id: str) -> dict:
         if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}", message_id or ""):
@@ -121,6 +131,51 @@ class GmailBackend:
         return {"id": message_id, "sender": clip(headers.get("from"), 160), "to": clip(headers.get("to"), 200),
                 "subject": clip(headers.get("subject"), 240), "date": clip(headers.get("date"), 60),
                 "body": body[:BODY_LIMIT], "truncated": len(body) > BODY_LIMIT, "attachments": parts[:10]}
+
+    # ---- for the mailroom (app/mail) ----
+
+    def can_send(self) -> bool:
+        return self.client.auth.has_scope(SEND_SCOPE)
+
+    def ids(self, query: str, limit: int = 25) -> list[str]:
+        """Newest first."""
+        return [i for i, _thread in self.refs(query, limit)]
+
+    def refs(self, query: str, limit: int = 100) -> list[tuple[str, str]]:
+        """Newest first: each message's id, and its conversation's."""
+        listing = self.client.get(f"{GMAIL}/messages", {"q": query, "maxResults": limit})
+        return [(str(m["id"]), str(m.get("threadId") or "")) for m in listing.get("messages") or [] if isinstance(m, dict) and m.get("id")][:limit]
+
+    def whole(self, message_id: str) -> dict:
+        """One message with everything needed to judge and answer it."""
+        msg = self.client.get(f"{GMAIL}/messages/{message_id}", {"format": "full"})
+        payload = msg.get("payload") or {}
+        headers: dict[str, str] = {}
+        for h in payload.get("headers") or []:
+            headers.setdefault(str(h.get("name", "")).lower(), str(h.get("value", "")))  # the first of a name: Gmail puts its own on top
+        labels = set(msg.get("labelIds") or [])
+        return {"id": str(msg.get("id") or message_id), "thread": str(msg.get("threadId") or ""), "headers": headers, "sender": headers.get("from", ""),
+                "subject": headers.get("subject") or "(no subject)", "date": headers.get("date", ""), "at": float(msg.get("internalDate") or 0) / 1000,
+                "body": _gmail_body(payload), "important": bool(labels & {"IMPORTANT", "STARRED"}), "labels": sorted(labels)}
+
+    def talk(self, thread: str, bodies: bool = False) -> list[dict]:
+        """A conversation, oldest first: who wrote each message and when, and what it says with ``bodies``."""
+        got = self.client.get(f"{GMAIL}/threads/{thread}", {"format": "full"} if bodies else {"format": "metadata", "metadataHeaders": ["From", "Message-ID"]})
+        out = []
+        for m in got.get("messages") or []:
+            labels = set(m.get("labelIds") or [])
+            if labels & {"DRAFT", "TRASH", "SPAM"}:
+                continue
+            headers = {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in (m.get("payload") or {}).get("headers") or []}
+            out.append({"id": str(m.get("id") or ""), "mine": "SENT" in labels, "sender": headers.get("from", ""), "message_id": headers.get("message-id", ""),
+                        "at": float(m.get("internalDate") or 0) / 1000, "body": _gmail_body(m.get("payload") or {}) if bodies else ""})
+        return out
+
+    def send(self, raw: bytes, thread: str = "") -> tuple[str, str]:
+        """The one place XENIO sends email from. Gmail's id of what was sent, and of its conversation."""
+        body = {"raw": base64.urlsafe_b64encode(raw).decode(), **({"threadId": thread} if thread else {})}
+        sent = self.client.post(f"{GMAIL}/messages/send", body)
+        return str(sent.get("id") or ""), str(sent.get("threadId") or thread)
 
 
 class HimalayaBackend:
@@ -218,7 +273,7 @@ class EmailIntegration(Integration):
     capabilities = (
         Capability("email.search", "read", RiskLevel.READ, "search messages, recent important/unread messages"),
         Capability("email.read", "read", RiskLevel.READ, "read one message"),
-    )  # sending is deliberately absent in V4
+    )  # sending is deliberately absent: see app/mail
 
     def __init__(self, gmail: GmailBackend | None = None, himalaya: HimalayaBackend | None = None):
         self.gmail = gmail or GmailBackend(GoogleClient(GoogleAuth()))
@@ -250,6 +305,18 @@ class EmailIntegration(Integration):
         messages = backend.search(q, limit)
         return {"account": backend.account(), "backend": backend.name, "query": q or "inbox",
                 "messages": [m.to_dict() for m in messages]}
+
+    def recent(self, limit: int = 15) -> dict:
+        """What came in, for the daily brief: unread important ones first, then the rest unread, then what is already read; newest first
+        in each. Never promotions or social mail. A mailbox that is not Gmail has only its unread and flagged messages."""
+        backend = self._require()
+        if backend.name != "gmail":
+            return self.search(important_only=True, limit=limit)
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="xenio-mail") as pool:
+            important, recent = pool.map(lambda q: backend.search(q, limit), (IMPORTANT_QUERY, RECENT_QUERY))
+        messages = list({m.id: m for m in [*important, *recent]}.values())
+        messages.sort(key=lambda m: 0 if m.unread and m.important else 1 if m.unread else 2)  # stable: Gmail's order (newest first) stays
+        return {"account": backend.account(), "backend": backend.name, "query": RECENT_QUERY, "messages": [m.to_dict() for m in messages]}
 
     def read(self, message_id: str) -> dict:
         backend = self._require()

@@ -59,7 +59,7 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
     <article className={`approval ${compact ? "approval--compact" : ""}`} aria-label={`Approval needed: ${approval.description}`}>
       <div className="approval__head">
         <ShieldAlert size={18} aria-hidden="true" className="approval__icon" />
-        <Status tone={riskTone}>{riskLabel}</Status>
+        <Status tone={riskTone}>{approval.strict && app.phone ? "High risk" : riskLabel}</Status>
         <span className="meta approval__expiry" aria-live="off">
           {left > 0 ? `Expires in ${left >= 60 ? `${Math.ceil(left / 60)} min` : `${left} s`}` : "Expiring"}
         </span>
@@ -75,7 +75,8 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
           {approval.scope && !approval.confined && (<><dt>A yes allows</dt><dd>{approval.scope}</dd></>)}
         </dl>
       )}
-      {approval.strict && (
+      {approval.strict && app.phone && <p className="approval__why">High-risk, so the yes is given on your Mac. You can say no from here.</p>}
+      {approval.strict && !app.phone && (
         <div className="field">
           <label htmlFor={inputId}>Type <strong>confirm</strong> to allow this high-risk action</label>
           <input id={inputId} value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off"
@@ -96,10 +97,12 @@ export function ApprovalCard({ approval, compact = false }: { approval: Approval
             {busy === "approve_task" ? "Allowing…" : "Allow for this task"}
           </Button>
         )}
-        <Button variant={approval.confined ? "secondary" : "primary"} onClick={() => void decide("approve")}
-          disabled={busy !== null || !strictReady} aria-describedby={approval.strict && !strictReady ? inputId : undefined}>
-          {busy === "approve" ? "Allowing…" : "Allow once"}
-        </Button>
+        {!(approval.strict && app.phone) && (
+          <Button variant={approval.confined ? "secondary" : "primary"} onClick={() => void decide("approve")}
+            disabled={busy !== null || !strictReady} aria-describedby={approval.strict && !strictReady ? inputId : undefined}>
+            {busy === "approve" ? "Allowing…" : "Allow once"}
+          </Button>
+        )}
         <Button variant="secondary" onClick={() => void decide("deny")} disabled={busy !== null}>
           {busy === "deny" ? "Declining…" : "Decline"}
         </Button>

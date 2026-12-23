@@ -1,0 +1,86 @@
+package local.xenio.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.provider.Settings;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.json.JSONObject;
+
+/** What XENIO tells you, as notifications with its X, and out loud when you want that. */
+final class Notes {
+    static final int BLUE = 0xff9fd0ff;
+
+    private Notes() { }
+
+    static void channels(Context c) {
+        NotificationManager all = c.getSystemService(NotificationManager.class);
+        NotificationChannel notes = new NotificationChannel("notes", "What XENIO tells you", NotificationManager.IMPORTANCE_HIGH);
+        notes.setSound(Settings.System.DEFAULT_NOTIFICATION_URI, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+        notes.setVibrationPattern(new long[]{0, 22, 90, 34});
+        notes.setLightColor(BLUE);
+        NotificationChannel calls = new NotificationChannel("calls", "When XENIO calls you", NotificationManager.IMPORTANCE_HIGH);
+        Uri ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        calls.setSound(ring, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
+        calls.setVibrationPattern(new long[]{0, 700, 500, 700, 1200});
+        calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        all.createNotificationChannels(Arrays.asList(notes, calls));
+    }
+
+    /** One that is here twice (the server and the Mac, or sent again) is shown once. */
+    private static synchronized boolean fresh(Context c, JSONObject note) {
+        String mark = note.optString("tag").equals("brief") ? "brief/" + LocalDate.now()  // the server and the Mac both could: one morning, one briefing
+                : note.optInt("n") + "/" + note.optString("tag") + "/" + (note.optString("title") + note.optString("body")).hashCode();
+        List<String> seen = new ArrayList<>(Arrays.asList(Keep.text(c, "seen").split("\n")));
+        if (seen.contains(mark)) return false;
+        seen.add(mark);
+        while (seen.size() > 40) seen.remove(0);
+        Keep.put(c, "seen", String.join("\n", seen));
+        return true;
+    }
+
+    static void arrived(Context c, JSONObject note) {
+        if (!fresh(c, note)) return;
+        channels(c);
+        Glance.soon(c);
+        if (note.optBoolean("call") && Keep.is(c, Keep.CALLS) && Calls.ring(c, note)) return;
+        show(c, note, false);
+        if (SpeakService.may(c, note.optString("tag").startsWith("rem-"))) SpeakService.say(c, words(note));
+    }
+
+    static String words(JSONObject note) { return Words.aloud(note.optString("say"), note.optString("title"), note.optString("body")); }
+
+    private static Bitmap face;
+
+    /** XENIO's own little ball of light, at the side of its notes. */
+    private static synchronized Bitmap face(Context c) { return face == null ? face = CallOrb.picture(192) : face; }
+
+    static void show(Context c, JSONObject note, boolean missed) { show(c, note, missed, false, ""); }
+
+    /** ``again``: it is there already and only changes, without a sound. ``how``: one line about what just happened to it. */
+    static void show(Context c, JSONObject note, boolean missed, boolean again, String how) {
+        String title = note.optString("title"), body = note.optString("body"), tag = note.optString("tag"), draft = note.optString("draft");
+        String whole = (how.isEmpty() ? "" : how + "\n\n") + body + (draft.isEmpty() ? "" : "\n\nMy answer:\n" + draft);
+        int id = tag.isEmpty() ? 1000 + note.optInt("n") : tag.hashCode();
+        Intent open = new Intent(c, MainActivity.class).setAction("open." + id).putExtra("place", note.optString("page")).putExtra("mac", note.optString("mac"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent hear = new Intent(c, SpeakService.class).setAction("say." + id).putExtra("text", words(note));
+        Intent talk = new Intent(c, MainActivity.class).setAction("talk." + id).putExtra("place", "talk").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Notification.Builder made = new Notification.Builder(c, "notes").setSmallIcon(R.drawable.x).setLargeIcon(face(c)).setColor(BLUE).setContentTitle(missed ? "Missed call: " + title : title).setContentText(how.isEmpty() ? body : how)
+                .setStyle(new Notification.BigTextStyle().bigText(whole)).setAutoCancel(true).setOnlyAlertOnce(again).setShowWhen(true).setCategory(missed ? Notification.CATEGORY_MISSED_CALL : Notification.CATEGORY_MESSAGE)
+                .setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        if (!Acts.on(c, made, note, id)) made.addAction(new Notification.Action.Builder(null, "Say it again", PendingIntent.getForegroundService(c, id, hear, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        made.addAction(new Notification.Action.Builder(null, "Talk to XENIO", PendingIntent.getActivity(c, id, talk, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        c.getSystemService(NotificationManager.class).notify(id, made.build());
+    }
+}

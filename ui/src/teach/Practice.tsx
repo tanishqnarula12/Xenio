@@ -11,10 +11,10 @@ import { ErrorNote, Loading } from "../components/ui";
 import { useApp } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
-import { highlight, LANGUAGE_NAMES, RUN_LINE, Thinking } from "./code";
+import { highlight, RUN_LINE, Thinking } from "./code";
 import { TeachSolve } from "./TeachSolve";
 import { Ring } from "../profile/CodingProfile";
-import { exampleCases, FILE_EXT, KIND_WORDS, PASTE_MAX, useDsaSession, type DsaSession } from "./Dsa";
+import { exampleCases, FILE_EXT, KIND_WORDS, PASTE_MAX, SolutionCode, useDsaSession, type DsaSession } from "./Dsa";
 import { ExplainBack } from "./ExplainBack";
 import { DayDetail, dayName } from "./DayDetail";
 import { DsaReports } from "./DsaReports";
@@ -188,7 +188,7 @@ function ProblemList({ initial = null }: { initial?: string | null }) {
           ] as const).map(([id, on, Icon, label, due]) => (
             <button key={id} type="button" role="tab" aria-selected={on} aria-label={due ? `${label}, ${due}` : label} title={label}
               className={`px-tool ${on ? "is-on" : ""}`} onClick={() => setTab(id)}>
-              <Icon size={15} aria-hidden="true" /><span className="px-tool__label">{label}</span>
+              <Icon size={15} aria-hidden="true" /><span className="px-tool__label">{label.split(" & ")[0]}{label.includes(" & ") && <span className="px-tool__rest"> & {label.split(" & ")[1]}</span>}</span>
               {due ? <span className="px-due tabular" aria-hidden="true">{data.due_resolves}</span> : null}
             </button>
           ))}
@@ -259,7 +259,7 @@ function ProblemList({ initial = null }: { initial?: string | null }) {
             <h2><Flame size={15} className={data.streak.current ? "px-hot" : ""} aria-hidden="true" /> {data.streak.current}-day streak</h2>
             <span className="meta tabular">best {data.streak.best}</span>
           </div>
-          <p className={`meta ${data.streak.at_risk ? "px-risk" : ""}`}>{data.streak.done_today ? "Today is done. See you tomorrow." : data.streak.at_risk ? "Solve one today to keep it alive." : `Today: ${data.streak.today} of ${data.streak.goal}`}</p>
+          <p className={`meta ${data.streak.at_risk ? "px-risk" : ""}`}>{data.streak.done_today ? "Today is done. See you tomorrow." : data.streak.at_risk ? "Solve one today to keep it alive. A re-solve counts too." : `Today: ${data.streak.today} of ${data.streak.goal}`}</p>
           {data.streak.recover && <StreakRescue recover={data.streak.recover} left={data.streak.lifelines?.left ?? 0} busy={busy}
             onRecover={() => change({ action: "dsa_recover_streak" })} />}
           {data.streak.lifelines && <Lifelines {...data.streak.lifelines} />}
@@ -444,34 +444,24 @@ function Solution({ s, walk }: { s: DsaSession; walk: () => void }) {
   );
 }
 
-/** The solution in the language you are writing: Python is the reference; another language is translated once and shown only after it passed
- *  every test of the problem, then kept. */
-function SolutionCode({ s }: { s: DsaSession }) {
-  const p = s.problem;
-  const lang = s.functionStyle && s.language !== "python" ? s.language : "python";
-  const code = lang === "python" ? p.solution : p.solutions?.[lang];
-  const name = LANGUAGE_NAMES[lang] ?? lang;
-  const asked = useRef("");
+const ERROR_STAYS_MS = 6000;
+
+/** What went wrong, for a moment (2026-12-22: "this stays on screen for so long"): it leaves by itself, or when closed; it waits while the
+ *  mouse is on it, to be read. */
+function PassingError({ message, close }: { message: string; close: () => void }) {
+  const [held, setHeld] = useState(false);
+  const leave = useRef(close);
+  leave.current = close;
   useEffect(() => {
-    const key = `${p.id}:${lang}`;
-    if (!code && lang !== "python" && asked.current !== key && s.busy === null) { asked.current = key; void s.solutionIn(lang); }
-  }, [p.id, lang, code, s]);
-  if (!code) {
-    return s.busy === "solution" ? (
-      <Thinking label={`Writing it in ${name} and running it against all ${p.tests.length} tests`} />
-    ) : (
-      <>
-        <p className="px-example__h">A correct solution · Python</p>
-        <pre className="px-solution"><code>{highlight(p.solution, "python")}</code></pre>
-        {lang !== "python" && <button type="button" className="btn btn--quiet btn--small" disabled={s.busy !== null} onClick={() => void s.solutionIn(lang)}>Show it in {name}</button>}
-      </>
-    );
-  }
+    if (held) return;
+    const t = setTimeout(() => leave.current(), ERROR_STAYS_MS);
+    return () => clearTimeout(t);
+  }, [held]);
   return (
-    <>
-      <p className="px-example__h">A correct solution · {name}{lang !== "python" ? ` · passed all ${p.tests.length} tests` : ""}</p>
-      <pre className="px-solution"><code>{highlight(code, lang)}</code></pre>
-    </>
+    <div className="px-toast" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
+      <ErrorNote message={message} />
+      <button type="button" className="px-icon" onClick={close} aria-label="Close this message"><X size={14} aria-hidden="true" /></button>
+    </div>
   );
 }
 
@@ -1213,7 +1203,7 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
           <section className="px-pane" aria-label="Console"><Console s={s} tab={tab} setTab={setTab} size={{ big: rows.value <= CONSOLE_BIG, toggle: () => rows.set(rows.value <= CONSOLE_BIG ? 64 : 34) }} /></section>
         </div>
       </div>
-      {(s.error || error) && <div className="px-toast"><ErrorNote message={(s.error || error)!} /></div>}
+      {(s.error || error) && <PassingError key={s.error || error} message={(s.error || error)!} close={() => { s.dismiss(); setError(null); }} />}
       {moving && <div className="px-writing" role="status"><div className="px-writing__card"><span className="px-spinner" aria-hidden="true" /><strong>{moving}</strong><p className="meta">Opening it. The first time usually takes under 30 seconds, up to a minute or two when the models are busy (the model writes it, then its tests are run); after that, at once.</p></div></div>}
       {asking && (
         <div className="scrim" onClick={() => setAsking(false)}>

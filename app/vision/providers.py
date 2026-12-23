@@ -72,7 +72,7 @@ class HermesVisionProvider(VisionProvider):
         """(provider, model) the request goes to."""
         if self.provider in ("main", ""):
             try:
-                from agent.auxiliary_client import _read_main_model, _read_main_provider
+                from agent.auxiliary_client import _read_main_model, _read_main_provider  # type: ignore[import-not-found]  # Hermes' own: there when XENIO runs inside it
             except ImportError as exc:
                 raise VisionError(f"Hermes' model access is not available here ({exc})") from None
             return str(_read_main_provider() or ""), self.model or str(_read_main_model() or "")
@@ -87,7 +87,7 @@ class HermesVisionProvider(VisionProvider):
 
     def analyze(self, image: CapturedImage, prompt: str, timeout: float = 90.0) -> VisionAnswer:
         try:
-            from agent.auxiliary_client import call_llm, extract_content_or_reasoning, resolve_vision_provider_client
+            from agent.auxiliary_client import call_llm, extract_content_or_reasoning, resolve_vision_provider_client  # type: ignore[import-not-found]
         except ImportError as exc:
             raise VisionError(f"Hermes' model access is not available here ({exc})") from None
         started = time.monotonic()

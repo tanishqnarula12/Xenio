@@ -2,9 +2,9 @@
 // anything happens in XENIO. When XENIO's talk engine runs (the Mac's own microphone and speaker, "Hey XENIO"), the
 // microphone button asks it to listen and XENIO speaks for itself; otherwise the page records and plays the audio.
 
-import { ApiError, type XenioApi } from "../api/client";
+import { ApiError, HttpApi, type XenioApi } from "../api/client";
 import type { XenioEvent } from "../api/types";
-import { Speaker, startRecording, unlockAudio, VoiceError, type Recording } from "../voice/audio";
+import { Speaker, startRecording, unlockAudio, VoiceError, type Mic, type Recording } from "../voice/audio";
 import { Store } from "./store";
 
 const SEND_RETRY_MS = 15_000;  // a message sent while XENIO restarts goes once it is back
@@ -23,6 +23,11 @@ export class AppController {
   private written = { at: 0, size: 0 }; // the newest words of an answer: the orb swells with them
   /** the floating orb's page: never plays audio itself (the main page or XENIO's engine does) */
   silent = false;
+  /** XENIO on your phone: it records and plays by itself, and says out loud only what was asked out loud here */
+  phone = false;
+  /** the phone's microphone, when "Hey XENIO" has it open already */
+  openMic: (() => Mic | null) | null = null;
+  set act(on: boolean) { if (this.api instanceof HttpApi) this.api.act = on; }
   private levelTimer: ReturnType<typeof setTimeout> | null = null;
   private levelAbort: AbortController | null = null;
 
@@ -41,7 +46,7 @@ export class AppController {
     } catch {
       /* defaults stay; the Settings page shows the error */
     }
-    if (!this.silent) void this.api.briefOp("opened").catch(() => undefined); // first open after 6 AM: XENIO reads the brief
+    if (!this.silent && !this.phone) void this.api.briefOp("opened").catch(() => undefined); // first open after 6 AM: XENIO reads the brief
   }
 
   dispose(): void {
@@ -139,7 +144,8 @@ export class AppController {
     return this.recording !== null;
   }
 
-  async toggleListening(): Promise<void> {
+  /** ``before``: "Hey XENIO" was said to the phone, with this sound. Then silence is no mistake worth a message. */
+  async toggleListening(before?: Float32Array[]): Promise<void> {
     if (this.recording) {
       this.recording.stop();
       return;
@@ -153,7 +159,9 @@ export class AppController {
     this.store.set({ voiceError: null });
     let recording: Recording;
     try {
-      recording = await this.recorder();
+      const mic = this.openMic?.() ?? undefined;
+      const small = this.phone ? { small: true } : {};
+      recording = await (before && mic ? this.recorder({ mic, before, noSpeechSeconds: 6, ...small }) : mic ? this.recorder({ mic, ...small }) : this.recorder(small));
     } catch (error) {
       this.voiceFailed(error);
       return;
@@ -164,7 +172,7 @@ export class AppController {
     try {
       wav = await recording.done;
     } catch (error) {
-      this.voiceFailed(error);
+      if (!before) this.voiceFailed(error);
     } finally {
       this.recording = null;
       this.setVoice({ listening: false });
@@ -174,7 +182,12 @@ export class AppController {
     try {
       const { text } = await this.api.transcribe(wav);
       if (!text) {
+        if (before) return;
         this.voiceFailed(new VoiceError("silent", "Nothing understandable was heard. Try again, or type it."));
+        return;
+      }
+      if (this.phone && this.store.get().assistant?.turn && /^(stop|cancel|abort)( it| that| xenio)?[.!]*$/i.test(text.trim())) {
+        await this.cancel(); // not a word of guidance: stop
         return;
       }
       await this.send(text, "voice");
@@ -211,6 +224,7 @@ export class AppController {
   }
 
   private syncLevelPolling(): void {
+    if (this.phone) return; // the Mac's microphone is not this one
     const phase = this.store.get().assistant?.voice;
     if (phase === "listening" || phase === "speaking") {
       if (!this.levelTimer && !this.levelAbort) this.pollLevel();
@@ -228,7 +242,7 @@ export class AppController {
         if (this.levelAbort !== abort) return;
         this.levelAbort = null;
         const phase = this.store.get().assistant?.voice;
-        if (phase === "listening" || phase === "speaking") this.levelTimer = setTimeout(() => this.pollLevel(), 100);
+        if (phase === "listening" || phase === "speaking") this.levelTimer = setTimeout(() => this.pollLevel(), this.silent ? 100 : 40);
         else this.engineLevelValue = 0;
       });
   }
@@ -244,7 +258,9 @@ export class AppController {
   // ---- XENIO's voice ------------------------------------------------------------------------------------------
 
   private async maybeSpeak(done: { turn: string; text: string; ok?: boolean }): Promise<void> {
-    if (this.quietTurns.delete(done.turn)) return; // typed in the quick chat: on screen only
+    if (this.phone) { // the Mac's own conversations are not read out here
+      if (!this.voiceTurns.has(done.turn)) return;
+    } else if (this.quietTurns.delete(done.turn)) return; // typed in the quick chat: on screen only
     if (this.engine || this.silent) return; // XENIO speaks through the Mac's speaker itself, sentence by sentence
     const wanted = this.voiceTurns.delete(done.turn) || this.store.get().settings?.speak_replies === true;
     const voiceReady = this.store.get().snapshot?.voice.tts;

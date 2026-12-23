@@ -375,3 +375,25 @@ def test_hands_mode_never_speaks_not_even_a_question():
     engine.tts = type("T", (), {"synthesize": lambda self, t: said.append(t)})()
     engine.hands = True
     assert asyncio.run(engine.speak("Which two things should I put in split mode?")) is True and said == []
+
+
+def test_a_phone_beside_the_mac_that_heard_it_first_keeps_the_call(stack):  # noqa: F811
+    class Hears(FakeWake):
+        def process(self, frame):
+            self.frames += 1
+            return "hey xenio"
+
+    wake = Hears()
+    engine = engine_for(stack, wake)
+    frame = np.zeros(1280, dtype=np.int16)
+    assert stack.ctl.woke("phone-1")
+    on_loop(stack, _feed(engine, frame))
+    assert wake.frames == 0 and not engine._wake_event.is_set()
+    stack.ctl._woke = ("phone-1", stack.ctl._woke[1] - 10)
+    on_loop(stack, _feed(engine, frame))
+    assert engine._wake_event.is_set() and stack.ctl._woke[0] == "mac"
+    assert not stack.ctl.woke("phone-1")  # and the other way round
+
+
+async def _feed(engine, frame):
+    engine.feed_frame(frame)

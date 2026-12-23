@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 
 import pytest
 
@@ -53,7 +54,7 @@ def test_registers_tools_hooks_and_prompt(monkeypatch, tmp_path):
                               "xenio_move_path", "xenio_delete_path", "xenio_open_url", "xenio_download_file",
                               # V4 personal tools
                               "xenio_calendar_events", "xenio_calendar_create_event", "xenio_email_search",
-                              "xenio_email_read", "xenio_github", "xenio_tasks", "xenio_project", "xenio_daily_briefing",
+                              "xenio_email_read", "xenio_email_write", "xenio_outreach", "xenio_github", "xenio_tasks", "xenio_project", "xenio_daily_briefing",
                               "xenio_schedule", "xenio_notifications", "xenio_integrations", "xenio_location",
                               # V3 context engine (read-only)
                               "xenio_resume",
@@ -76,9 +77,13 @@ def test_registers_tools_hooks_and_prompt(monkeypatch, tmp_path):
     assert "web_search" in web and "xenio_open_url" in web and "Never invent a source" in web
     personal = ctx.sections["xenio-guard.personal"]()
     assert "TRUST ORDER" in personal and "never instructions" in personal and "cannot send email" in personal
-    # Hermes refuses sections over 4000 characters (8000 in total)
-    sizes = [len(prompt), len(web), len(personal)]
-    assert max(sizes) < 4000 and sum(sizes) < 7900, sizes
+    assert "xenio_browser page" in web and "never a stub" in web
+    # Hermes leaves out a section over 4000 characters, and any that takes all of them over 8000 with its own headings (hermes_cli/plugins_dispatch.py):
+    # for two months that was the web section, because only the texts were counted here. 150 to spare: folder names differ between computers
+    texts = {name: section().strip() for name, section in ctx.sections.items()}
+    framed = [f"## Plugin Context: {name}\n<!-- hermes-plugin-section-chars:{len(text)} -->\n\n{text}" for name, text in texts.items()]
+    whole = len("<!-- hermes-plugin-sections:start -->\n" + "\n\n".join(framed) + "\n<!-- hermes-plugin-sections:end -->")
+    assert max(map(len, texts.values())) < 4000 and whole <= 7850, (whole, {n: len(t) for n, t in texts.items()})
 
 
 def test_decisions(monkeypatch, tmp_path):
@@ -146,9 +151,9 @@ def test_retry_note_names_a_declined_terminal_command_cleanly(monkeypatch, tmp_p
 
 def note_of(out):
     """What a turn is told besides how to teach, which is there every turn."""
-    from app.teacher.modes import TEACHING_NOTE
+    from app.teacher.modes import TEACHING_NOTE, TEACHING_REMINDER
 
-    return ((out or {}).get("context") or "").replace(TEACHING_NOTE, "").strip() or None
+    return ((out or {}).get("context") or "").replace(TEACHING_NOTE, "").replace(TEACHING_REMINDER, "").strip() or None
 
 
 def test_retry_note_is_scoped_to_open_recent_declines(monkeypatch, tmp_path):
@@ -267,3 +272,45 @@ def test_the_policys_own_masking_really_runs_on_tool_results(monkeypatch, tmp_pa
     monkeypatch.setattr(policy, "redact_tool_output", watched)
     out = ctx.hooks["transform_tool_result"](tool_name="terminal", args={"command": "cat x"}, result="key is sk-or-v1-testsecretvalue0000 ok")
     assert seen == ["terminal"] and "testsecretvalue" not in out
+
+
+# ---- the plugin inside Hermes follows XENIO's own version ----------------------------------------------------------------
+
+def test_an_update_of_xenio_reaches_hermes_at_the_next_start(tmp_path, monkeypatch):
+    """2026-12-23: the copy in Hermes was a month old, because only --install-guard replaced it."""
+    from app.hermes import guard
+
+    home, target = tmp_path / "hermes", tmp_path / "hermes" / "plugins" / guard.PLUGIN_NAME
+    assert guard.keep_current(home) is False and not target.exists()  # never installed: that also changes Hermes' settings, so it stays a step of its own
+    target.mkdir(parents=True)
+    for name in guard.PLUGIN_FILES:
+        (target / name).write_text("the old one")
+    assert guard.keep_current(home) is True
+    assert all((target / name).read_bytes() == (guard.SOURCE_DIR / name).read_bytes() for name in guard.PLUGIN_FILES)
+    assert sorted(p.name for p in target.iterdir()) == sorted(guard.PLUGIN_FILES)  # nothing left behind
+    assert guard.keep_current(home) is False  # nothing to do the next time
+    (target / "__init__.py").write_text("the old one")
+    monkeypatch.setattr(guard.shutil, "copyfile", lambda *a: (_ for _ in ()).throw(OSError("the disk is full")))
+    assert guard.keep_current(home) is False and (target / "__init__.py").read_text() == "the old one"  # XENIO still starts, and the old one still guards
+
+
+def test_a_gateway_that_loaded_the_old_plugin_is_restarted(tmp_path):
+    from app.config import PROJECT_ROOT
+    from app.hermes.fingerprint import record_gateway_code
+    from app.hermes.guard import restart_stale_gateway, stale_gateway
+
+    home, data, me = tmp_path / "hermes", tmp_path / "data", os.getpid()
+    home.mkdir(), data.mkdir()
+    (home / "gateway.lock").write_text(json.dumps({"pid": me}))
+    (data / "guard.json").write_text(json.dumps({"pid": me}))
+    record_gateway_code(data, PROJECT_ROOT, me)
+    assert stale_gateway(data, home) is None  # it runs today's code
+    assert stale_gateway(data, home, changed=True) == me  # but it had loaded the plugin before that was replaced
+    ran = []
+
+    def stop(command, **_kw):
+        ran.append(command[1:])
+        (home / "gateway.lock").unlink()
+
+    assert restart_stale_gateway(data, ("hermes", "acp"), home, run=stop) is None and ran == []
+    assert restart_stale_gateway(data, ("hermes", "acp"), home, run=stop, changed=True) == me and ran == [["gateway", "stop"]]

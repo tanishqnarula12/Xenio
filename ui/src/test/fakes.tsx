@@ -1,3 +1,4 @@
+import type { Agreed, DayCount, Digest, Letter, MailOp, MailState, Need } from "../mail/types";
 import { render } from "@testing-library/react";
 import { vi } from "vitest";
 import { App } from "../App";
@@ -42,6 +43,26 @@ export const agent = (patch: Partial<Agent> = {}): Agent => ({
   model: "Hermes main model", state: "idle", current: [], blocked: [], ...patch,
 });
 
+export const letter = (patch: Partial<Letter> = {}): Letter => ({
+  id: "L1", kind: "reply", state: "waiting", to_address: "asha@example.org", subject: "Re: Lab", body: "Yes, that works.\nSam", origin: "xenio", why: "it needs a real answer from you", send_at: null,
+  made: 1000, changed: 1000, sent: null, error: "", from: { sender: "Asha", summary: "Asks if Friday is fine.", importance: "normal", at: 900 }, steps: [{ at: 1000, what: "written by XENIO" }],
+  attach: "", prospect: "", thread: "", ...patch,
+});
+export const mailState = (patch: Partial<MailState> = {}): MailState => ({
+  version: "1", on: false, account: "sam@example.com", can_read: true, can_send: true, problem: "", looked: null, now: 1000, waiting: [], done: [], mail: [], where: "mac", cloud: null, allowing: false,
+  settings: { on: false, alone: true, hold_minutes: 3, name: "Sam", instructions: "", rules: [], quiet_from: "23:00", quiet_to: "07:00", tz: "", budget: 150, calendar: true },
+  me: { about: "", links: { site: "", github: "", linkedin: "" }, resume: "", read: null, reads_pdf: true }, spent: 0,
+  server: { linked: false, address: "", busy: false, step: "", link: "", error: "", problem: "", phone_on: true, update: false, heard: null }, ...patch,
+});
+
+export const need = (patch: Partial<Need> = {}): Need => ({ rank: 2, kind: "letter", title: "Acme is interested", text: "They ask when you can talk. My answer waits for your yes.", id: "L1", do: "letter", letter: "", thread: "t1", link: "", ...patch });
+export const agreed = (patch: Partial<Agreed> = {}): Agreed => ({
+  id: "d1", prospect: "P1", who: "Acme", person: "Priya", role: "Backend intern", what: "Interview", about: "", start: Date.UTC(2027, 0, 4, 5, 30) / 1000, minutes: 45, whole: false, place: "https://meet.google.com/abc-defg-hij", state: "fixed",
+  link: "https://www.google.com/calendar/event?eid=1", why: "", thread: "t1", title: "Interview with Acme", when: "Monday at 11 AM", kept: true, over: false, ...patch,
+});
+export const counts = (patch: Partial<DayCount> = {}): DayCount => ({ sent: 0, first: 0, follow: 0, alone: 0, yours: 0, answered: 0, interested: 0, read: 0, important: 0, ...patch });
+export const digest = (patch: Partial<Digest> = {}): Digest => ({ needs: [], n: 0, say: "", did: "", next: "", matters: [], coming: [], today: counts(), yesterday: counts(), ...patch });
+
 /** A XENIO that answers from fixtures; every method is a spy. emit() pushes an event down the live stream. */
 export class FakeApi implements XenioApi {
   readonly demo = false;
@@ -55,6 +76,11 @@ export class FakeApi implements XenioApi {
   foundryDo = vi.fn(async (_c: string, _b?: Record<string, unknown>): Promise<Record<string, unknown>> => ({ id: "w1" }));
   async foundryPicture(): Promise<ArrayBuffer> { return new ArrayBuffer(0); }
   async foundryFile(): Promise<ArrayBuffer> { return new ArrayBuffer(0); }
+  post: MailState = mailState();
+  mail = vi.fn(async (_s?: AbortSignal): Promise<MailState> => this.post);
+  mailOp = vi.fn(async (_op: MailOp, _extra?: Record<string, unknown>): Promise<MailState> => this.post);
+  cloud = vi.fn(async (_op: "begin" | "update" | "leave", _extra?: { line?: string; anyway?: boolean }): Promise<MailState> => this.post);
+  cloudScript = vi.fn(async () => ({ script: "bash" }));
   chat = vi.fn(async (_text: string, _via: "text" | "voice", _quiet?: boolean) => ({ turn: "t1" }));
   cancel = vi.fn(async () => ({ cancelled: true }));
   phantomAnswer = vi.fn(async (_id: string, go: boolean) => ({ ok: true, go }));
@@ -169,6 +195,9 @@ export class FakeApi implements XenioApi {
   overlayStatus = vi.fn(async (_status: Record<string, string | boolean | number>) => ({ ok: true }));
   overlayMetric = vi.fn(async (_name: string, _ms: number) => ({ ok: true }));
   voiceListen = vi.fn(async () => ({ listening: true }));
+  async remote(): Promise<import("../api/types").RemoteStatus> {
+    return { on: false, awake: false, screen: false, state: "off", link: null, address: null, why: null, adding: 0, asking: [], devices: [] };
+  }
   backup = vi.fn(async (_op: string, _extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus> => ({ drive: true, account: "owner@example.com",
     drive_problem: "", passphrase: false, daily: true, running: false, connecting: false, last_ok: "", last_name: "", last_size: 0, last_error: "",
     last_try: "", keep: 14, backups: [] }));

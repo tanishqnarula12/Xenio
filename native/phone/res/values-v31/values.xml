@@ -1,0 +1,14 @@
+<resources>
+    <color name="w_card">@android:color/system_neutral1_900</color>
+    <color name="w_ink">@android:color/system_neutral1_50</color>
+    <color name="w_dim">@android:color/system_neutral2_300</color>
+    <color name="w_off">@android:color/system_neutral1_800</color>
+    <style name="Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dark</item>
+        <item name="android:statusBarColor">@color/dark</item>
+        <item name="android:navigationBarColor">@color/dark</item>
+        <item name="android:colorAccent">#9fd0ff</item>
+        <item name="android:windowSplashScreenBackground">@color/dark</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/x_large</item>
+    </style>
+</resources>

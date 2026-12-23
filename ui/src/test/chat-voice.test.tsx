@@ -9,15 +9,15 @@ afterEach(() => vi.unstubAllGlobals());
 describe("chat", () => {
   it("sends typed text, and Enter sends while Shift+Enter starts a new line", async () => {
     const api = new FakeApi();
-    await renderApp(api);
+    await renderApp(api, "chat");
     const box = await screen.findByLabelText("Message XENIO");
     await userEvent.type(box, "Open Spotify{Shift>}{Enter}{/Shift}please{Enter}");
-    await waitFor(() => expect(api.chat).toHaveBeenCalledWith("Open Spotify\nplease", "text", false));
+    await waitFor(() => expect(api.chat).toHaveBeenCalledWith("Open Spotify\nplease", "text", true));
   });
 
   it("never sends an empty message", async () => {
     const api = new FakeApi();
-    await renderApp(api);
+    await renderApp(api, "chat");
     const send = await screen.findByRole("button", { name: "Send" });
     expect(send).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Message XENIO"), "   {Enter}");
@@ -26,7 +26,7 @@ describe("chat", () => {
 
   it("shows the streamed answer and what XENIO really did", async () => {
     const api = new FakeApi();
-    await renderApp(api);
+    await renderApp(api, "chat");
     act(() => {
       api.emit("chat.user", { id: "t1-u", turn: "t1", role: "user", text: "make a folder", at: "" });
       api.emit("chat.chunk", { turn: "t1", text: "Creating it" });
@@ -49,7 +49,7 @@ describe("chat", () => {
   it("explains a refusal from XENIO instead of failing silently", async () => {
     const api = new FakeApi();
     api.chat.mockRejectedValueOnce(new ApiError("XENIO is still answering: stop it or wait for the answer", 409));
-    await renderApp(api);
+    await renderApp(api, "chat");
     await userEvent.type(await screen.findByLabelText("Message XENIO"), "hello{Enter}");
     expect(await screen.findByText(/still answering/)).toBeInTheDocument();
   });
@@ -64,7 +64,7 @@ describe("chat", () => {
 });
 
 describe("voice", () => {
-  it("keeps typing usable when the microphone is blocked", async () => {
+  it("says the microphone is blocked, with the chat one click away, when the microphone is blocked", async () => {
     const api = new FakeApi();
     vi.stubGlobal("AudioContext", class { state = "running"; resume = vi.fn(); });
     Object.defineProperty(navigator, "mediaDevices", { configurable: true,
@@ -72,8 +72,7 @@ describe("voice", () => {
     await renderApp(api);
     await userEvent.click(await screen.findByRole("button", { name: "Speak to XENIO" }));
     expect(await screen.findByText(/Microphone access is blocked/)).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText("Message XENIO"), "type instead{Enter}");
-    await waitFor(() => expect(api.chat).toHaveBeenCalledWith("type instead", "text", false));
+    expect(screen.getByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "#/chat");
   });
 
   it("says when there is no microphone", async () => {
@@ -91,7 +90,7 @@ describe("voice", () => {
     api.snap = snapshot({ voice: { stt: false, tts: false } });
     await renderApp(api);
     expect(await screen.findByRole("button", { name: "Voice input is not set up" })).toBeDisabled();
-    expect(screen.getByLabelText("Message XENIO")).toBeEnabled();
+    expect(screen.getByRole("link", { name: "chat" })).toHaveAttribute("href", "#/chat"); // typing always works
   });
 
   it("keeps the answer as text when XENIO's voice fails", async () => {

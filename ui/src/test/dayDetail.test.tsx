@@ -40,6 +40,13 @@ describe("a day on the heat map", () => {
     expect(screen.getByText("First solve")).toBeInTheDocument();
   });
 
+  it("shows an old problem solved again as done, not as unfinished", async () => {
+    mount({ ...DAY, solved: [], xp: 0, minutes: 32, submissions: 2, again: [{ id: 2, title: "Valid Anagram", level: "Easy", concept: "Counting" }] });
+    expect(await screen.findByText("1 solved again · 32 min · 2 submissions")).toBeInTheDocument();
+    expect(screen.getByText("Solved again")).toBeInTheDocument();
+    expect(screen.getByText("Counting · counts for your streak")).toBeInTheDocument();
+  });
+
   it("says so when nothing was done", async () => {
     mount({ ...DAY, empty: true, solved: [], worked: [], lessons: [], drills: [], awards: [], minutes: 0, xp: 0, submissions: 0 });
     expect(await screen.findByText("Nothing recorded on this day.")).toBeInTheDocument();

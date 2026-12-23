@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 
 import httpx
 import numpy as np
@@ -48,6 +49,42 @@ async def test_stt_success_sends_multipart_and_auth(make_settings):
     assert 'name="model"' in body and "whisper-large-v3-turbo" in body
     assert 'name="file"; filename="audio.wav"' in body
     await stt.aclose()
+
+
+def speech(seconds):
+    """Something with sound in it, as long as asked."""
+    t = np.arange(int(16000 * seconds)) / 16000
+    return encode_wav((np.sin(2 * np.pi * 220 * t) * 8000 * (np.sin(2 * np.pi * 3 * t) > 0)).astype(np.int16), 16000)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the encoder is part of macOS")
+async def test_longer_speech_is_sent_compressed(make_settings):
+    t, calls = transport(lambda req, n: httpx.Response(200, json={"text": "ok"}))
+    stt = OpenAICompatibleSTT(make_settings().stt, transport=t)
+    wav = speech(6)
+    await stt.transcribe(wav)
+    assert 'filename="audio.m4a"' in calls[0].content.decode("latin-1") and len(calls[0].content) < len(wav) / 5
+    await stt.transcribe(speech(0.5))  # a word: one small upload anyway
+    assert 'filename="audio.wav"' in calls[1].content.decode("latin-1")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the encoder is part of macOS")
+async def test_a_provider_that_wants_wav_gets_it_and_is_remembered(make_settings):
+    def answer(req, n):
+        return httpx.Response(415, json={"error": "unsupported"}) if b"audio.m4a" in req.content else httpx.Response(200, json={"text": "ok"})
+
+    t, calls = transport(answer)
+    stt = OpenAICompatibleSTT(make_settings().stt, transport=t)
+    assert await stt.transcribe(speech(3)) == "ok" and len(calls) == 2
+    assert await stt.transcribe(speech(3)) == "ok" and len(calls) == 3
+
+
+def test_what_cannot_be_compressed_goes_as_it_is(monkeypatch):
+    from app.voice import stt as module
+
+    assert module.smaller(b"OggS" + bytes(90_000)) is None and module.smaller(b"RIFF" + bytes(90_000)) is None  # not a WAV, a broken one
+    monkeypatch.setattr(module, "_ENCODER", "/nowhere/afconvert")
+    assert module.smaller(speech(3)) is None
 
 
 async def test_stt_sends_vocabulary_prompt(make_settings):

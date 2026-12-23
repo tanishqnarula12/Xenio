@@ -97,11 +97,11 @@ describe("the orb on the page, from real events", () => {
     const orb = () => screen.getByRole("heading", { level: 1 }).textContent;
     await waitFor(() => expect(orb()).toBe("Ready"));
     for (const [over, words] of [
-      [{ state: "PROCESSING", turn: "t1" }, "Working on it"], [{ state: "SEARCHING", turn: "t1", tool: "web_search" }, "Looking it up"], [{ state: "THINKING", turn: "t1" }, "Thinking"],
-      [{ state: "EXECUTING", turn: "t1", tool: "xenio_gui" }, "Acting"], [{ state: "COMPLETED" }, "Done"], [{ state: "IDLE" }, "Ready"],
+      [{ state: "PROCESSING", turn: "t1" }, "Working on it"], [{ state: "SEARCHING", turn: "t1", tool: "web_search" }, "Searching the web"], [{ state: "THINKING", turn: "t1" }, "Thinking"],
+      [{ state: "EXECUTING", turn: "t1", tool: "xenio_gui" }, "Using the keyboard and mouse"], [{ state: "COMPLETED" }, "Done"], [{ state: "IDLE" }, "Ready"],
     ] as const) {
       act(() => state(api, over));
-      expect(orb()).toBe(words);
+      await waitFor(() => expect(orb()).toBe(words), { timeout: 2000 }); // work stays for a moment, so it can be seen
     }
   });
 

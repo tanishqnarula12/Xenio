@@ -310,6 +310,33 @@ def parse_ui_command(text: str) -> dict | None:
     return None
 
 
+# "Play the video now!" with YouTube open searched Spotify for a song called "the video now" and played it (2026-12-22). A video, "this",
+# "it" or "the first one" is something on the screen, never a song's name.
+_VID = r"(?:videos?|reels?|shorts?|clips?|movie|film|episode|trailer|tutorial|lecture|vlog|वीडियो)"
+_NTH = r"(?:first|second|third|fourth|fifth|sixth|last|top|bottom|next|previous|other|same|current|1st|2nd|3rd|[4-9]th)"
+_LEAD = r"^(?:(?:now|ok|okay|please|just|then|and|bro|yes|no|can you|could you|will you|i want you to)[\s,]+)*"
+_THERE = (r"(?:(?:on|in|from|at)\s+(?:the|my|this|that|your)\s+(?:\w+\s+)?(?:screen|page|tab|window|browser|list|results?|mac|laptop|computer)|on\s+screen|"
+          r"(?:on|in)\s+(?:safari|chrome|the\s+browser|youtube|instagram|netflix)|here|there|in\s+front(?:\s+of\s+(?:me|you))?|"
+          r"(?:that(?:'s|\s+is)|which\s+is|that\s+i(?:\s+have|'ve)?|i(?:\s+have|'ve)?)\s+(?:\w+\s+)?(?:open(?:ed)?|showing|visible|on\s+(?:the|my)\s+screen))")
+_TAIL = rf"(?:[\s,]+(?:{_THERE}|right\s+now|now|please|for\s+me|bro|again|then|na|yaar))*$"
+_SCREEN_MEDIA = [re.compile(p, re.IGNORECASE) for p in (
+    rf"{_LEAD}(?:play|start|resume|continue|unpause|replay|watch|put\s+on|run)\s+(?:(?:the|this|that|a|any|my)\s+)?(?:{_NTH}\s+)?(?:youtube\s+)?{_VID}{_TAIL}",
+    rf"{_LEAD}(?:play|unpause|replay|watch)\s+(?:this|that|it|(?:the|this|that)\s+(?:{_NTH}\s+)?(?:one|result)|(?:this|that)\s+(?:song|track|music)){_TAIL}",
+    rf"{_LEAD}play\s+.+\s+(?:on|from)\s+(?:the|my|this)\s+(?:screen|page|tab|window){_TAIL}",
+    rf"{_LEAD}(?:play\s+|skip\s+to\s+|go\s+to\s+)?(?:the\s+)?(?:next|previous)\s+{_VID}{_TAIL}",
+    rf"{_LEAD}(?:(?:ye|yeh|wo|woh|is|iss|us|uss|ये|यह|इस)\s+)?(?:(?:wala|wali|pehla|pehli|pahla|dusra|doosra|agla|agli|पहला|दूसरा|अगला)\s+)*{_VID}(?:\s+(?:ko|को))?\s+"
+    rf"(?:chalao|chala\s+do|chala\s+de|chalu\s+kar(?:o|\s+do)|play\s+kar(?:o|\s+do|\s+de)|start\s+kar(?:o|\s+do)|lagao|laga\s+do|चलाओ|चला\s+दो|प्ले\s+करो){_TAIL}")]
+
+
+def plays_on_screen(text: str) -> bool:
+    """Whether a request (or one part of it: "search lofi and play the first one") asks to play something that is on the screen."""
+    body = _NAME_PREFIX.sub("", (text or "").strip())
+    if re.search(r"\b(?:spotify|apple music)\b", body, re.IGNORECASE):
+        return False
+    parts = [p.strip(" .!?,;:।") for p in (body, *_SPLIT.split(body))]
+    return any(pattern.match(part) for part in parts if part for pattern in _SCREEN_MEDIA)
+
+
 def parse_command(text: str) -> tuple[list[Intent], bool]:
     """Language-independent intents of a request, in order, and whether EVERY clause was understood (the fast path
     acts only on fully understood requests; anything else goes to Hermes, which understands the rest)."""

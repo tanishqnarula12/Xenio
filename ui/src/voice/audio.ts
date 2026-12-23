@@ -2,6 +2,8 @@
 // TTS). No speech service or key is touched from the browser. Levels come from real audio through Web Audio
 // analysers; they feed the orb and nothing else.
 
+import { toWebm } from "./opus";
+
 export type VoiceErrorKind = "denied" | "missing" | "unsupported" | "silent" | "failed";
 
 export class VoiceError extends Error {
@@ -27,6 +29,12 @@ export async function unlockAudio(): Promise<AudioContext | null> {
   return shared;
 }
 
+/** Nobody talks now. A context that runs holds the speaker open, though it is silent: a phone then takes that for music. */
+export function restAudio(): void { if (shared?.state === "running") void shared.suspend().catch(() => undefined); }
+
+/** Sound is running; false until the first touch, where the browser wants one. */
+export const audioReady = (): boolean => shared?.state === "running";
+
 function rms(analyser: AnalyserNode, buffer: Float32Array<ArrayBuffer>): number {
   analyser.getFloatTimeDomainData(buffer);
   let sum = 0;
@@ -34,7 +42,8 @@ function rms(analyser: AnalyserNode, buffer: Float32Array<ArrayBuffer>): number 
   return Math.min(1, Math.sqrt(sum / buffer.length) * 9);
 }
 
-export function encodeWav(chunks: Float32Array[], inputRate: number): Blob {
+/** 16 kHz, 16 bits: what XENIO's ears and speech recognition take. */
+export function toPcm(chunks: Float32Array[], inputRate: number): Int16Array<ArrayBuffer> {
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const ratio = inputRate / TARGET_RATE;
   const length = Math.floor(total / ratio);
@@ -49,6 +58,11 @@ export function encodeWav(chunks: Float32Array[], inputRate: number): Blob {
     const v = Math.max(-1, Math.min(1, acc / Math.max(1, end - start)));
     pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
   }
+  return pcm;
+}
+
+export function encodeWav(chunks: Float32Array[], inputRate: number): Blob {
+  const pcm = toPcm(chunks, inputRate);
   const header = new DataView(new ArrayBuffer(44));
   const text = (o: number, s: string) => { for (let i = 0; i < s.length; i++) header.setUint8(o + i, s.charCodeAt(i)); };
   text(0, "RIFF"); header.setUint32(4, 36 + pcm.byteLength, true); text(8, "WAVE"); text(12, "fmt ");
@@ -65,7 +79,7 @@ export interface Recording {
   stop: () => void;
   /** stop now and throw it away */
   cancel: () => void;
-  /** the WAV, or null when cancelled */
+  /** the sound as a file (its type says which kind), or null when cancelled */
   done: Promise<Blob | null>;
 }
 
@@ -73,10 +87,25 @@ export interface RecordOptions {
   maxSeconds?: number;
   silenceSeconds?: number; // after speech, this much quiet ends the recording
   noSpeechSeconds?: number; // nothing heard at all: give up
+  /** ten times smaller where the browser can (WebM), for a phone whose words travel over its own connection; else a WAV */
+  small?: boolean;
+  /** a microphone that is open already ("Hey XENIO" is listening): used, and left open */
+  mic?: Mic;
+  /** what was just said, up to and with "Hey XENIO": kept at the front, so a request in the same breath loses nothing */
+  before?: Float32Array[];
 }
 
-export async function startRecording(options: RecordOptions = {}): Promise<Recording> {
-  const { maxSeconds = 30, silenceSeconds = 1.3, noSpeechSeconds = 8 } = options;
+/** An open microphone. One listener at a time gets its sound. */
+export interface Mic {
+  readonly rate: number;
+  level: () => number;
+  hear: (listener: ((samples: Float32Array) => void) | null) => void;
+  /** still giving sound: the phone can take a microphone away (a call, another app) */
+  live: () => boolean;
+  close: () => void;
+}
+
+export async function openMic(processing: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: true }): Promise<Mic> {
   if (!navigator.mediaDevices?.getUserMedia) {
     throw new VoiceError("unsupported", "This browser cannot use a microphone here. Type your request instead.");
   }
@@ -84,7 +113,7 @@ export async function startRecording(options: RecordOptions = {}): Promise<Recor
   if (!context) throw new VoiceError("unsupported", "This browser has no audio support. Type your request instead.");
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { ...processing, channelCount: 1 } });
   } catch (error) {
     const name = error instanceof DOMException ? error.name : "";
     if (name === "NotAllowedError" || name === "SecurityError") {
@@ -107,11 +136,33 @@ export async function startRecording(options: RecordOptions = {}): Promise<Recor
   source.connect(analyser);
   source.connect(processor);
   processor.connect(mute).connect(context.destination);
+  let closed = false;
+  return {
+    rate: context.sampleRate,
+    level: () => (closed ? 0 : rms(analyser, levelBuffer)),
+    hear: (listener) => { processor.onaudioprocess = listener ? (e) => listener(new Float32Array(e.inputBuffer.getChannelData(0))) : null; },
+    live: () => !closed && context.state === "running" && stream.getAudioTracks().every((t) => t.readyState === "live" && !t.muted),
+    close: () => {
+      if (closed) return;
+      closed = true;
+      processor.onaudioprocess = null;
+      source.disconnect();
+      processor.disconnect();
+      mute.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+    },
+  };
+}
 
-  const chunks: Float32Array[] = [];
+export async function startRecording(options: RecordOptions = {}): Promise<Recording> {
+  const { maxSeconds = 30, silenceSeconds = 1.3, noSpeechSeconds = 8, before = [], small = false } = options;
+  const mic = options.mic ?? await openMic();
+  const chunks: Float32Array[] = [...before];
   let finished = false;
   let heardAt = 0;
   let quietSince = 0;
+  let loudFor = 0; // after "Hey XENIO", the last of its own sound is not yet your request
+  let floor = 1, peak = 0; // the room's own noise, and your voice over it: a phone in a street is never as quiet as a desk
   const started = performance.now();
   let resolve!: (blob: Blob | null) => void;
   let reject!: (error: VoiceError) => void;
@@ -120,27 +171,50 @@ export async function startRecording(options: RecordOptions = {}): Promise<Recor
   const finish = (keep: boolean, reason?: VoiceError) => {
     if (finished) return;
     finished = true;
-    processor.onaudioprocess = null;
-    source.disconnect();
-    processor.disconnect();
-    mute.disconnect();
-    stream.getTracks().forEach((t) => t.stop());
+    mic.hear(null);
+    if (!options.mic) mic.close();
     if (reason) reject(reason);
-    else resolve(keep && chunks.length ? encodeWav(chunks, context.sampleRate) : null);
+    else if (!keep || !chunks.length) resolve(null);
+    else if (!small) resolve(encodeWav(chunks, mic.rate));
+    else void toWebm(toPcm(chunks, mic.rate)).then((file) => resolve(file ?? encodeWav(chunks, mic.rate)));
   };
 
-  processor.onaudioprocess = (e) => {
-    chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  mic.hear((samples) => {
+    chunks.push(samples);
     const now = performance.now();
-    const loud = rms(analyser, levelBuffer) > 0.05;
-    if (loud) { heardAt ||= now; quietSince = 0; } else if (heardAt) { quietSince ||= now; }
+    const level = mic.level();
+    floor = Math.min(level, floor * 1.02 + 0.0004);
+    peak = Math.max(level, peak * 0.985);
+    const loud = level > Math.max(0.05, Math.min(0.3, floor * 2.2), heardAt ? peak * 0.2 : 0);
+    if (loud) {
+      loudFor += samples.length / mic.rate;
+      if (!before.length || loudFor > 0.25) heardAt ||= now;
+      quietSince = 0;
+    } else if (heardAt) { quietSince ||= now; }
     if (heardAt && quietSince && now - quietSince > silenceSeconds * 1000) finish(true);
     else if (!heardAt && now - started > noSpeechSeconds * 1000) {
       finish(false, new VoiceError("silent", "Nothing was heard. Check the microphone, or type your request."));
     } else if (now - started > maxSeconds * 1000) finish(true);
-  };
+  });
 
-  return { level: () => (finished ? 0 : rms(analyser, levelBuffer)), stop: () => finish(true), cancel: () => finish(false), done };
+  return { level: () => (finished ? 0 : mic.level()), stop: () => finish(true), cancel: () => finish(false), done };
+}
+
+/** Two soft notes: "I heard you", for when you are not looking. */
+export function ping(): void {
+  const context = shared;
+  if (!context || context.state !== "running") return;
+  const t = context.currentTime;
+  [[784, 0], [1175, 0.07]].forEach(([pitch, wait]) => {
+    const tone = context.createOscillator(), gain = context.createGain(), at = t + wait!;
+    tone.frequency.value = pitch!;
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.12, at + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0008, at + 0.17);
+    tone.connect(gain).connect(context.destination);
+    tone.start(at);
+    tone.stop(at + 0.18);
+  });
 }
 
 /** Speech playback: SPEAKING is reported only between the audio really starting and really ending. */

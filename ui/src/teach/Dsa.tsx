@@ -8,7 +8,7 @@ import { RichText } from "../components/RichText";
 import { ErrorNote } from "../components/ui";
 import { useApp, useOptionalApp } from "../state/context";
 import { href } from "../state/router";
-import { editKey, highlight, LANGUAGE_NAMES, RUN_LINE, TerminalBar } from "./code";
+import { editKey, highlight, LANGUAGE_NAMES, RUN_LINE, TerminalBar, Thinking } from "./code";
 import { ExplainBack } from "./ExplainBack";
 
 export const KIND_WORDS: Record<DsaProblem["kind"], string> = { daily: "Today's problem", review: "Today's problem · review", extra: "Extra problem", test: "Weekly test" };
@@ -36,7 +36,7 @@ export function useDsaSession(first: DsaProblem, compact = false) {
   const [input, setInput] = useState(first.examples[0]?.input ?? "");
   const [run, setRun] = useState<CodeRun | null>(null);
   const [checked, setChecked] = useState<DsaSubmitResult | null>(null);
-  const [busy, setBusy] = useState<"run" | "submit" | "hint" | "reveal" | "upgrade" | "ask" | "solution" | "fix" | "format" | "complexity" | null>(null);
+  const [busy, setBusy] = useState<"run" | "submit" | "hint" | "reveal" | "upgrade" | "ask" | "fix" | "format" | "complexity" | null>(null);
   const [analysis, setAnalysis] = useState<DsaComplexity | null>(null);  // your code's complexity, for the code it was asked about
   const [analyzing, setAnalyzing] = useState(false);  // the automatic analysis after an accepted submission (Run and Submit stay free)
   const [undo, setUndo] = useState<string | null>(null);  // the code before XENIO's last fix, until it is undone or edited further
@@ -45,6 +45,8 @@ export function useDsaSession(first: DsaProblem, compact = false) {
   const [chat, setChat] = useState<DsaChatMessage[]>(first.chat ?? []);
   const [askedHint, setAskedHint] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [translating, setTranslating] = useState("");    // the language the solution is being written in
+  const [untranslated, setUntranslated] = useState("");  // why it could not be, shown with the solution (never a message left on the page)
   const [confirming, setConfirming] = useState(false);
   const [open, setOpen] = useState(!compact || first.status === "open");
   const touched = useRef(Boolean(first.code));
@@ -128,8 +130,15 @@ export function useDsaSession(first: DsaProblem, compact = false) {
   const analyze = () => act("complexity", () => api!.changeLearning({ action: "dsa_complexity", id: problem.id, code, language }) as unknown as Promise<DsaComplexity>,
     (out) => { setAnalysis(out); setProblem(out.problem); setChat(out.problem.chat ?? []); });
   /** the solution in the language being written, once the problem is over (translated once, checked against every test, then kept) */
-  const solutionIn = (lang: string) => act("solution", () => api!.changeLearning({ action: "dsa_solution", id: problem.id, language: lang }) as unknown as Promise<{ problem: DsaProblem }>,
-    (out) => setProblem(out.problem));
+  const solutionIn = async (lang: string) => {
+    if (!api || translating) return;
+    setTranslating(lang); setUntranslated("");
+    const fetch = () => api.changeLearning({ action: "dsa_solution", id: problem.id, language: lang }) as unknown as Promise<{ problem: DsaProblem }>;
+    try {
+      const out = await fetch().catch(fetch);  // the models may be busy for a moment: once more before saying so
+      setProblem((p) => (p.id === out.problem.id ? { ...p, solutions: out.problem.solutions } : p));
+    } catch (e) { setUntranslated((e as Error).message); } finally { setTranslating(""); }
+  };
   /** Ask XENIO, like an AI assistant: while open it coaches (no solution, counts as a hint); once over it walks through everything */
   const ask = (text: string) => {
     const words = text.trim();
@@ -224,12 +233,49 @@ export function useDsaSession(first: DsaProblem, compact = false) {
   return {
     ready: Boolean(ctx), elapsed, problem, language, code, input, setInput, run, checked, busy, error, confirming, setConfirming, open, setOpen, lines, over,
     pasteNote, setPasteNote, explanation, setExplanation, explained, execute, submit, hint, reveal, explain, edit, onPaste, onDrop, switchTo, review, onKey, reset,
-    functionStyle, cases, setCases, judged, upgrade, chat, ask, askedHint, solutionIn, fixCode, undoFix, canUndo: undo !== null, formatCode, analyze, analysis, analyzing,
+    functionStyle, cases, setCases, judged, upgrade, chat, ask, askedHint, solutionIn, translating, untranslated, dismiss: () => setError(null), fixCode, undoFix, canUndo: undo !== null, formatCode, analyze, analysis, analyzing,
     adopt,
   };
 }
 
 export type DsaSession = ReturnType<typeof useDsaSession>;
+
+/** The solution in the language you are writing: Python is the reference; another language is translated once and shown only after it passed
+ *  every test of the problem, then kept. */
+export function SolutionCode({ s }: { s: DsaSession }) {
+  const p = s.problem;
+  const lang = s.functionStyle && s.language !== "python" ? s.language : "python";
+  const code = lang === "python" ? p.solution : p.solutions?.[lang];
+  const name = LANGUAGE_NAMES[lang] ?? lang;
+  const asked = useRef("");
+  const [python, setPython] = useState(false);  // the reference shown on purpose, never instead of the language being written
+  const { solutionIn, translating } = s;
+  useEffect(() => {
+    const key = `${p.id}:${lang}`;
+    if (!code && lang !== "python" && asked.current !== key && !translating) { asked.current = key; void solutionIn(lang); }
+  }, [p.id, lang, code, translating, solutionIn]);
+  if (!code) {
+    return (
+      <>
+        <p className="px-example__h">A correct solution · {name}</p>
+        {s.untranslated && !translating ? (
+          <div className="px-notyet">
+            <p>{s.untranslated.replace(/\.?$/, ".")}</p>
+            <button type="button" className="btn btn--primary btn--small" onClick={() => void solutionIn(lang)}><RotateCcw size={13} aria-hidden="true" /> Write it in {name}</button>
+            {!python && <button type="button" className="btn btn--quiet btn--small" onClick={() => setPython(true)}>Show the Python one meanwhile</button>}
+          </div>
+        ) : <Thinking label={`Writing it in ${name} and running it against all ${p.tests.length} tests`} />}
+        {python && <><p className="px-example__h">The same solution · Python</p><pre className="px-solution"><code>{highlight(p.solution, "python")}</code></pre></>}
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="px-example__h">A correct solution · {name}{lang !== "python" ? ` · passed all ${p.tests.length} tests` : ""}</p>
+      <pre className="px-solution"><code>{highlight(code, lang)}</code></pre>
+    </>
+  );
+}
 
 /** One problem: read it, write code, run it on your own input, submit against every test. */
 export function DsaWorkbench({ problem: first, compact = false }: { problem: DsaProblem; compact?: boolean }) {
@@ -346,7 +392,7 @@ export function DsaWorkbench({ problem: first, compact = false }: { problem: Dsa
             <details className="dsa__solution" open={problem.status === "revealed"}>
               <summary>The approach and a model solution</summary>
               <RichText text={problem.approach} />
-              <figure className="term term--block"><TerminalBar label="A correct solution · Python" /><pre className="term__code"><code>{highlight(problem.solution, "python")}</code></pre></figure>
+              <SolutionCode s={session} />
             </details>
           )}
           <p className="meta term__safe">Your code runs on this Mac in a sandbox with no network and no access to your files. Failed tries cost nothing; a hint lowers the credit a little.</p>

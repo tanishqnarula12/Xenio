@@ -88,7 +88,7 @@ export function NotificationCentre() {
   );
 }
 
-function Note({ note }: { note: NotificationItem }) {
+export function Note({ note }: { note: NotificationItem }) {
   const Icon = ICONS[note.source] ?? Sparkles;
   return (
     <li className={`notes__item ${note.read ? "" : "is-unread"} ${note.priority === "high" ? "is-high" : ""}`}>

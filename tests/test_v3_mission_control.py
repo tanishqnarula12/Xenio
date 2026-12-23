@@ -466,3 +466,12 @@ def test_live_views_are_counted_and_released(stack):  # noqa: F811
         stack.hub.publish("assistant.state", {})
         time.sleep(0.05)
     assert stack.hub.listeners == 0
+
+
+def test_memory_limits_read_past_blank_lines_and_comments(tmp_path):
+    from app.memory.files import configured_limits
+
+    (tmp_path / "config.yaml").write_text(
+        "memory:\n  # profile\n  user_profile_enabled: true\n\n  # limits\n"
+        "  memory_char_limit: 4400   # raised\n  user_char_limit: 2750\nnext: 1\n", encoding="utf-8")
+    assert configured_limits(tmp_path) == {"memory": 4400, "user": 2750}

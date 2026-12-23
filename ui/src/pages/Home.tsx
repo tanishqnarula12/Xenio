@@ -1,17 +1,22 @@
-import { ArrowRight, CalendarDays, Code2, Music2, Sparkles, MessagesSquare, MessageSquarePlus, Minus, PanelRightClose, Pause, Play, Plus, Sunrise } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
+import { ArrowRight, AudioLines, MessagesSquare, Mic, Minus, PanelRightClose, Pause, Play, Plus, Square, Sunrise } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Agent } from "../agent/Agent";
+import { agentLook, type RGB } from "../agent/look";
+import { useAgentPhase } from "../agent/phase";
+import { latestWords, plainWords, readingTime } from "../agent/subtitle";
+import { PendingApprovals } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
+import { Glass } from "../components/Glass";
+import { PhantomBanner } from "../components/Phantom";
+import { VoiceBars as Bars } from "../components/VoiceBars";
 import { Button, Empty, IconButton, Loaded, Section, Status, StatusOf, Time } from "../components/ui";
-import { useOrbState } from "../components/useOrbState";
 import { arrive, useGsap, useReducedMotion } from "../motion/motion";
-import { Orb } from "../orb/Orb";
 import { useApp, useAppState } from "../state/context";
 import { ORB_STEPS, SIDE_MAX, SIDE_MIN, setLayout, toggleFolded, useLayout } from "../state/layout";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { activityLine } from "./activityText";
-import { greeting } from "./Chat";
+import { greeting } from "./greeting";
 import { PlayBrief } from "./PlayBrief";
 
 /** The daily brief at the top of "At a glance": today's one thing, and a way into Today. Quietly absent until it loads. */
@@ -241,65 +246,65 @@ function SystemSummary() {
   );
 }
 
-/** Before the first message: a few things XENIO really does, one click each (every one is a phrase XENIO's fast path or chat
- * already understands). */
-const TRY: { text: string; icon: typeof Sparkles }[] = [
-  { text: "Read me my daily brief", icon: CalendarDays },
-  { text: "Give me today's DSA problem", icon: Code2 },
-  { text: "Play some lo-fi focus music", icon: Music2 },
-  { text: "What can you do?", icon: Sparkles },
-];
+const css = (c: RGB) => `rgb(${c.join(" ")})`;
 
-function TryThese() {
-  const { app } = useApp();
-  return (
-    <div className="home-try" role="group" aria-label="Things to try">
-      {TRY.map(({ text, icon: Icon }) => (
-        <button type="button" key={text} className="home-try__chip" onClick={() => void app.send(text, "text", false)}>
-          <Icon size={14} aria-hidden="true" /> {text}
-        </button>
-      ))}
-    </div>
-  );
+/** What is being said, by you or by XENIO, as a subtitle; null when nobody is (then the phase's own sentence shows). */
+export function useSubtitle(): { who: "you" | "xenio"; text: string; live: boolean; more: boolean } | null {
+  const heard = useAppState((s) => s.assistant?.heard ?? "");
+  const streaming = useAppState((s) => s.streaming);
+  const speaking = useAppState((s) => s.voice.speaking || s.assistant?.voice === "speaking");
+  const last = useAppState((s) => s.conversation.at(-1) ?? null);
+  const arrived = useAppState((s) => s.arrived);
+  const answer = last?.role === "assistant" && last.id === arrived ? last : null;
+  const words = useMemo(() => (answer ? plainWords(answer.error ?? answer.text) : ""), [answer]);
+  const [read, setRead] = useState<string | null>(arrived); // an answer from before this page opened is not said again
+  useEffect(() => {
+    if (!answer || speaking || read === answer.id) return;
+    const id = window.setTimeout(() => setRead(answer.id), readingTime(words));
+    return () => window.clearTimeout(id);
+  }, [answer, speaking, read, words]);
+  if (heard) return { who: "you", text: latestWords(heard), live: true, more: false };
+  if (streaming) {
+    const said = plainWords(streaming.text);
+    if (said) return { who: "xenio", text: latestWords(said), live: true, more: false };
+    return last?.role === "user" ? { who: "you", text: latestWords(last.text), live: true, more: false } : null;
+  }
+  if (!answer || (read === answer.id && !speaking)) return null;
+  const more = words.length > 200 || Boolean(answer.attachments?.length || answer.next?.length || answer.sources?.length) || /```|^\s*\|/m.test(answer.text);
+  return { who: "xenio", text: words || "It is in the chat.", live: false, more };
 }
 
-/**
- * The orb takes the room it has: beside the conversation when Home is wide enough, above it otherwise. It grows when
- * the side panel or the sidebar is put away; the viewer's size choice (ORB_STEPS) is a share of that room.
- */
-const LATEST = 2; // Home shows the latest exchange; the Chat page has all of it
+/** The bars in the talk button, as still as you want your XENIO to be. */
+export function VoiceBars({ level }: { level: (() => number) | null }) {
+  return <Bars level={level} reduced={useReducedMotion()} />;
+}
 
-function useStage(ref: RefObject<HTMLDivElement | null>, step: number, room_for: "orb" | "talk" | "card", hero?: RefObject<HTMLElement | null>): { size: number } {
-  const [stage, setStage] = useState({ size: 300 });
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => {
-      const w = el.clientWidth || window.innerWidth;
-      const h = el.clientHeight || window.innerHeight - 56;
-      // the orb has the page until there is something to read under it, and steps back for a picture or a lesson
-      const room = Math.min(w - 32, h * (room_for === "card" ? 0.14 : room_for === "talk" ? 0.34 : 0.52));
-      // never more than the hero has left once its words are in: a clipped orb or a cut-off line looks broken (2026-12-16)
-      const box = hero?.current;
-      let fits = Infinity;
-      if (box) {
-        const words = Array.from(box.children).filter((c) => !c.classList.contains("home-orb")).reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0);
-        fits = box.clientHeight - words - 40;  // the orb's margins and the gaps between lines
-      }
-      const size = Math.round(Math.max(room_for === "card" ? 84 : 96, Math.min(fits, room * (ORB_STEPS[step] ?? 1))));
-      setStage((s) => (s.size === size ? s : { size }));
-    };
-    measure();
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    observer?.observe(el);
-    if (hero?.current) observer?.observe(hero.current);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [ref, step, room_for, hero]);
-  return stage;
+/** The one control of a page made for talking: talk, say you are done, or stop XENIO, whichever makes sense now. */
+function TalkButton({ level, onNear, onPress }: { level: (() => number) | null; onNear: (near: boolean) => void; onPress: () => void }) {
+  const { app } = useApp();
+  const assistant = useAppState((s) => s.assistant);
+  const voice = useAppState((s) => s.voice);
+  const info = useAppState((s) => s.snapshot?.voice);
+  const ready = info?.engine === true || (info?.stt ?? false);
+  const connected = assistant?.connection === "connected";
+  const listening = voice.listening || assistant?.voice === "listening";
+  const transcribing = voice.transcribing || assistant?.voice === "transcribing";
+  const speaking = voice.speaking || assistant?.voice === "speaking";
+  const now = listening ? { label: "Stop listening and send", text: "Listening", icon: AudioLines, act: () => void app.toggleListening(), mode: "on" }
+    : speaking ? { label: "Stop speaking", text: "Stop", icon: Square, act: () => app.stopSpeaking(), mode: "stop" }
+    : assistant?.turn ? { label: "Stop XENIO", text: "Stop", icon: Square, act: () => void app.cancel(), mode: "stop" }
+    : assistant?.paused ? { label: "Resume XENIO", text: "Resume", icon: Play, act: () => void app.api.setPaused(false), mode: "" }
+    : { label: ready ? "Speak to XENIO" : "Voice input is not set up", text: "Talk", icon: Mic, act: () => void app.toggleListening(), mode: "" };
+  const Icon = now.icon;
+  return (
+    <button type="button" className={`glass talk-btn ${now.mode ? `talk-btn--${now.mode}` : ""}`} aria-label={now.label} title={now.label}
+      aria-pressed={listening} disabled={now.mode === "" && !assistant?.paused && (!ready || transcribing || !connected)}
+      onPointerEnter={() => onNear(true)} onPointerLeave={() => onNear(false)} onFocus={() => onNear(true)} onBlur={() => onNear(false)}
+      onClick={() => { onPress(); now.act(); }}>
+      <Glass /><span className="talk-btn__ring" aria-hidden="true" />
+      {listening || speaking ? <VoiceBars level={level} /> : <Icon className="talk-btn__icon" size={now.mode === "stop" ? 15 : 19} aria-hidden="true" />} <span>{now.text}</span>
+    </button>
+  );
 }
 
 /** Drag (or arrow keys) to resize the side panel. */
@@ -330,70 +335,83 @@ function Splitter({ width }: { width: number }) {
   );
 }
 
+/** Home is for talking: XENIO's agent, what is being said, and one button. Typing, and everything said before, is on the
+ *  Chat page. A question that waits for a yes still shows here: it must never be missed. */
 export function HomePage() {
   const { app } = useApp();
-  const orb = useOrbState();
+  const orb = useAgentPhase();
   const reduced = useReducedMotion();
   const assistant = useAppState((s) => s.assistant);
   const detail = useAppState((s) => s.settings?.orb_detail ?? "auto");
   const approvals = useAppState((s) => s.approvals.length);
+  const voiceError = useAppState((s) => s.voiceError);
   const wake = useAppState((s) => (s.snapshot?.voice.wake ? s.snapshot.voice.wake_phrase ?? null : null));
+  const canHear = useAppState((s) => Boolean(s.snapshot?.voice.engine || s.snapshot?.voice.stt));
   const layout = useLayout();
+  const reflex = Boolean(assistant?.hands);
   const root = useRef<HTMLDivElement>(null);
-  const main = useRef<HTMLDivElement>(null);
-  const roomFor = useAppState((s) => (s.conversation.slice(-LATEST).some((m) => m.attachments?.length) ? "card" : s.conversation.length || s.streaming ? "talk" : "orb"));
-  const heroRef = useRef<HTMLElement>(null);
-  const stage = useStage(main, layout.orbStep, roomFor, heroRef);
+  const [near, setNear] = useState(false);
+  const [taps, setTaps] = useState(0);
+  const { tool, hands, writing, agents, music } = orb;
+  const look = useMemo(() => agentLook(orb.state, { tool, hands, writing, near, agents, music }), [orb.state, tool, hands, writing, near, agents, music]);
+  const subtitle = useSubtitle();
   useGsap(root, (r) => { arrive(".home-side .section", r, 0.06); }, [layout.side]);
   const background = assistant?.background;
   const paused = Boolean(assistant?.paused);
   const hello = greeting();
 
-  const newConversation = () => void app.api.newConversation().catch((e: Error) =>
-    app.store.notify({ tone: "danger", title: "Could not start a new conversation", message: e.message }));
-
   return (
     <div className={`home ${layout.side ? "" : "home--focus"}`} ref={root}
-      style={{ "--side-w": `${layout.sideWidth}px` } as CSSProperties}>
-      <div className="home-main" ref={main}>
-        <section className="home-hero" aria-labelledby="home-state" ref={heroRef}>
-          <div className="home-orb">
-            <Orb state={orb.state} label={orb.label} size={stage.size} detail={detail} reducedMotion={reduced} level={orb.level}
-              agents={orb.agents} interactive />
-          </div>
+      style={{ "--side-w": `${layout.sideWidth}px`, "--phase": css(look.key), "--phase-rim": css(look.rim), "--phase-spark": css(look.spark) } as CSSProperties}>
+      <div className="home-main">
+        <section className="home-hero" aria-labelledby="home-state">
+          <Agent state={orb.state} label={orb.label} look={look} reducedMotion={reduced} detail={detail} level={orb.level}
+            size={ORB_STEPS[layout.orbStep] ?? 1} tap={taps} music={Boolean(assistant?.playing)} />
           <h1 className="home-state" id="home-state" aria-live="polite">{orb.label}</h1>
-          <p className="home-sentence">{orb.state === "IDLE" ? `${hello}${/[?!]$/.test(hello) ? "" : "."} What should we work on?` : orb.sentence}</p>
-          {background?.state && orb.state !== background.state && (
-            <p className="meta home-background">
-              In the background: {background.agents ? `${background.agents} agent${background.agents > 1 ? "s" : ""} working` : "the team is planning"}
-              {" "}on {background.runs} run{background.runs > 1 ? "s" : ""}. <a className="link" href={href("orchestration")}>See the work</a>
-            </p>
-          )}
-          {wake && orb.state === "IDLE" && <p className="meta home-wake">Say “{wake.replace(/\b\w/g, (c) => c.toUpperCase())}” to talk</p>}
-          <div className="orb-size" role="group" aria-label="Orb size">
-            <IconButton label="Smaller orb" icon={Minus} disabled={layout.orbStep <= 0}
+          <div className="home-said">
+            {subtitle ? (
+              <p className={`home-subtitle home-subtitle--${subtitle.who}`} key={`${subtitle.who}${subtitle.live}`} aria-live={subtitle.live ? "off" : "polite"}>
+                <span className="sr-only">{subtitle.who === "you" ? "You said: " : "XENIO: "}</span>
+                <span className="home-subtitle__words">{subtitle.text}</span>
+                {subtitle.more && <a className="home-subtitle__more" href={href("chat")}>See all of it in the chat</a>}
+              </p>
+            ) : (
+              <p className="home-sentence">{orb.state === "IDLE" && !music ? `${hello}${/[?!]$/.test(hello) ? "" : "."} What should we work on?` : orb.sentence}</p>
+            )}
+            {!subtitle && background?.state && orb.state !== background.state && (
+              <p className="meta home-background">
+                In the background: {background.agents ? `${background.agents} agent${background.agents > 1 ? "s" : ""} working` : "the team is planning"}
+                {" "}on {background.runs} run{background.runs > 1 ? "s" : ""}. <a className="link" href={href("orchestration")}>See the work</a>
+              </p>
+            )}
+          </div>
+          <div className="orb-size" role="group" aria-label="Agent size">
+            <IconButton label="Smaller agent" icon={Minus} disabled={layout.orbStep <= 0}
               onClick={() => setLayout((l) => ({ orbStep: l.orbStep - 1 }))} />
-            <IconButton label="Bigger orb" icon={Plus} disabled={layout.orbStep >= ORB_STEPS.length - 1}
+            <IconButton label="Bigger agent" icon={Plus} disabled={layout.orbStep >= ORB_STEPS.length - 1}
               onClick={() => setLayout((l) => ({ orbStep: l.orbStep + 1 }))} />
           </div>
-          {assistant?.state === "ERROR" && <Button variant="quiet" onClick={() => void app.api.dismissError()}>Dismiss the error</Button>}
         </section>
-        <section className="home-chat" aria-label="Conversation">
-          <div className="home-chat__head">
-            <a className="home-chat__open" href={href("chat")}><MessagesSquare size={14} aria-hidden="true" /> Open the full chat</a>
-            <IconButton label={paused ? "Resume XENIO" : "Pause XENIO"} icon={paused ? Play : Pause}
-              onClick={() => void app.api.setPaused(!paused)} />
-            <IconButton label="New conversation" icon={MessageSquarePlus} onClick={newConversation} />
-          </div>
-          <div className="home-chat__scroll">
-            <Transcript limit={LATEST} empty={<TryThese />} />
-          </div>
+        <section className="home-talk" aria-label="Talk to XENIO">
+          <PhantomBanner />
+          {voiceError && <p className="voice-error" role="alert">{voiceError}</p>}
           <div className="decision-tray" aria-label="Needs your decision">
             <GrantChip />
             {approvals > 0 && <PendingApprovals compact />}
             <PlansToStart />
           </div>
-          <Composer autoFocus disclaimer idleHint={<span className="sr-only">Enter to send, Shift+Enter for a new line.</span>} />
+          {assistant?.state === "ERROR" && <Button variant="quiet" onClick={() => void app.api.dismissError()}>Dismiss the error</Button>}
+          <div className="home-talk__row">
+            <button type="button" className="glass glass--round" aria-label={paused ? "XENIO is paused" : "Pause XENIO"} title={paused ? "XENIO is paused" : "Pause XENIO"}
+              disabled={paused} onClick={() => void app.api.setPaused(true)}><Glass /><Pause size={18} aria-hidden="true" /></button>
+            <TalkButton level={orb.level} onNear={setNear} onPress={() => setTaps((n) => n + 1)} />
+            <a className="glass glass--round" href={href("chat")} aria-label="Open the chat" title="Open the chat"><Glass /><MessagesSquare size={18} aria-hidden="true" /></a>
+          </div>
+          <p className="meta home-talk__hint">
+            {!canHear ? <>Voice input is not set up yet. You can type in the <a className="link" href={href("chat")}>chat</a>.</>
+              : reflex ? "Reflex is on: just say it and XENIO does it on your Mac"
+              : wake ? <>Say “{wake.replace(/\b\w/g, (c) => c.toUpperCase())}”, or press Talk</> : "Press Talk and say what you need"}
+          </p>
         </section>
       </div>
       {layout.side && (

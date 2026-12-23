@@ -113,7 +113,10 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     var glassViews: [NSView] = []  // Liquid Glass behind the page's deck, where the page asks for it
     var glassSurface = false  // the floating orb (no card): its empty, see-through parts let clicks through
     var passMonitors: [Any] = []
-    var musicTap: AnyObject?  // music mode: the orb moves with what the Mac is playing
+    var musicTap: AnyObject?  // the one listener to what the Mac is playing (updateMusic)
+    var musicRuns = false
+    var orbMusic = false      // music mode, switched on at the floating orb
+    var homeMusic = false     // Home is on screen and a song is playing
 
     // shortcut
     var shortcut = "triple_space"
@@ -205,6 +208,12 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
     // MARK: messages from the page
 
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "xenioMusic" {  // XENIO's window: the agent on Home moves with the song that is playing
+            guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "127.0.0.1" else { return }
+            homeMusic = (message.body as? Bool) ?? false
+            updateMusic()
+            return
+        }
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         switch type {
         case "ready":
@@ -513,26 +522,47 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             send(["type": "music", "on": false, "error": "music mode needs macOS 13 or later"])
             return
         }
-        (musicTap as? MusicTap)?.stop()
-        musicTap = nil
-        guard on else {
-            send(["type": "music", "on": false])
+        orbMusic = on
+        updateMusic()
+        if !on || musicRuns { send(["type": "music", "on": on]) }  // already listening for Home: no start to wait for
+    }
+
+    /// One listener for both: the floating orb's music mode, and the agent on Home while a song plays. Home asks by itself, so
+    /// for it macOS is never made to show its permission question, and it stops while XENIO's window is out of sight.
+    func updateMusic() {
+        guard #available(macOS 13.0, *) else { return }
+        let want = orbMusic || (homeMusic && !appAway && CGPreflightScreenCaptureAccess())
+        if !want {
+            (musicTap as? MusicTap)?.stop()
+            musicTap = nil
+            musicRuns = false
             return
         }
+        guard musicTap == nil else { return }
         let tap = MusicTap()
-        tap.onLevel = { [weak self] level, bass, beat in self?.send(["type": "musicLevel", "level": level, "bass": bass, "beat": beat]) }
-        tap.onStop = { [weak self] why in
-            self?.musicTap = nil
-            self?.send(["type": "music", "on": false, "error": why])
-        }
-        musicTap = tap
-        tap.start { [weak self] error in
-            if let error {
-                self?.musicTap = nil
-                self?.send(["type": "music", "on": false, "error": error])
-            } else {
-                self?.send(["type": "music", "on": true])
+        tap.onLevel = { [weak self, weak tap] heard in
+            guard let self, let tap, self.musicTap === tap else { return }  // one that was stopped has nothing more to say
+            if self.orbMusic { self.send(["type": "musicLevel", "level": heard.level, "bass": max(heard.bass * 0.6, heard.pump), "beat": heard.beat]) }
+            if self.homeMusic {
+                let bands = heard.bands.map { String(format: "%.2f", $0) }.joined(separator: ",")
+                self.appWeb?.evaluateJavaScript("window.xenioMusic&&window.xenioMusic(\(String(format: "%.3f", heard.pump)),\(heard.beat),[\(bands)])", completionHandler: nil)
             }
+        }
+        let failed: (String) -> Void = { [weak self, weak tap] why in
+            guard let self, let tap, self.musicTap === tap else { return }
+            self.musicTap = nil
+            self.musicRuns = false
+            self.homeMusic = false  // Home asks again with the next song
+            if self.orbMusic { self.send(["type": "music", "on": false, "error": why]) }
+            self.orbMusic = false
+        }
+        tap.onStop = failed
+        musicTap = tap
+        tap.start { [weak self, weak tap] error in
+            if let error { failed(error); return }
+            guard let self, let tap, self.musicTap === tap else { tap?.stop(); return }
+            self.musicRuns = true
+            if self.orbMusic { self.send(["type": "music", "on": true]) }
         }
     }
 
@@ -657,6 +687,10 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
 
     /// Recover from a page crash with the page's own address and key (a plain reload would come back without the key).
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === appWeb {
+            homeMusic = false
+            updateMusic()
+        }
         let url = webView === appWeb ? appURL : URL(string: launch.url)
         if let url { webView.load(URLRequest(url: url)) }
     }
@@ -697,6 +731,7 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             let config = WKWebViewConfiguration()
             // the page's Fullscreen API (off by default in WKWebView): an interview round takes the whole screen, for real
             config.preferences.isElementFullscreenEnabled = true
+            config.userContentController.add(WeakHandler(self), name: "xenioMusic")
             let web = WKWebView(frame: window.contentLayoutRect, configuration: config)
             web.autoresizingMask = [.width, .height]
             web.navigationDelegate = self
@@ -734,7 +769,10 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
         return !window.isVisible || window.isMiniaturized || NSApp.isHidden
     }
 
-    func sendAway() { send(["type": "app", "away": appAway]) }
+    func sendAway() {
+        send(["type": "app", "away": appAway])
+        updateMusic()
+    }
 
     func windowDidMiniaturize(_ notification: Notification) {
         if (notification.object as? NSWindow) === appWindow { sendAway() }
@@ -1063,7 +1101,7 @@ extension NSRect {
 // MARK: - start
 
 if CommandLine.arguments.contains("--selftest") {
-    let failures = tripleSpaceSelfTest()
+    let failures = tripleSpaceSelfTest() + beatSelfTest()
     failures.forEach { print("FAIL: \($0)") }
     print(failures.isEmpty ? "selftest ok" : "selftest failed")
     exit(failures.isEmpty ? 0 : 1)

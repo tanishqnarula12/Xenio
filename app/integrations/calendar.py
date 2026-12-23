@@ -1,4 +1,5 @@
-"""Google Calendar: what is on the user's calendar (READ); creating an event is CONFIRM_REQUIRED.
+"""Google Calendar: what is on the user's calendar (READ); creating an event is CONFIRM_REQUIRED for the chat's tool. The mailroom
+(app/mail/diary.py) keeps what was agreed by mail in it by itself: it adds those, moves them, and never touches any other event.
 
 Times are the computer's local time zone. "today", "tomorrow", "this morning/afternoon/evening",
 "next" (the next event in the coming 30 days), "this week", "next 7 days" or a date (2026-10-05) are
@@ -33,6 +34,7 @@ class Event:
     organizer: str = ""
     link: str = ""
     id: str = ""
+    free: bool = False  # shown as "free" in the calendar, or an invitation you declined: it takes none of your time
 
     def to_dict(self) -> dict:
         return {k: v for k, v in asdict(self).items() if v not in ("", 0, False) or k in ("title", "start", "end")}
@@ -102,7 +104,8 @@ def _parse_event(item: dict) -> Event | None:
                  location=clip(item.get("location"), 160), description=clip(item.get("description"), 300),
                  status=str(item.get("status") or "confirmed"), attendees=len(attendees),
                  organizer=clip((item.get("organizer") or {}).get("email"), 80), link=str(item.get("htmlLink") or ""),
-                 id=str(item.get("id") or ""))
+                 id=str(item.get("id") or ""),
+                 free=item.get("transparency") == "transparent" or any(isinstance(a, dict) and a.get("self") and a.get("responseStatus") == "declined" for a in attendees))
 
 
 def busy_summary(events: list[Event], start: datetime, end: datetime) -> dict:
@@ -185,25 +188,56 @@ class CalendarIntegration(Integration):
                         "description": clip(item.get("description"), 1500), "updated": str(item.get("updated") or "")})
         return out
 
-    def create_event(self, title: str, start: str, end: str, location: str = "", description: str = "") -> dict:
+    def create_event(self, title: str, start: str, end: str, location: str = "", description: str = "", *, key: str = "", remind: tuple[int, ...] = (), free: bool = False) -> dict:
+        """``start`` and ``end``: ISO times, or two dates for an all-day event (the end is the day after it). ``key``: your own id for it (0-9 and a-v), so that asking twice makes one event.
+        ``remind``: minutes before it that Google's own reminders come. ``free``: it takes none of your time."""
+        self._ready()
+        body = {"summary": title, **_span(start, end), **({"location": location} if location else {}), **({"description": description} if description else {}), **({"id": key} if key else {}),
+                **({"reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": m} for m in remind]}} if remind else {}), **({"transparency": "transparent"} if free else {})}
+        try:
+            made = self.client.post(EVENTS_URL, body)
+        except IntegrationError as exc:
+            if not key or "HTTP 409" not in str(exc):
+                raise
+            made = self.client.get(f"{EVENTS_URL}/{key}")  # it was made the last time, only the answer got lost
+        return {"id": made.get("id", ""), "title": made.get("summary", title), "start": _shown(body["start"]), "end": _shown(body["end"]), "link": made.get("htmlLink", "")}
+
+    def change_event(self, event_id: str, *, title: str | None = None, start: str = "", end: str = "", location: str | None = None, description: str | None = None, free: bool | None = None) -> dict:
+        """Only what is given is changed."""
+        self._ready()
+        body = {**({"summary": title} if title is not None else {}), **(_span(start, end) if start else {}), **({"location": location} if location is not None else {}),
+                **({"description": description} if description is not None else {}), **({"transparency": "transparent" if free else "opaque"} if free is not None else {})}
+        made = self.client.patch(f"{EVENTS_URL}/{event_id}", body)
+        return {"id": made.get("id", event_id), "link": made.get("htmlLink", "")}
+
+    def remove_event(self, event_id: str) -> None:
+        self._ready()
+        try:
+            self.client.delete(f"{EVENTS_URL}/{event_id}")
+        except IntegrationError as exc:
+            if "HTTP 410" not in str(exc) and "HTTP 404" not in str(exc):  # it is gone already
+                raise
+
+    def _ready(self) -> None:
         state = self.auth_state()
         if not state.connected:
             raise IntegrationError(state.setup or state.detail)
-        try:
-            begin = datetime.fromisoformat(start).astimezone()
-            finish = datetime.fromisoformat(end).astimezone()
-        except ValueError:
-            raise IntegrationError("start and end must be ISO times like 2026-10-05T15:00") from None
-        if finish <= begin:
-            raise IntegrationError("the event must end after it starts")
-        body = {"summary": title, "start": {"dateTime": begin.isoformat()}, "end": {"dateTime": finish.isoformat()}}
-        if location:
-            body["location"] = location
-        if description:
-            body["description"] = description
-        made = self.client.post(EVENTS_URL, body)
-        return {"id": made.get("id", ""), "title": made.get("summary", title), "start": begin.isoformat(timespec="minutes"),
-                "end": finish.isoformat(timespec="minutes"), "link": made.get("htmlLink", "")}
+
+
+def _span(start: str, end: str) -> dict:
+    if len(start) == 10:
+        return {"start": {"date": start}, "end": {"date": end}}
+    try:
+        begin, finish = datetime.fromisoformat(start).astimezone(), datetime.fromisoformat(end).astimezone()
+    except ValueError:
+        raise IntegrationError("start and end must be ISO times like 2026-10-05T15:00") from None
+    if finish <= begin:
+        raise IntegrationError("the event must end after it starts")
+    return {"start": {"dateTime": begin.isoformat()}, "end": {"dateTime": finish.isoformat()}}
+
+
+def _shown(when: dict) -> str:
+    return when.get("date") or datetime.fromisoformat(when["dateTime"]).isoformat(timespec="minutes")
 
 
 def default_calendar() -> CalendarIntegration:

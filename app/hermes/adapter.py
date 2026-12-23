@@ -15,9 +15,11 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -118,12 +120,18 @@ class HermesAcpClient(HermesClient):
         self.agent_info: dict[str, Any] = {}
         self.extra_env: dict[str, str] = {}  # e.g. the engineering service's endpoint (this chat's Hermes only)
         self.preferred_model = ""  # the model you chose in XENIO (app/hermes/models.py): put on every session it opens
+        self._used: dict[str, int] = {}  # tokens each session holds, as Hermes last said
 
     # ---- lifecycle ---------------------------------------------------------
 
     @property
     def session_id(self) -> str | None:
         return self._session_id
+
+    @property
+    def context_used(self) -> int:
+        """Tokens in this conversation: all of them are sent again with every message. 0 = not known yet."""
+        return self._used.get(str(self._session_id), 0)
 
     @property
     def connected(self) -> bool:
@@ -206,6 +214,8 @@ class HermesAcpClient(HermesClient):
                 )
                 if result is not None:
                     self._session_id = saved
+                    if not self.context_used:
+                        self._used = {saved: await asyncio.to_thread(self._size_of, saved)}
                     event(log, "Hermes session resumed", session=saved)
                     # measured 2026-11-21: Hermes picked an unfinished step of this session back up by itself, and acted on
                     # the screen with nobody asking. Whatever was left running is stopped: work starts only on a request
@@ -221,10 +231,25 @@ class HermesAcpClient(HermesClient):
         session_id = result.get("sessionId") if isinstance(result, dict) else None
         if not session_id:
             raise HermesError("Hermes did not return a session id")
-        self._session_id = session_id
+        self._session_id, self._used = session_id, {}
         self._save_session(session_id)
         event(log, "Hermes session created", session=session_id)
         await self._apply_model()
+
+    RULES = 27_000  # tokens: XENIO's rules and tools, sent with every message
+
+    def _size_of(self, session_id: str) -> int:
+        """About how many tokens a saved conversation holds, from Hermes' own store. Hermes says it only after the first answer, which would be a slow one."""
+        store = self._hermes_home / "state.db"
+        if not store.is_file():
+            return 0
+        try:
+            with closing(sqlite3.connect(f"file:{store}?mode=ro", uri=True, timeout=2)) as db:
+                said = db.execute("SELECT SUM(LENGTH(COALESCE(api_content, content, '')) + LENGTH(COALESCE(tool_calls, ''))) FROM messages WHERE session_id=? AND active=1",
+                                  (session_id,)).fetchone()[0]
+        except sqlite3.Error:
+            return 0
+        return self.RULES + int(said or 0) // 4
 
     async def _apply_model(self) -> None:
         if not self.preferred_model or self._conn is None or not self._session_id:
@@ -350,6 +375,10 @@ class HermesAcpClient(HermesClient):
 
     def _on_notification(self, method: str, params: dict[str, Any]) -> None:
         if method != "session/update":
+            return
+        told = params.get("update") or {}
+        if told.get("sessionUpdate") == "usage_update":  # also while an old conversation is being opened again
+            self._used = {str(params.get("sessionId")): int(told.get("used") or 0)}
             return
         turn = self._turn
         if turn is None or params.get("sessionId") != self._session_id:

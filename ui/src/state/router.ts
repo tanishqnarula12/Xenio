@@ -4,6 +4,7 @@ export const PAGES = [
   { id: "home", label: "Home" },
   { id: "chat", label: "Chat" },
   { id: "today", label: "Today" }, // the daily brief (2026-12-11)
+  { id: "mail", label: "Mail" }, // the mailroom: letters that wait for your yes (2026-12-23)
   { id: "warroom", label: "War Room" },
   { id: "meetings", label: "Meetings" },
   { id: "agents", label: "Agents", hidden: true }, // they live in the War Room now; old links still work

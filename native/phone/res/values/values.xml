@@ -1,0 +1,35 @@
+<resources>
+    <color name="dark">#090a0c</color>
+    <!-- the widgets; newer phones give them the colours of your wallpaper (values-v31) -->
+    <color name="w_card">#1c1b19</color>
+    <color name="w_ink">#f6f2e8</color>
+    <color name="w_dim">#a5a199</color>
+    <color name="w_off">#33312d</color>
+    <color name="w_red">#e5262d</color>
+    <style name="Small">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">3dp</item>
+        <item name="android:textColor">@color/w_dim</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:maxLines">1</item>
+    </style>
+    <style name="Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dark</item>
+        <item name="android:statusBarColor">@color/dark</item>
+        <item name="android:navigationBarColor">@color/dark</item>
+        <item name="android:colorAccent">#9fd0ff</item>
+    </style>
+    <string name="day">What needs you and what comes next</string>
+    <string name="talk">One touch, and XENIO listens</string>
+    <string name="next">What comes next, and how long it still is</string>
+    <string name="letters">Every company is a dot: light was written to, red has answered</string>
+    <string name="streak">Your DSA streak. The flame is red while today is open</string>
+    <string name="w_yes">for your yes</string>
+    <string name="w_sent">companies</string>
+    <string name="w_streak">day streak</string>
+    <string name="s_talk">Talk</string>
+    <string name="s_today">Today</string>
+    <string name="s_mail">Mail</string>
+    <string name="s_reminders">Reminders</string>
+</resources>

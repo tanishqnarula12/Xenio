@@ -210,6 +210,50 @@ class TestInTheApp:
         assert stack.orch.sessions == 0 and [c for _, c in stack.orch.asked] == [None, None]
         assert len(stack.ctl.chat_list()["chats"]) == 1
 
+    def test_a_long_chat_gets_a_fresh_session_in_a_quiet_moment_and_carries_on(self, stack):
+        async def refresh():
+            stack.orch.refreshed = getattr(stack.orch, "refreshed", 0) + 1
+            return True
+
+        def lighten():
+            return asyncio.run_coroutine_threadsafe(stack.ctl._lighten(), stack.loop).result(5)
+
+        stack.orch.refresh = refresh
+        stack.orch.hermes = SimpleNamespace(agent_info={}, connected=True, context_used=UiController.LONG_CHAT - 1)
+        talk(stack, "my cat is called Miso")
+        stack.ctl._quiet_since -= 10_000
+        assert not lighten()  # not long
+        stack.orch.hermes.context_used = UiController.LONG_CHAT
+        stack.ctl._quiet_since = time.monotonic()
+        assert not lighten()  # still talking
+        stack.ctl._quiet_since -= UiController.LONG_PAUSE
+        stack.state.voice = "listening"
+        assert not lighten()  # the user is speaking
+        stack.state.voice = ""
+        assert lighten() and stack.orch.refreshed == 1
+        talk(stack, "what is my cat called?")
+        words, note = stack.orch.asked[-1]
+        assert "my cat is called Miso" in note and stack.orch.sessions == 0 and stack.ctl.chat_id == stack.ctl.chat_list()["chats"][0]["id"]
+        talk(stack, "thanks")
+        assert stack.orch.asked[-1][1] is None and len(stack.ctl.chat_list()["chats"]) == 1  # the record is brought once
+
+    def test_a_very_long_chat_does_not_wait_long_and_one_from_yesterday_not_at_all(self, stack):
+        refreshed = []
+
+        async def refresh():
+            refreshed.append(1)
+            return True
+
+        stack.orch.refresh = refresh
+        stack.orch.hermes = SimpleNamespace(agent_info={}, connected=True, context_used=UiController.LONG_CHAT)
+        run = lambda: asyncio.run_coroutine_threadsafe(stack.ctl._lighten(), stack.loop).result(5)  # noqa: E731
+        assert run()  # XENIO has just started, with a conversation of before that is long already
+        talk(stack, "hello")
+        stack.orch.hermes.context_used = UiController.FULL_CHAT
+        assert not run()
+        stack.ctl._quiet_since -= UiController.FULL_PAUSE
+        assert run() and len(refreshed) == 2
+
     def test_a_new_chat_is_a_new_entry(self, stack):
         talk(stack, "one")
         stack.ctl.new_conversation()

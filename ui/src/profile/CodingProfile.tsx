@@ -2,7 +2,7 @@ import {
   Award, Brain, Camera, Check, Copy, Download, Flame, Layers, Map as MapIcon, Pencil, RotateCcw, Share2, ShieldCheck, Target, Trophy, Type, X, Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { DsaAward, DsaProfile } from "../api/types";
 import { Button, ErrorNote, IconButton } from "../components/ui";
 import { useApp } from "../state/context";
@@ -119,10 +119,12 @@ function YearHeat({ year }: { year: DsaProfile["year"] }) {
   }, [year]);
   const total = year.reduce((n, d) => n + d.solved, 0);
   const [picked, setPicked] = useState<string | null>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (scroll.current) scroll.current.scrollLeft = scroll.current.scrollWidth; }, []); // too narrow for a year: now first, not a year ago
   return (
     <div className="cp-heat">
       <p className="cp-heat__title"><strong className="tabular">{total}</strong> solve{total === 1 ? "" : "s"} in the past year</p>
-      <div className="cp-heat__scroll">
+      <div className="cp-heat__scroll" ref={scroll}>
         <div className="cp-heat__months" style={{ gridTemplateColumns: `repeat(${cols}, var(--cp-cell))` }} aria-hidden="true">
           {months.map((m) => <span key={`${m.col}-${m.name}`} style={{ gridColumn: `${m.col + 1} / span 3` }}>{m.name}</span>)}
         </div>
@@ -269,6 +271,12 @@ function Bar({ label, value, total, color, plain = false }: { label: string; val
   );
 }
 
+/** "20 Dec", with the year only when it is another one. */
+function solvedOn(at: string): string {
+  const day = new Date(`${at.slice(0, 10)}T12:00:00`);
+  return day.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+}
+
 function Profile({ p }: { p: DsaProfile }) {
   const [editing, setEditing] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -370,8 +378,8 @@ function Profile({ p }: { p: DsaProfile }) {
               <li key={r.id}>
                 <span className="cp-dot" style={{ background: LEVEL_COLOR[r.level as keyof typeof LEVEL_COLOR] ?? "#8b909a" }} />
                 <span className="cp-recent__title">{r.title}</span>
-                {r.source && <span className="meta">{r.source}</span>}
-                <span className="meta tabular">{r.solved_at.slice(0, 10)}</span>
+                {r.source && <span className="meta cp-recent__source">{r.source}</span>}
+                <time className="meta tabular cp-recent__day" dateTime={r.solved_at.slice(0, 10)}>{solvedOn(r.solved_at)}</time>
               </li>
             ))}
           </ul>

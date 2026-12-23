@@ -40,6 +40,10 @@ _STALE = ("RemoteDisconnected", "BrokenPipeError", "ConnectionResetError", "SSLE
 TIMEOUT = 14.0
 REASK_AFTER = 2.5  # every attempt started and none has answered: ask again this often
 REASKS = 3
+# Locked to one model (the default), nothing else was asked until it failed outright: on 2026-12-21 it held a request for 21 s and the task
+# ended with "couldn't reach the planning model". Now the same model is asked again on a new connection, then another one steps in.
+LOCKED_REASK = 2.5
+LOCKED_BACKUP = 3.0  # ...this much later
 # The models the user can lock the real-time mode to (Settings > Real-time model), best first. "auto" races them.
 LOCKABLE = ("llama-3-70b-instruct", "deepseek-v4-1-flash", "qwen2-5-vl-72b", "mistral-small-24b")
 # Measured 2026-12-17 on three long chained tasks in the lab: locked to deepseek-v4-1-flash 3/3 done in 10-27 s with
@@ -51,6 +55,11 @@ MAX_TOKENS = 260
 
 class PlannerError(Exception):
     pass
+
+
+class TurnCut(Exception):
+    """The turn in flight was cut (the user spoke, or stopped it). Its own kind of exception, never asyncio's CancelledError: that one means
+    XENIO is closing, and swallowing it kept the backend alive after a quit (2026-12-20)."""
 
 
 @dataclass
@@ -103,6 +112,12 @@ class _Pool:
         now = time.monotonic()
         with self._lock:
             return sum(1 for since, conn in self._idle if conn.sock is not None and now - since < IDLE_REUSE_S - 2)
+
+    def close(self) -> None:
+        with self._lock:
+            idle, self._idle = self._idle, []
+        for _since, conn in idle:
+            conn.close()
 
     def warm(self, count: int = 2) -> None:
         def connect():
@@ -164,6 +179,9 @@ class Planner:
         self.vision_models = (model, *sees) if model in SEES else self._defaults[1]
         self.race, self.locked, self.hedge_after = 1, model, TIMEOUT  # no racing: a second model only after a failure
         self._slow.pop(model, None)
+
+    def close(self) -> None:
+        self._pool.close()
 
     def warm(self) -> None:
         self._pool.warm(self.race + 1)
@@ -271,21 +289,21 @@ class Planner:
                 except OSError:
                     pass
 
-        pending = list(models)
+        pending = [models[0], *models] if self.locked else list(models)
         for _ in range(min(self.race, len(pending))):
             launch(pending.pop(0))
         turn.hedged = len(attempts) > 1
         # a single vision model hedges against itself: a second request often lands first
         if vision and not pending and not self.locked:
             pending = [models[0]]
-        next_hedge = started + self.hedge_after
+        next_hedge = started + (LOCKED_REASK if self.locked else self.hedge_after)
         again = 0  # fresh re-requests of the first model when every attempt hangs (Nabh at times holds one for 16-25 s)
         if not pending:
             next_hedge = started + max(self.hedge_after, REASK_AFTER)
         try:
             while True:
                 if cancel is not None and cancel.is_set():
-                    raise asyncio.CancelledError
+                    raise TurnCut
                 timeout = 0.05 if cancel is not None else None
                 if winner is None and (pending or again < REASKS):
                     timeout = max(0.0, min(timeout or 1e9, next_hedge - time.monotonic()))
@@ -299,7 +317,7 @@ class Planner:
                         if pending:
                             launch(pending.pop(0))
                             turn.hedged = True
-                            next_hedge = time.monotonic() + (self.hedge_after if pending else REASK_AFTER)
+                            next_hedge = time.monotonic() + (LOCKED_BACKUP if self.locked else self.hedge_after if pending else REASK_AFTER)
                         elif again < REASKS:
                             again += 1
                             launch(models[0])  # the same request again, on a new connection: it often lands first
@@ -345,4 +363,4 @@ class Planner:
                 self._slow[turn.model] = time.monotonic() + 60
 
 
-__all__ = ["Planner", "PlannerError", "Turn"]
+__all__ = ["Planner", "PlannerError", "Turn", "TurnCut"]

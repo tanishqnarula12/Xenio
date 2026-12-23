@@ -44,6 +44,8 @@ def _kind(name: str) -> str:
         return "image"
     if suffix in materials._OFFICE_SUFFIXES:
         return "document"
+    if suffix == ".xlsx":
+        return "sheet"
     return "text" if suffix in materials._TEXT_SUFFIXES or not suffix else "other"
 
 
@@ -123,6 +125,8 @@ class Uploads:
             return {"text": "", "pages": 0, "note": "XENIO cannot read this kind of file yet; it is saved where it says."}
         if info["kind"] == "image":
             return self._read_image(path, info, client)
+        if info["kind"] == "sheet":
+            return self._read_sheet(path)
         try:
             read = materials.read_pages(path, client)
         except materials.MaterialError as exc:
@@ -138,7 +142,22 @@ class Uploads:
             note = (note + " " if note else "") + f"{read['unread']} page(s) have no readable text" + (f" ({read['why']})" if read.get("why") else "") + "."
         if len(text) > MAX_TEXT_PER_FILE:
             note = (note + " " if note else "") + "Only the start is shown here: it is long. To study from all of it, use xenio_teach add_material with its path."
+        if path.suffix.lower() in (".csv", ".tsv"):
+            note = " ".join(x for x in (note, _companies(path)) if x)
         return {"text": text[:MAX_TEXT_PER_FILE], "pages": len(read["pages"]), "note": note}
+
+    def _read_sheet(self, path: Path) -> dict:
+        """An Excel sheet's cells, a line for each row."""
+        from app.mail.rules import MailError
+        from app.mail.sheet import tabs
+
+        try:
+            read = tabs(path.read_bytes())
+        except (MailError, OSError) as exc:
+            return {"text": "", "pages": 0, "note": str(exc)}
+        out = "\n\n".join(f"[sheet {name}, {len(rows)} rows]\n" + "\n".join(" | ".join(row).rstrip(" |") for row in rows) for name, rows in read)
+        long = "Only the start is shown here: it is long." if len(out) > MAX_TEXT_PER_FILE else ""
+        return {"text": redact_secrets(out, ())[:MAX_TEXT_PER_FILE], "pages": len(read), "note": " ".join(x for x in (long, _companies(path)) if x)}
 
     def _read_image(self, path: Path, info: dict, client) -> dict:
         local = materials.local_image_text(path)  # macOS reads its words first, on this Mac
@@ -162,6 +181,20 @@ class Uploads:
         except NabhError as exc:
             return {"text": words, "pages": 1, "note": f"This picture could not be looked at ({exc}): vision_analyze with its path can try."}
         return {"text": ((f"Words in it: {words}\n" if words else "") + f"What it shows: {seen}")[:MAX_TEXT_PER_FILE], "pages": 1, "note": "Described by the vision model."}
+
+
+def _companies(path: Path) -> str:
+    """Said to the model when a sheet lists companies or their people, so that letters to them take the whole sheet and not the start of it."""
+    from app.mail import sheet
+    from app.mail.rules import MailError
+
+    try:
+        got = sheet.read(path.name, path.read_bytes())
+    except (MailError, OSError):
+        return ""
+    if not {"company", "address"} <= {c["kind"] for c in got["columns"]}:
+        return ""
+    return f"It lists {len(got['rows'])} companies or people to write to. Only if the user wants to mail them: xenio_outreach action=create with file=its path reads it whole."
 
 
 FILE_OPEN, FILE_CLOSE = "<<XENIO-FILE>>", "<<END-XENIO-FILE>>"

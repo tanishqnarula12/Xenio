@@ -21,13 +21,13 @@ describe("layout", () => {
     expect(container.querySelector(".shell")).not.toHaveClass("shell--rail");
   });
 
-  it("hides the side panel to focus on the conversation, and brings it back", async () => {
+  it("hides the side panel to focus on XENIO, and brings it back", async () => {
     const { container } = await renderApp(new FakeApi());
     expect(await screen.findByRole("complementary", { name: "At a glance" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Hide the side panel \(focus/ }));
     expect(screen.queryByRole("complementary", { name: "At a glance" })).not.toBeInTheDocument();
     expect(container.querySelector(".home")).toHaveClass("home--focus");
-    expect(screen.getByLabelText("Message XENIO")).toBeInTheDocument(); // the conversation stays
+    expect(screen.getByRole("button", { name: "Speak to XENIO" })).toBeInTheDocument(); // talking stays
     await userEvent.click(screen.getByRole("button", { name: "Show the side panel" }));
     expect(screen.getByRole("complementary", { name: "At a glance" })).toBeInTheDocument();
   });
@@ -60,27 +60,22 @@ describe("layout", () => {
     expect(within(side).getByRole("button", { name: "Running now" })).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("Home greets you, offers things to try before the first message, and sends one with a click", async () => {
-    const api = new FakeApi();
-    await renderApp(api);
-    const tries = await screen.findByRole("group", { name: "Things to try" });
-    expect(within(tries).getAllByRole("button")).toHaveLength(4);
-    expect(screen.getByText(/What should we work on\?/)).toBeInTheDocument();
-    expect(screen.queryByText("Ask XENIO anything, or tell it what to do on your Mac.")).not.toBeInTheDocument();
-    await userEvent.click(within(tries).getByRole("button", { name: /today's DSA problem/ }));
-    expect(api.chat).toHaveBeenCalledWith("Give me today's DSA problem", "text", false);
-    expect(screen.getByText("XENIO can make mistakes. Check important info.")).toBeInTheDocument();
+  it("Home greets you and is only for talking", async () => {
+    await renderApp(new FakeApi());
+    expect(await screen.findByText(/What should we work on\?/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Speak to XENIO" })).toBeEnabled();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("makes the orb bigger or smaller, within limits", async () => {
+  it("makes the agent bigger or smaller, within limits", async () => {
     await renderApp(new FakeApi());
-    const bigger = await screen.findByRole("button", { name: "Bigger orb" });
+    const bigger = await screen.findByRole("button", { name: "Bigger agent" });
     await userEvent.click(bigger);
     expect(getLayout().orbStep).toBe(4);
     expect(bigger).toBeDisabled();
-    for (let i = 0; i < 4; i++) await userEvent.click(screen.getByRole("button", { name: "Smaller orb" }));
+    for (let i = 0; i < 4; i++) await userEvent.click(screen.getByRole("button", { name: "Smaller agent" }));
     expect(getLayout().orbStep).toBe(0);
-    expect(screen.getByRole("button", { name: "Smaller orb" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Smaller agent" })).toBeDisabled();
   });
 
   it("survives damaged or missing storage", () => {
@@ -137,9 +132,9 @@ describe("XENIO's talk engine", () => {
     api.snap = engineSnap();
     await renderApp(api);
     const main = await screen.findByRole("main");
-    expect(await within(main).findByText("Say “Hey Xenio” to talk")).toBeInTheDocument();
+    expect(await within(main).findByText("Say “Hey Xenio”, or press Talk")).toBeInTheDocument();
     act(() => api.emit("voice.changed", { stt: true, tts: true, engine: false, wake: false, wake_phrase: "hey xenio", problem: "the microphone stopped" }));
-    await waitFor(() => expect(within(main).queryByText("Say “Hey Xenio” to talk")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(main).queryByText("Say “Hey Xenio”, or press Talk")).not.toBeInTheDocument());
   });
 
   it("falls back to the browser's microphone when the engine is not running", async () => {

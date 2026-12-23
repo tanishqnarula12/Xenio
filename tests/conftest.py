@@ -37,6 +37,23 @@ def _no_system_settings(monkeypatch):
     return opened
 
 
+@pytest.fixture(autouse=True)
+def _no_notifications(monkeypatch):
+    """Tests never show a real notification on the Mac running them; the ones about notify() pass their own ``run``."""
+    from app.desktop import notify as module
+
+    real, shown = module.notify, []
+
+    def quiet(title, message, subtitle="", sound=True, run=None):
+        if run is not None:
+            return real(title, message, subtitle, sound, run=run)
+        shown.append((title, message, subtitle))
+        return True
+
+    monkeypatch.setattr(module, "notify", quiet)
+    return shown
+
+
 class _NoWindows:
     def session_locked(self):
         return False

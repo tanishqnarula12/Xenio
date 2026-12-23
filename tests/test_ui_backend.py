@@ -165,6 +165,9 @@ def test_the_page_is_served_with_a_strict_policy_and_never_outside_its_folder(st
     assert call(s, "GET", "/assets/app.js", token=False)[2]["Content-Type"].startswith("text/javascript")
     status, body, _ = call(s, "GET", "/../secret.txt", token=False)
     assert b"nope" not in body
+    (dist / "away.html").write_text("<!doctype html><title>XENIO</title>")
+    policy = {p: call(s, "GET", p, token=False)[2]["Content-Security-Policy"] for p in ("/", "/assets/app.js", "/away.html")}
+    assert "connect-src 'self' https://*.ts.net;" in policy["/away.html"] and "ts.net" not in policy["/"] + policy["/assets/app.js"]  # only this one asks whether XENIO Cloud is there
     assert call(s, "DELETE", "/", token=False)[0] == 405
 
 

@@ -50,9 +50,11 @@ def configured_limits(hermes_home: Path) -> dict[str, int]:
         text = (hermes_home / "config.yaml").read_text(encoding="utf-8")
     except OSError:
         return limits
-    block = re.search(r"(?m)^memory:\s*\n((?:[ \t]+.*\n?)*)", text)
+    # blank lines and comments inside the block, and a comment after a value, are all YAML (2026-12-21: a raised limit
+    # was read as the default)
+    block = re.search(r"(?m)^memory:[ \t]*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*\n)*)", text)
     for key, store in (("memory_char_limit", "memory"), ("user_char_limit", "user")):
-        hit = re.search(rf"(?m)^\s+{key}:\s*(\d+)\s*$", block.group(1)) if block else None
+        hit = re.search(rf"(?m)^[ \t]+{key}:[ \t]*(\d+)[ \t]*(?:#.*)?$", block.group(1)) if block else None
         if hit:
             limits[store] = int(hit.group(1))
     return limits

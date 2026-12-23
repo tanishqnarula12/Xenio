@@ -33,13 +33,13 @@ def xenio():
 
 
 def test_it_recognises_itself(xenio):
-    assert main._xenio_answers(xenio) is True
+    assert main._xenio_answers(xenio) == "running"
 
 
 def test_something_else_on_the_port_is_not_xenio():
     server = serving(b"<html><head><title>Another app</title></head></html>")
     try:
-        assert main._xenio_answers(server.server_port) is False
+        assert main._xenio_answers(server.server_port) == ""
     finally:
         server.shutdown()
 
@@ -49,7 +49,7 @@ def test_nothing_on_the_port_is_not_xenio():
     port = server.server_port
     server.shutdown()
     server.server_close()
-    assert main._xenio_answers(port) is False
+    assert main._xenio_answers(port) == ""
 
 
 def test_when_it_is_already_running_the_window_opens_and_nothing_else_starts(xenio, monkeypatch, capsys):
@@ -65,3 +65,26 @@ def test_no_browser_means_no_window(xenio, monkeypatch):
     monkeypatch.setattr(main, "_show_running_window", lambda: shown.append(True))
     assert asyncio.run(main._run_ui(None, SimpleNamespace(ui_port=xenio, no_browser=True))) == 0
     assert shown == []
+
+
+def test_a_xenio_that_is_closing_says_so_and_a_new_start_waits_for_it():
+    import http.server
+    import threading
+
+    class Closing(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("X-XENIO-Closing", "1")
+            self.end_headers()
+            self.wfile.write(b"<title>XENIO</title>")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Closing)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert main._xenio_answers(server.server_port) == "closing"
+    finally:
+        server.shutdown()
+        server.server_close()

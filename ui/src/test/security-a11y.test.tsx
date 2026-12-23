@@ -70,8 +70,8 @@ describe("accessibility", () => {
     await renderApp(new FakeApi(), "warroom");
     const nav = screen.getByRole("navigation", { name: "Mission Control" });
     expect(screen.getByRole("link", { name: "War Room" })).toHaveAttribute("aria-current", "page");
-    // wordmark + 11 everyday pages (DSA has its own; Today, the daily brief, since 2026-12-11) + Profile and Settings at the bottom
-    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(14);
+    // wordmark + 12 everyday pages (DSA has its own; Today, the daily brief, since 2026-12-11; Mail since 2026-12-23) + Profile and Settings at the bottom
+    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(15);
     expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute("href", "#/today");
     expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull(); // shown only while something waits
     expect(nav.querySelector(".sidebar-foot a[href='#/settings']")).not.toBeNull();
@@ -106,7 +106,7 @@ describe("accessibility", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Ready" })).toHaveAttribute("aria-live", "polite");
     act(() => api.emit("assistant.state", { state: "SEARCHING", connection: "connected", paused: false, approvals: 0, turn: "t1",
       tool: "web_search", error: null, background: { state: null, runs: 0, agents: 0 } }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Looking it up" })).toBeInTheDocument();
-    expect(screen.getByText("Looking it up: searching the web.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Searching the web" })).toBeInTheDocument();
+    expect(screen.getByText("One moment, finding what it needs.")).toBeInTheDocument();
   });
 });

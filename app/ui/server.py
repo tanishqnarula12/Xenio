@@ -9,6 +9,9 @@
 * ``GET /api/v1/events`` is a Server-Sent-Events stream of ``app.ui.events`` envelopes; ``?since=<seq>`` replays what a
   reconnecting page missed, or sends ``stream.reset`` when that is too old (the page then reloads its snapshot).
 
+* XENIO on your phone is a second server of this class with a ``door`` (app/ui/remote.py): also on 127.0.0.1, reached only
+  through your private Tailscale network, with its own checks and its own short list of routes. This one never changes.
+
 Each request runs in its own thread; work on XENIO's components goes through ``UiController``.
 """
 
@@ -27,10 +30,14 @@ from urllib.parse import unquote, parse_qs, urlsplit
 
 from app.ui.approvals import ApprovalError
 from app.ui.controller import SHARE_LIMIT, UiController, UiError, ui_dist
+from app.ui.remote import ASKING_ROUTES, RemoteError
+from app.voice.speech_text import after_wake_words
 
 log = logging.getLogger("xenio.ui")
 
 MAX_JSON = 256_000  # a 32,000-character message, escaped
+MAX_MAIL = 3_800_000  # a campaign's PDF (2.5 MB) as text
+MAX_HEARD = 128_000  # four seconds of a phone's sound, listened to for "Hey XENIO"
 UPLOAD_LIMIT = 80 * 1024 * 1024
 DRAIN_CAP = 4 * 1024 * 1024  # a too-large request up to this size is read (and dropped) so its 413 arrives
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
@@ -65,7 +72,7 @@ TEAM_ROUTES = (("GET", re.compile(r"/api/v1/engineering/runs")), ("POST", re.com
 
 class UiServer:
     def __init__(self, controller: UiController, host: str = "127.0.0.1", port: int = 8765, token: str | None = None,
-                 dist: Path | None = None, extra_origins: tuple[str, ...] = ()):
+                 dist: Path | None = None, extra_origins: tuple[str, ...] = (), door=None):
         if host not in ("127.0.0.1", "localhost", "::1"):
             raise ValueError("the XENIO UI only listens on this computer (127.0.0.1)")
         self.controller = controller
@@ -73,7 +80,9 @@ class UiServer:
         self.team_token = secrets.token_urlsafe(32)  # XENIO Code's door to the War Room: TEAM_ROUTES only (app/code/team.py)
         self.dist = dist or ui_dist()
         self.extra_origins = tuple(extra_origins)
+        self.door = door  # app/ui/remote.py: this server is the phone's, not this Mac's
         self.stopping = threading.Event()
+        self.closing = False  # XENIO was quit and is ending: every answer says so (app/main.py waits for it, then starts anew)
         self.httpd = _HTTPServer((host, port), _handler_for(self))
         self.port = self.httpd.server_address[1]
         self.host = host
@@ -122,6 +131,8 @@ def _handler_for(server: UiServer):
             self.send_header("Content-Length", str(len(body)))
             for key, value in {**SECURITY_HEADERS, **(extra or {})}.items():
                 self.send_header(key, value)
+            if server.closing:
+                self.send_header("X-XENIO-Closing", "1")
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -183,8 +194,8 @@ def _handler_for(server: UiServer):
                 raise UiError("that file is too large: at most 80 MB", 413)
             return self.rfile.read(length)
 
-        def _payload(self) -> dict:
-            raw = self._body()
+        def _payload(self, limit: int = MAX_JSON) -> dict:
+            raw = self._body(limit)
             if not raw:
                 return {}
             try:
@@ -213,6 +224,9 @@ def _handler_for(server: UiServer):
             self._dispatch("DELETE")
 
         def _dispatch(self, method: str) -> None:
+            if server.door is not None:
+                self._phone_dispatch(method)
+                return
             if not self._host_ok():
                 self._error(421, "this server only answers requests addressed to 127.0.0.1")
                 return
@@ -234,9 +248,12 @@ def _handler_for(server: UiServer):
             if team is None and not self._token_ok():
                 self._error(401, "missing or wrong XENIO UI token: open the address XENIO printed when it started")
                 return
+            self._answer(method, path, query)
+
+        def _answer(self, method: str, path: str, query: dict) -> None:
             try:
                 self._api(method, path, query)
-            except UiError as exc:
+            except (UiError, RemoteError) as exc:
                 self._error(exc.status, str(exc))
             except ApprovalError as exc:
                 self._error(exc.status, str(exc))
@@ -247,6 +264,100 @@ def _handler_for(server: UiServer):
             except Exception:  # noqa: BLE001 - never a stack trace to the browser
                 log.exception("UI request failed: %s %s", method, path)
                 self._error(500, "XENIO hit an internal error; details are in XENIO's log")
+
+        # ---- a phone's requests (app/ui/remote.py) ---------------------------------------------------------------------
+
+        phone: dict | None = None  # the device asking, once it has shown its key
+
+        def _phone_dispatch(self, method: str) -> None:
+            door = server.door
+            self.phone = None
+            if server.stopping.is_set():  # switched off: a connection kept open is not a way in
+                self.close_connection = True
+                self._error(503, "phone access is switched off")
+                return
+            try:
+                door.outside(self.headers)
+            except RemoteError as exc:
+                self.close_connection = True
+                self._error(exc.status, str(exc))
+                return
+            parts = urlsplit(self.path)
+            path, query = parts.path, parse_qs(parts.query)
+            if not path.startswith("/api/"):
+                if method != "GET":
+                    self._error(405, "method not allowed")
+                else:
+                    self._static(path)
+                return
+            if method != "GET" and self.headers.get("Origin") != door.origin():  # here it must be named, never missing
+                self._error(403, "requests that change something must come from XENIO's own page")
+                return
+            if (method, path) in ASKING_ROUTES:
+                try:
+                    self._asking(path)
+                except (UiError, RemoteError) as exc:
+                    self._error(exc.status, str(exc))
+                return
+            self.phone = door.device(self.headers)
+            if self.phone is None:
+                self._error(401, "this phone is not added to XENIO")
+                return
+            if not door.may(method, path):
+                self._error(403, "that can only be done on your Mac")
+                return
+            self._answer(method, path, query)
+
+        def _asking(self, path: str) -> None:
+            door, p = server.door, {} if self.command != "POST" else self._payload()
+            if path.endswith("/hello"):
+                return self._json(200, door.hello())
+            if path.endswith("/ask"):
+                return self._json(200, door.ask(str(p.get("name") or "")))
+            state, key = door.check(str(p.get("id") or ""), str(p.get("secret") or ""))
+            body = json.dumps({"state": state}).encode()
+            self._send(200, body, "application/json; charset=utf-8", {"Cache-Control": "no-store", **({"Set-Cookie": door.cookie(key)} if key else {})})
+
+        def _phone_api(self, method: str, route: str) -> bool:
+            """The few routes only a phone has. True: answered."""
+            door, phone = server.door, self.phone
+            if route == "/phone/me":
+                self._json(200, door.me(phone))
+            elif route == "/phone/screen":
+                data, kind = door.screen(phone)
+                self._send(200, data, kind, {"Cache-Control": "no-store"})
+            elif route == "/phone/live":
+                if method == "POST":
+                    door.slower(phone)
+                    self._json(200, {"ok": True})
+                else:
+                    self._live(*door.watch(phone))
+            elif route == "/phone/hear":
+                self._json(200, door.hear(phone, self._body(limit=MAX_HEARD), "fresh" in parse_qs(urlsplit(self.path).query)))
+            elif route == "/phone/push":
+                self._json(200, door.subscribe(phone, self._payload()))
+            elif route == "/phone/leave":
+                door.remove(phone["id"])
+                self._send(200, b'{"ok": true}', "application/json; charset=utf-8", {"Cache-Control": "no-store", "Set-Cookie": door.cookie(None)})
+            else:
+                return False
+            return True
+
+        def _live(self, records, done) -> None:
+            self.close_connection = True
+            try:
+                self.send_response(200)
+                for name, value in {"Content-Type": "application/octet-stream", "Cache-Control": "no-store", "Connection": "close",
+                                    **SECURITY_HEADERS}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                for record in records:
+                    self.wfile.write(record)
+                    self.wfile.flush()
+            except OSError:
+                pass  # the phone stopped looking
+            finally:
+                done()
 
         # ---- the API -------------------------------------------------------------------------------------------------
 
@@ -262,14 +373,27 @@ def _handler_for(server: UiServer):
             if route is None:
                 raise UiError("unknown API version", 404)
             m = re.fullmatch
+            phone = {"id": self.phone["id"], "act": False} if self.phone is not None else None
+            if phone is not None and self._phone_api(method, route):
+                return None
+            if phone is None and route == "/remote":  # this Mac's own page only: a phone never manages phones
+                if method == "GET":
+                    return self._json(200, ctl.remote_op("status", {}))
+                if method == "POST":
+                    p = self._payload()
+                    return self._json(200, ctl.remote_op(str(p.get("op") or ""), p))
             if method == "GET" and route == "/snapshot":
-                return self._json(200, ctl.snapshot())
+                snap = ctl.snapshot()
+                return self._json(200, server.door.snapshot(snap, self.phone) if phone is not None else snap)
             if method == "GET" and route == "/events":
                 return self._events(qi("since", 0, 0, 10**9))
             if method == "POST" and route == "/chat":
                 p = self._payload()
+                if phone is not None:
+                    phone["act"] = p.get("act") is True
                 return self._json(202, ctl.chat(str(p.get("text") or ""), "voice" if p.get("via") == "voice" else "text",
-                                                quiet=p.get("quiet") is True, files=p.get("files") if isinstance(p.get("files"), list) else None))
+                                                quiet=p.get("quiet") is True, files=p.get("files") if isinstance(p.get("files"), list) else None,
+                                                phone=phone))
             if method == "POST" and route == "/uploads":
                 return self._json(200, ctl.upload(unquote(self.headers.get("X-File-Name") or "file"), self._raw_body(UPLOAD_LIMIT)))
             if method == "POST" and route == "/chat/cancel":
@@ -281,9 +405,9 @@ def _handler_for(server: UiServer):
             if method == "POST" and route == "/chat/edit":
                 p = self._payload()
                 return self._json(202, ctl.chat_edit(str(p.get("message") or ""), str(p.get("text") or ""),
-                                                     p.get("files") if isinstance(p.get("files"), list) else None))
+                                                     p.get("files") if isinstance(p.get("files"), list) else None, phone=phone))
             if method == "POST" and route == "/chat/regenerate":
-                return self._json(202, ctl.chat_regenerate(str(self._payload().get("message") or "")))
+                return self._json(202, ctl.chat_regenerate(str(self._payload().get("message") or ""), phone=phone))
             if method == "POST" and route == "/chat/branch":
                 return self._json(200, ctl.chat_branch(str(self._payload().get("message") or "")))
             if method == "POST" and route == "/chats/share":
@@ -338,6 +462,8 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.end_grant())
             if method == "POST" and (hit := m(r"/approvals/([0-9a-f]{6,32})", route)):
                 p = self._payload()
+                if phone is not None:
+                    server.door.decide_ok(hit.group(1), str(p.get("decision") or ""))
                 return self._json(200, ctl.decide(hit.group(1), str(p.get("decision") or ""),
                                                   str(p.get("confirm_text") or "")))
             if method == "GET" and route == "/engineering/runs":
@@ -504,6 +630,14 @@ def _handler_for(server: UiServer):
             if method == "POST" and route == "/notifications":
                 p = self._payload()
                 return self._json(200, ctl.notifications_op(str(p.get("op") or ""), p))
+            if method == "GET" and route == "/mail":
+                return self._json(200, ctl.post_op("mail", "", {}, phone is not None))
+            if method == "POST" and route == "/mail":
+                p = self._payload(MAX_MAIL)
+                return self._json(200, ctl.post_op("mail", str(p.get("op") or "?"), p, phone is not None))
+            if method == "POST" and route == "/cloud" and phone is None:  # your Mac only
+                p = self._payload()
+                return self._json(200, ctl.post_op("cloud", str(p.get("op") or ""), p))
             if method == "GET" and route == "/brief":
                 return self._json(200, ctl.brief_op("get", {"fresh": q("fresh") == "1"}))
             if method == "POST" and route == "/brief":
@@ -518,7 +652,10 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.voice_level())
             if method == "POST" and route == "/voice/transcribe":
                 audio = self._body(limit=12_000_000)
-                return self._json(200, ctl.transcribe(audio, self.headers.get("Content-Type") or "audio/wav"))
+                said = ctl.transcribe(audio, self.headers.get("Content-Type") or "audio/wav")
+                if self.phone is not None:  # it starts with the "Hey XENIO" that woke it
+                    said = {**said, "text": after_wake_words(said["text"], ctl.settings.name)}
+                return self._json(200, said)
             if method == "POST" and route == "/voice/speak":
                 audio = ctl.speak(str(self._payload().get("text") or ""))
                 return self._send(200, audio, "audio/wav", {"Cache-Control": "no-store"})
@@ -533,7 +670,7 @@ def _handler_for(server: UiServer):
             for key, value in SECURITY_HEADERS.items():
                 self.send_header(key, value)
             self.end_headers()
-            seq = since
+            seq, door, phone = since, server.door, self.phone
             events, gap = ctl.hub.since(seq)
             ctl.hub.attach()
             try:
@@ -541,8 +678,12 @@ def _handler_for(server: UiServer):
                     self._sse({"v": 1, "seq": ctl.hub.seq, "id": "reset", "type": "stream.reset", "data": {}})
                     seq, events = ctl.hub.seq, []
                 while not server.stopping.is_set():
+                    if phone is not None and not door.still(phone["id"]):
+                        return  # removed on the Mac: nothing more, not even what already happened
                     for event in events:
-                        self._sse(event)
+                        shown = event if phone is None else door.event(event)
+                        if shown is not None:
+                            self._sse(shown)
                         seq = max(seq, event["seq"])
                     if not events:
                         self.wfile.write(b": keep-alive\n\n")
@@ -576,7 +717,10 @@ def _handler_for(server: UiServer):
             kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             if kind.startswith("text/") or kind in ("application/javascript", "application/json"):
                 kind += "; charset=utf-8"
-            cache = "no-cache" if target == index else "public, max-age=31536000, immutable"
-            self._send(200, target.read_bytes(), kind, {"Content-Security-Policy": CSP, "Cache-Control": cache})
+            # only the built files carry their own fingerprint in the name; the page, its worker and the manifest are asked for again
+            built = target.parent.name == "assets"
+            cache = "public, max-age=31536000, immutable" if built else "no-cache"
+            csp = CSP.replace("connect-src 'self'", "connect-src 'self' https://*.ts.net") if rel == "away.html" else CSP  # it asks whether XENIO Cloud is there
+            self._send(200, target.read_bytes(), kind, {"Content-Security-Policy": csp, "Cache-Control": cache})
 
     return Handler

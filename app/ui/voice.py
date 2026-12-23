@@ -27,13 +27,16 @@ from app.logging_setup import event
 from app.safety.permissions import APPROVE_TASK, interpret_answer
 from app.voice.assistant import State, VoiceAssistant, create_voice_stt, setup_realtime
 from app.voice.audio import LiveSpeaker, Microphone, MicrophoneUnavailable, rms
-from app.voice.speech_text import strip_wake_words
+from app.voice.live import _NARRATION, ACKNOWLEDGMENTS
+from app.voice.speech_text import strip_wake_words, to_speakable
 from app.voice.stt import STTError
 from app.voice.tts import create_tts
 from app.voice.wakeword import WakeWordError, create_busy_stop_detector, create_detectors
 
 log = logging.getLogger("xenio.ui.voice")
 
+SILENCE_SECONDS = 0.7  # longer than the pause between two sentences: after it XENIO is back to what it was doing
+_STATUS_PHRASES = frozenset(to_speakable(p).strip() for p in (*ACKNOWLEDGMENTS, *(phrase for _, phrase in _NARRATION)))  # said while working: not the answer
 PHASES = {State.RECORDING: "listening", State.TRANSCRIBING: "transcribing", State.SPEAKING: "speaking"}
 # "yes to all", "yes, do everything", "go ahead with the whole task", "don't ask me again"
 _WHOLE_TASK = re.compile(r"\b(?:all|everything|every\s+thing|whole\s+(?:task|thing)|entire\s+task|rest\s+of\s+(?:it|the|this)"
@@ -76,6 +79,9 @@ class UiVoice(VoiceAssistant):
         except Exception:  # noqa: BLE001 - the switch still holds for this run
             pass
 
+    def about_notices(self, text: str) -> str | None:
+        return self.ctl.notices_said(text)
+
     @property
     def wake_available(self) -> bool:
         return self._wake is not None
@@ -85,10 +91,33 @@ class UiVoice(VoiceAssistant):
             self.ctl.state.heard = ""  # a new request: the last one's words go
         super().set_state(state)
         phase = PHASES.get(state, "")
+        if phase != "speaking":
+            self.ctl.state.saying = ""
         if self.ctl.state.voice != phase:
             self.ctl.state.voice = phase
             self.ctl.state.voice_since = time.time() * 1000
             self.ctl.publish_state()
+
+    def _guard_name(self, text: str, started: bool) -> None:
+        """Each thing said, as it starts and ends: whether it is the answer or only "Checking...", for the phase shown."""
+        super()._guard_name(text, started)
+        self._said = getattr(self, "_said", 0) + 1
+        if started:
+            self._now_saying("quiet" if text in _STATUS_PHRASES else "answer")
+            return
+        this = self._said
+        try:  # its sound was handed over, and is heard for this much longer
+            left = float(getattr(self.speaker, "queued_seconds", lambda: 0.0)())
+            asyncio.get_running_loop().call_later(left + SILENCE_SECONDS, lambda: self._now_saying("quiet") if self._said == this else None)
+        except RuntimeError:  # no loop (tests that drive the callback directly)
+            pass
+
+    def _now_saying(self, what: str) -> None:
+        state = self.ctl.state
+        if state.turn is None or state.saying == what:
+            return
+        state.saying = what
+        self.ctl.publish_state()
 
     def level(self) -> float:
         """0..1 for the orb: XENIO's own voice while it speaks, the microphone otherwise."""
@@ -99,7 +128,14 @@ class UiVoice(VoiceAssistant):
         self._mic_level = rms(frame)
         if self._state is State.IDLE and self._recorder is None and not self._may_wake():
             return  # paused, "Hey XENIO" switched off, or a typed request is running: nothing can wake XENIO
+        if self._state is State.IDLE and self._recorder is None and self.ctl.woken_by_phone():
+            if self._wake is not None:
+                self._wake.reset()  # a phone beside the Mac heard it first: one "Hey XENIO", one answer
+            return
+        was_idle = self._state is State.IDLE and not self._wake_event.is_set()
         super().feed_frame(frame)
+        if was_idle and self._wake_event.is_set():
+            self.ctl.woke("mac")
 
     def _may_wake(self) -> bool:
         ctl = self.ctl
@@ -131,7 +167,11 @@ class UiVoice(VoiceAssistant):
         """The chat's hands button (Skydive-style): on, XENIO listens all the time without the wake word, does what it
         hears on the screen and answers in short text, never out loud; off, back to normal."""
         on = bool(on)
-        self.hands = on
+        was, self.hands = self.hands, on
+        if was and not on:  # off means off: what it is doing ends too (2026-12-21: it went on clicking for 4 s after)
+            from app import realtime
+
+            realtime.runtime().stop("Reflex was switched off")
         self.ctl.state.hands, self.ctl.state.heard = on, ""
         event(log, "Hands mode", on=on)
         if on:
@@ -188,11 +228,11 @@ class UiVoice(VoiceAssistant):
         """A typed request's answer, spoken like a spoken one - only while nothing else is being heard or said."""
         await self._say_while_idle(text)
 
-    async def announce(self, text: str) -> bool:
+    async def announce(self, text: str, chime: bool = True) -> bool:
         """A reminder or a notification: a chime, then the words - only while XENIO is not busy with the user."""
         if self.ctl.turn_running():
             return False
-        return await self._say_while_idle(text, chime=True)
+        return await self._say_while_idle(text, chime=chime)
 
     async def _say_while_idle(self, text: str, chime: bool = False) -> bool:
         if self._state is not State.IDLE or self.tts is None or not text.strip():

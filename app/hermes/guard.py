@@ -11,6 +11,8 @@ Undo: ``hermes plugins disable xenio-guard`` (and delete the plugin folder).
 from __future__ import annotations
 
 import filecmp
+import logging
+import os
 import re
 import shutil
 import subprocess
@@ -30,6 +32,7 @@ TOOL_SEARCH_PLACEHOLDER = "${XENIO_TOOL_SEARCH}"
 _TOOL_SEARCH_OFF = {"off", "false", "no", "0"}
 SOURCE_DIR = PROJECT_ROOT / "hermes_plugin" / PLUGIN_NAME
 PLUGIN_FILES = ("plugin.yaml", "__init__.py")
+log = logging.getLogger("xenio.hermes")
 
 
 @dataclass
@@ -75,37 +78,54 @@ def guard_live(data_dir: Path, hermes_home: Path | None = None) -> tuple[bool | 
                    "active in it. Stop it with `hermes gateway stop` (or quit the Hermes app), then start XENIO again")
 
 
-def stale_gateway(data_dir: Path, hermes_home: Path | None = None) -> int | None:
+def keep_current(hermes_home: Path | None = None) -> bool:
+    """After an update of XENIO, its plugin in Hermes is the old one until somebody runs --install-guard, and nobody does (a month went by, 2026-12-23).
+    So XENIO copies its own files there at every start when they differ. Installing it the first time also changes Hermes' settings and stays a step
+    of its own. True: Hermes has to load it anew."""
+    target = _target(hermes_home or default_hermes_home())
+    try:
+        if not all((target / name).is_file() for name in PLUGIN_FILES):
+            return False
+        old = [name for name in PLUGIN_FILES if not filecmp.cmp(SOURCE_DIR / name, target / name, shallow=False)]
+        for name in old:
+            fresh = target / f".{name}.new"
+            shutil.copyfile(SOURCE_DIR / name, fresh)
+            os.replace(fresh, target / name)
+    except OSError as exc:  # the old one still guards; --health says that it is outdated
+        log.warning("XENIO's plugin in Hermes could not be updated: %s", type(exc).__name__)
+        return False
+    if old:
+        log.info("XENIO's plugin in Hermes was updated")
+    return bool(old)
+
+
+def stale_gateway(data_dir: Path, hermes_home: Path | None = None, changed: bool = False) -> int | None:
     """The pid of a running gateway that carries XENIO's guard but loaded older XENIO code than this, or None.
 
-    A guarded gateway with no record of its code predates the record itself, so it is older code too. A gateway XENIO
-    did not start is never touched here (guard_live reports it instead)."""
+    A guarded gateway with no record of its code predates the record itself, so it is older code too. ``changed``: the
+    plugin was just updated, so it is older whatever it recorded. A gateway XENIO did not start is never touched here
+    (guard_live reports it instead)."""
     from app.hermes.fingerprint import code_fingerprint, recorded_gateway_code
 
     pid = gateway_pid(hermes_home)
     if pid is None or guard_live(data_dir, hermes_home)[0] is not True:
         return None
     record = recorded_gateway_code(data_dir)
-    if record.get("pid") == pid and record.get("code") == code_fingerprint(PROJECT_ROOT):
+    if not changed and record.get("pid") == pid and record.get("code") == code_fingerprint(PROJECT_ROOT):
         return None
     return pid
 
 
 def restart_stale_gateway(data_dir: Path, command: tuple[str, ...] = (), hermes_home: Path | None = None,
-                          run=subprocess.run, wait: float = 15.0) -> int | None:
+                          run=subprocess.run, wait: float = 15.0, changed: bool = False) -> int | None:
     """Stop a gateway that runs outdated XENIO code; the next connection starts a fresh one (it is started on demand).
     Returns the stopped gateway's pid, or None when nothing had to be done."""
-    import logging
-    import os
-    import time
-
     from app.logging_setup import event
 
-    pid = stale_gateway(data_dir, hermes_home)
+    pid = stale_gateway(data_dir, hermes_home, changed)
     if pid is None:
         return None
-    event(logging.getLogger("xenio.hermes"), "Restarting Hermes' gateway: it runs XENIO code from before an update",
-          pid=pid)
+    event(log, "Restarting Hermes' gateway: it runs XENIO code from before an update", pid=pid)
     env = {**os.environ, **({"HERMES_HOME": str(hermes_home)} if hermes_home else {})}
     try:
         run([_hermes_executable(command), "gateway", "stop"], capture_output=True, text=True, timeout=30, env=env,
@@ -121,7 +141,6 @@ def restart_stale_gateway(data_dir: Path, command: tuple[str, ...] = (), hermes_
 def gateway_pid(hermes_home: Path | None = None) -> int | None:
     """The running Hermes gateway's pid (``gateway.lock``), or None when none runs."""
     import json
-    import os
 
     try:
         pid = int(json.loads(((hermes_home or default_hermes_home()) / "gateway.lock").read_text(encoding="utf-8"))

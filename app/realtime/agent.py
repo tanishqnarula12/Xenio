@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from app.logging_setup import event
 from app.realtime.commands import Command, CommandError, LineSplitter, parse
 from app.realtime.executor import Executor, NeedsYes, Refused, in_app_target
-from app.realtime.planner import Planner, PlannerError
+from app.realtime.planner import Planner, PlannerError, TurnCut
 from app.realtime.screen import Screen, Snapshot, Watcher
 
 log = logging.getLogger("xenio.realtime")
@@ -37,6 +37,7 @@ TAKEOVER_GIVE_UP_S = 25.0
 MAX_ACTS_PER_TURN = 6
 LONG_TURNS = 40  # a long chained task ("message A, B and C, then add ... and turn on ...")
 LONG_DEADLINE_S = 300.0
+STUCK_LIMIT = 3  # this many refused repeats (each one followed by a fresh look with a screenshot) before it asks the user
 
 SYSTEM = """You are XENIO's hands: you operate the user's Mac in real time while they watch and talk to you. Each turn you get the task, anything the user said since, what you already did, and the screen as it is NOW: the app, its controls numbered #N, and its visible text (sometimes a screenshot).
 
@@ -66,6 +67,7 @@ How to work:
 - To search a site or app, type into its search field with \\n at the end.
 - If the commands you write finish the task (nothing left to see or decide), end the same reply with done "...": no extra turn to check. If a step fails you will be told.
 - If the screen already shows the task done, write done at once. Never repeat a step that already worked.
+- If a step changed nothing, do not write it again: use another control, the keyboard, a menu, or scroll to what you need.
 - The user's newest words override the original task.
 - "Just before" says what the user asked earlier: "now open chat", "message him", "there" refer to it. Stay in the app and site in front unless told otherwise.
 - open is ONLY for launching a Mac app or going to a web address. A section inside the app or site in front (its messages/chats/inbox, a profile, settings, a tab) is reached by clicking it - "Messages" on a website is that site's messages, never the Messages app.
@@ -132,6 +134,9 @@ class Agent:
         self._steered = 0
         self._started = 0.0
         self._prefetch: tuple[str, asyncio.Task] | None = None
+        self._refused = 0  # repeats refused in this task
+        self._look = False  # the next turn sees a screenshot too (the control list alone led to a repeat)
+        self.last_screen: Snapshot | None = None  # what the last turn saw: words that name one of its controls are for XENIO
         self.context: list[str] = []  # the user's last requests and what came of them (set by the runtime)
 
     # ---- the user, while it works ------------------------------------------------------------------------------------
@@ -154,6 +159,28 @@ class Agent:
         self._stop_why = why
         if self._turn_cancel is not None:
             self._turn_cancel.set()
+
+    def names_a_control(self, text: str) -> bool:
+        """Up to four words that are the name of a control on the screen being worked on ("Untitled one", "the History tab")."""
+        words = re.sub(r"^(?:the|this|that|now|and)\s+|\s+(?:button|tab|link|one|page)$", "", _norm(text)).strip()
+        snap = self.last_screen
+        if snap is None or not 3 <= len(words) or len(words.split()) > 4:
+            return False
+        return any(_norm(str(e.get("name") or "")) == words for e in snap.elements)
+
+    def close(self) -> None:
+        """XENIO is closing: the task ends, nothing more is typed or clicked, and the screen helper and connections go."""
+        self.stop("XENIO is closing")
+        if self._prefetch is not None:
+            self._prefetch[1].cancel()
+            self._prefetch = None
+        for part in (self.planner, self.screen):
+            close = getattr(part, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - it is closing anyway
+                    log.debug("closing the screen agent", exc_info=True)
 
     # ---- speculation: planning starts while the user is still talking ----------------------------------------------
 
@@ -199,6 +226,10 @@ class Agent:
         """A plain go-there request whose place is a control on the screen now: the click, without asking the model.
         Two tabs or windows side by side ("open both in split mode"): the browser's own menu commands, no model."""
         self._direct_final = False
+        address = _bare_address(task)
+        if address:  # "crm.example.in": the page itself (2026-12-18: the model typed it into the search field three times)
+            self._direct_final = True
+            return (f'open "{address}"\ndone "Opened {address}."', await asyncio.to_thread(self.screen.read, False))
         if _SPLIT_VIEW.search(task):
             snap = await asyncio.to_thread(self.screen.read, False)
             lines = []
@@ -294,6 +325,7 @@ class Agent:
         self._stopped, self._stop_why, self.paused = False, "", False
         self._corrections = []
         self._started = time.monotonic()
+        self._refused, self._look = 0, False
         self.executor.typed = ""
         self.executor.approved = set(approved or ())
         self.executor.scope = scope
@@ -310,7 +342,8 @@ class Agent:
             checked = False
             if long_task:
                 max_turns, deadline_s = max(max_turns, LONG_TURNS), max(deadline_s, LONG_DEADLINE_S)
-            one_shot = is_one_shot(task)  # "next story", "pause": done after the first reply's steps
+            single = is_single_click(task)  # "click next": one click is the whole job (2026-12-18: it clicked Next five times)
+            one_shot = single or is_one_shot(task)  # "next story", "pause": done after the first reply's steps
             visual = bool(_VISUAL.search(task))
             media = bool(_MEDIA.search(task))  # play/pause is a toggle: a second click undoes the first  # drawing, design, moving things: the model needs to see where
             nav = _nav_target(task) or _final_target(task)  # "open messages", "... and open the Keychron": done when there
@@ -343,12 +376,14 @@ class Agent:
                     source = _replay(answer)
                     cancel = asyncio.Event()
                 else:
-                    snap = await asyncio.to_thread(self.screen.read, True if visual else None)
+                    snap = await asyncio.to_thread(self.screen.read, True if visual or self._look else None)
+                    self._look = False
                     timing["read_ms"] = round(snap.read_ms)
                     cancel = asyncio.Event()
                     source = self.planner.stream(self._messages(task, snap, steps, self._corrections, last_note),
                                                  vision=bool(snap.image), cancel=cancel)
                 self._turn_cancel = cancel
+                self.last_screen = snap
                 corrections_at_start = self._steered
                 self.on_event("thinking", turn=turn)
                 splitter = LineSplitter()
@@ -367,6 +402,9 @@ class Agent:
                             ctx["acted"] += 1
                             ctx["last_t"] = time.monotonic()
                             ctx["big"] = ctx["big"] or bool(value)
+                            if single and steps and steps[-1].line.startswith(("click", "double")):
+                                ctx["end"] = Command("done", text="Done.")
+                                return True
                             reached = _reached(nav, steps[-1].line if steps else "")
                             if reached and not self._corrections:
                                 # "open messages" and Messages was just clicked: done once the screen has changed
@@ -413,10 +451,16 @@ class Agent:
                             break
                     if not stop_reading:
                         await handle(splitter.flush())
-                except asyncio.CancelledError:
+                except (TurnCut, asyncio.CancelledError) as exc:
+                    me = asyncio.current_task()
+                    if me is not None and me.cancelling():  # this whole task is being ended (XENIO is closing): never carry on
+                        self.stop("XENIO is closing")
+                        raise asyncio.CancelledError from None
                     if self._stopped:
                         continue
                     if self._steered == corrections_at_start:
+                        if isinstance(exc, TurnCut):
+                            continue
                         raise
                     timing["steered"] = True  # the user spoke: plan again with their words, from the screen as it is
                 except PlannerError as exc:
@@ -553,12 +597,20 @@ class Agent:
             n = in_app_target(cmd, snap, self.task)
             if n is not None:  # the app in front has it: click it there, never launch a same-named app
                 cmd = Command("click", ref=n, raw=f"click #{n}")
-        progress = sum(1 for s in steps if s.ok and s.line.startswith(("type", "key", "hotkey")))
-        key = f"{snap.signature()[:2]}|{cmd.raw}|{progress}"  # the same click after new text sent is not a loop
-        seen[key] = seen.get(key, 0) + 1
-        if seen[key] > 2:
-            return ("end", Command("ask", text="I keep doing the same step without getting anywhere. What should I do instead?"))
         name = _target_name(cmd, snap)
+        repeat = self._repeats(cmd, name, snap, steps, seen)
+        if repeat:
+            # 2026-12-18 and 21: "I keep doing the same step without getting anywhere" ended a third of the tasks. A repeat is not done; the
+            # next turn gets a screenshot as well as the list, and is told what did not work, so it finds another way
+            self._refused += 1
+            self._look = True
+            if self._refused > STUCK_LIMIT:
+                where = f" “{name[:40]}”" if name else ""
+                return ("end", Command("ask", text=f"I can't get past{where} here. Tell me what to click." if where else
+                                       "I'm stuck on this screen. Tell me what to click."))
+            steps.append(Step(_described(cmd, name), False, f"not done again: {repeat}"))
+            await self.watcher.settle(time.monotonic(), first=0.8, quiet=0.2, cap=1.5)  # the page may only be slow
+            return ("replan", f"{_described(cmd, name)} was not done again: {repeat}. If the screen shows the task done, write done; else do it another way")
         why = not_asked(cmd, name, " ".join([self.task, *self._corrections]))
         if why:  # the model went further than the user's words (measured: "open the chat" also sent "hello")
             steps.append(Step(_described(cmd, name), False, f"not done: {why}"))
@@ -606,6 +658,30 @@ class Agent:
         return ("acted", done.changes_screen)
 
 
+    def _repeats(self, cmd: Command, name: str, snap: Snapshot, steps: list[Step], seen: dict) -> str:
+        """Why this step is only the last one over again ("" when it is not)."""
+        line = _described(cmd, name)
+        if cmd.verb == "wait":
+            return ""
+        last = next((s for s in reversed(steps) if s.ok and not s.line.startswith("wait")), None)
+        if cmd.verb == "type" and last is not None and last.line == line:
+            return "you just typed exactly that; the page may still be loading"
+        if cmd.verb in ("scroll", "press"):  # said many times on purpose ("next", "scroll more"): only an endless run is a loop
+            key = f"{snap.signature()[:2]}|{line}"
+            seen[key] = seen.get(key, 0) + 1
+            return "it has been done many times here" if seen[key] > 5 else ""
+        progress = sum(1 for s in steps if s.ok and s.line.startswith("type"))  # the same click after new text is not a loop
+        screen = f"{snap.wid}|{hash(snap.table())}|{line}|{progress}"  # the very same screen: that step changed nothing here
+        place = f"{snap.signature()[:2]}|{line}|{progress}"
+        if seen.get(screen, 0) >= 1:
+            return "it was done on this same screen and changed nothing"
+        if seen.get(place, 0) >= 3:
+            return "it was done three times here already"
+        seen[screen] = seen.get(screen, 0) + 1
+        seen[place] = seen.get(place, 0) + 1
+        return ""
+
+
 def _by_name(snap: Snapshot, ref: int, name: str) -> int | None:
     """The control the model meant: #ref when its name fits ``name``, else the one named so (nearest number wins)."""
     def key(s: str) -> str:
@@ -614,10 +690,16 @@ def _by_name(snap: Snapshot, ref: int, name: str) -> int | None:
     if not want:
         return ref
     e = snap.element(ref)
-    if e is not None and (key(e.get("name", "")) == want or want in key(e.get("name", "")) or key(e.get("name", "")) in want and key(e.get("name", ""))):
+    mine = key(e.get("name", "")) if e is not None else ""
+    if mine and (mine.startswith(want) or mine in want):
         return ref
-    named = [x for x in snap.elements if key(x.get("name", "")) == want] or \
-            [x for x in snap.elements if want in key(x.get("name", ""))]
+    named = [x for x in snap.elements if key(x.get("name", "")) == want]
+    if not named and mine and want in mine:
+        return ref
+    if not named:  # inside a longer name: the shortest one is the control itself, the longest is the box round everything
+        named = [x for x in snap.elements if want in key(x.get("name", ""))]
+        shortest = min((len(x.get("name", "")) for x in named), default=0)
+        named = [x for x in named if len(x.get("name", "")) <= shortest + 20]
     if not named:
         return ref if e is not None and not e.get("name") else None
     return int(min(named, key=lambda x: abs(int(x["n"]) - ref))["n"])
@@ -794,10 +876,33 @@ def is_long(task: str) -> bool:
     return len(task_parts(task)) >= 3 or len(task.split()) >= 18
 
 
+_SINGLE_CLICK = re.compile(r"^(?:(?:now|ok|okay|please|xenio|and|then|just)\W+)*(?:click|tap|press|hit)\s+(?:on\s+)?(?:the\s+)?[\w' -]{2,40}[.!]*$", re.I)
+
+
+def is_single_click(task: str) -> bool:
+    """ "Click next.", "tap the History tab": that one click, nothing after it."""
+    words = " ".join((task or "").split())
+    return (bool(_SINGLE_CLICK.match(words)) and len(words.split()) <= 7
+            and not re.search(r"\b(?:and|then|until|till|times|twice|every|each|all|keep|both|to|if)\b", re.sub(r"^\W*(?:and|then)\W+", "", words), re.I))
+
+
+_ADDRESS = re.compile(r"^(?:(?:now|please|ok|okay|open|go to|visit)\s+)*(?P<url>(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,10}(?:/\S*)?)[.!]*$", re.I)
+
+
+def _bare_address(task: str) -> str:
+    """A web address said on its own, or after "open" ("crm.example.in"); "" for anything else (and for a file name)."""
+    m = _ADDRESS.match(" ".join((task or "").split()))
+    url = m.group("url").rstrip(".") if m else ""
+    from app.realtime.executor import _URL
+
+    return url if _URL.match(url) else ""
+
+
 def is_one_shot(task: str) -> bool:
     """One action is the whole job: "next story", "pause", "scroll down", "go back" (no "and", short)."""
     words = " ".join((task or "").split())
-    return (bool(_ONE_SHOT.match(words)) and len(words.split()) <= 6
+    scrolls = re.match(r"^(?:(?:now|ok|okay|please|xenio|just)\W+)*scroll\b", words, re.I)  # "scroll up a little bit, just a little bit"
+    return (bool(_ONE_SHOT.match(words)) and len(words.split()) <= (12 if scrolls else 6)
             and not re.search(r"\b(?:and|then|until|till|times|every|forever|keep|continuously|all|through)\b", words, re.I))
 
 

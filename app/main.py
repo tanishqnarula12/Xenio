@@ -91,10 +91,10 @@ def build_path_policy(settings: Settings) -> PathPolicy:
 
 
 def build_orchestrator(settings: Settings, gate: PermissionGate) -> Orchestrator:
-    from app.hermes.guard import restart_stale_gateway
+    from app.hermes.guard import keep_current, restart_stale_gateway
 
     # Hermes' gateway keeps the XENIO code it loaded at its start: after an update, restart it before connecting
-    restarted = restart_stale_gateway(settings.data_dir, settings.hermes.command)
+    restarted = restart_stale_gateway(settings.data_dir, settings.hermes.command, changed=keep_current())
     hermes = create_hermes_client(settings.hermes, settings.data_dir)
     paths = build_path_policy(settings)
     if settings.hermes.nabh is not None:
@@ -343,16 +343,20 @@ def _app_identity() -> str:
     return f"started by {os.environ.get('__CFBundleIdentifier') or os.environ.get('TERM_PROGRAM') or 'a terminal'}"
 
 
-def _xenio_answers(port: int) -> bool:
-    """Is it XENIO that has this port? Its page says so, and that needs no session key."""
+def _xenio_answers(port: int) -> str:
+    """Is it XENIO that has this port? "running", "closing" (it was quit and is still ending), or "" (no). Its page says so, and that needs
+    no session key."""
+    import http.client
     import urllib.request
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(f"http://127.0.0.1:{port}/", timeout=1.5) as page:
-            return b"<title>XENIO" in page.read(2000)
-    except OSError:
-        return False
+            if page.headers.get("X-XENIO-Closing"):
+                return "closing"
+            return "running" if b"<title>XENIO" in page.read(2000) else ""
+    except (OSError, http.client.HTTPException):
+        return ""
 
 
 def _show_running_window() -> None:
@@ -382,9 +386,20 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     """XENIO's interface in the browser: the same orchestrator, gate, engineering team and scheduler as the other
     modes; the browser answers the PermissionGate's questions (app/ui)."""
     import signal
+    import threading
     import webbrowser
 
-    if _xenio_answers(args.ui_port):  # before anything else starts: a second copy must not touch the first one's Hermes
+    from app import shutdown
+
+    answers = _xenio_answers(args.ui_port)
+    if answers == "closing":  # quit and opened again at once: the last one is let go first, instead of "already running" and no window
+        print("The last XENIO is still closing. Waiting for it...")
+        for _ in range(60):
+            await asyncio.sleep(0.25)
+            answers = _xenio_answers(args.ui_port)
+            if answers != "closing":
+                break
+    if answers == "running":  # before anything else starts: a second copy must not touch the first one's Hermes
         print("XENIO is already running. Showing its window.")
         if not args.no_browser:
             _show_running_window()
@@ -437,6 +452,7 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     ctl.calendar = default_calendar()  # meeting briefings (Phase 9): the user's own Google Calendar, read only
     if getattr(orchestrator, "fast", None) is not None:
         orchestrator.fast.brief = lambda: ctl.daily_brief  # "play today's brief": the brief, never Spotify
+        orchestrator.fast.outreach = lambda text: ctl.post.office.about(text)  # "who replied?"
     if engineering is not None:
         engineering.phantom = ctl.phantom
     if getattr(orchestrator, "gateway_restarted", None):
@@ -461,15 +477,24 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
         from app.code import team as code_team
 
         code_team.write_bridge(settings.data_dir, server.url, server.team_token)
-    if not args.ui_no_orb and ctl.ui_settings()["orb_overlay"]:
-        import threading
+    from app.ui.remote import Remote
 
+    ctl.remote = Remote(ctl, settings.data_dir)  # XENIO on your phone: closed unless you left it open (Settings, Phone)
+    threading.Thread(target=ctl.remote.start, name="xenio-remote-start", daemon=True).start()
+    ctl.post.office.start()  # the mailroom (does nothing until you switch it on), or the line to XENIO Cloud
+    if not args.ui_no_orb and ctl.ui_settings()["orb_overlay"]:
         from app.overlay import OrbHelper, supported
 
         if supported():  # the floating orb + summon shortcut (built on first use: ~30 s, in the background)
             ctl.overlay = OrbHelper(f"{server.url}?view=orb#token={server.token}", settings.data_dir / "orb.lock")
             ctl.overlay.on_event = ctl.record_system
-            ctl.overlay.on_quit = lambda: os.kill(os.getpid(), signal.SIGTERM)  # Quit means all of XENIO, by the same way out as a normal stop
+
+            def quit_all() -> None:  # Quit means all of XENIO, by the same way out as a normal stop, and within a limit
+                server.closing = True
+                shutdown.arm()
+                os.kill(os.getpid(), signal.SIGTERM)
+
+            ctl.overlay.on_quit = quit_all
 
             def start_orb() -> None:
                 # Mission Control opens in its own Mac window (XENIO Orb's), the browser only when that cannot work
@@ -492,6 +517,8 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError):  # Windows: Ctrl+C arrives as KeyboardInterrupt
             pass
+    if sys.platform == "darwin":
+        ctl.read_mac_notices()  # says other apps' notifications out loud, once you switched that on
     background = [asyncio.ensure_future(ctl.start()), asyncio.ensure_future(ctl.watch())]
     if learned is not None:
         from app.integrations import nabh as nabh_module
@@ -502,6 +529,7 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
 
     background.append(asyncio.ensure_future(keep_coaching(ctl.deliver_notifications)))  # today's DSA problem ready, and the reminders
     background.append(asyncio.ensure_future(ctl.keep_briefing()))  # the daily brief, once a morning at the chosen time
+    background.append(asyncio.ensure_future(ctl.watch_music()))  # the song playing now, for the agent on Home
     background.append(asyncio.ensure_future(ctl.keep_backing_up()))  # the daily encrypted backup to Google Drive, once set up
     if proactive is not None:
         background.append(asyncio.ensure_future(proactive.run_forever(deliver=ctl.deliver_notifications)))
@@ -515,13 +543,21 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
         await stop.wait()
     finally:
         print("Stopping XENIO...")
+        server.closing = True  # a new copy waits for this one instead of saying "already running"
+        shutdown.arm()
         ctl.record_system("XENIO stopped")
+        from app import realtime
+
+        threading.Thread(target=realtime.runtime().close, daemon=True, name="xenio-rt-close").start()  # Reflex lets go of the mouse and keyboard first
         confirmer.cancel_all()
-        for task in background:
-            task.cancel()
-        await asyncio.gather(*background, return_exceptions=True)  # the talk engine releases the mic and speaker
+        await shutdown.cancel_all(background)  # the talk engine releases the mic and speaker
         if ctl.overlay is not None:
             ctl.overlay.stop()
+        await asyncio.to_thread(ctl.post.close)
+        try:  # the phone's door first, and XENIO's own Tailscale with it
+            await asyncio.wait_for(asyncio.to_thread(ctl.remote.close), 6)
+        except (asyncio.TimeoutError, OSError):
+            pass
         server.stop()
         if engineering is not None:
             from app.code import team as code_team

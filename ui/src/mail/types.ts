@@ -1,0 +1,90 @@
+/** The mailroom (app/mail/room.py) as the pages see it, on the Mac, the phone and XENIO Cloud alike. Times are seconds since 1970. */
+export type LetterState = "waiting" | "holding" | "failed" | "unsure" | "sending" | "sent" | "declined";
+export type Importance = "urgent" | "important" | "normal" | "low" | "";
+
+export interface Letter {
+  id: string; kind: "reply" | "new" | "nudge" | "cold" | "follow" | "try"; company?: string; state: LetterState; to_address: string; subject: string; body: string; origin: string; why: string; send_at: number | null;
+  made: number; changed: number; sent: number | null; error: string; from: { sender: string; summary: string; importance: Importance; at: number } | null; steps: { at: number; what: string }[];
+  /** The PDF that goes with it, who of your outreach it is for, and its conversation in Gmail; "" when there is none. */
+  attach: string; prospect: string; thread: string;
+}
+export interface InMail { id: string; thread: string; sender: string; address: string; subject: string; at: number; importance: Importance; summary: string; deadline: string; did: string; remind: number | null }
+export interface MailRule { id?: string; when: string; do: "reply" | "tell" | "ignore"; text: string }
+export interface MailSettings { on: boolean; alone: boolean; hold_minutes: number; name: string; instructions: string; rules: MailRule[]; quiet_from: string; quiet_to: string; tz: string; /** rupees a month, for the model */ budget: number; /** calls and interviews go into your calendar */ calendar: boolean }
+export interface CloudServer { linked: boolean; address: string; busy: boolean; step: string; link: string; error: string; problem: string; phone_on: boolean; update: boolean; heard: number | null }
+export interface MailState {
+  version: string; on: boolean; account: string; can_read: boolean; can_send: boolean; /** XENIO may look at your Google Sheets */ can_sheets?: boolean; problem: string; looked: number | null; now: number; settings: MailSettings;
+  waiting: Letter[]; done: Letter[]; mail: InMail[]; where?: "mac" | "cloud"; cloud?: { address: string; heard: number | null; since: number } | null; allowing?: boolean;
+  /** Only the Mac's own window has it. */
+  server?: CloudServer;
+  campaigns?: Campaign[]; digest?: Digest; me?: Me; /** rupees, this month */ spent?: number;
+  made?: string; campaign?: CampaignDetail; letters?: SentLetter[]; sheet?: Sheet; me_read?: MeRead; saved?: string;
+}
+
+/** What matters in your mail right now (app/mail/digest.py): one list for the brief, the pages and "what needs my attention?". */
+export type NeedKind = "google" | "allow" | "paused" | "clash" | "date" | "todo" | "letter" | "failed" | "due" | "mail" | "ask" | "start" | "asked" | "missing" | "sheet";
+export interface Need {
+  rank: number; kind: string; title: string; text: string; id: string; /** what one press does about it, or what it opens */ do: "" | "letter" | "campaign" | "allow" | "seen" | "date_in";
+  /** the answer that goes with it, its conversation in Gmail, its entry in your calendar; "" when there is none */
+  letter: string; thread: string; link?: string;
+  /** Only on Today, whose list is of the whole day (app/daily_brief.py). */
+  href?: string; action?: string;
+}
+export interface DayCount { sent: number; first: number; follow: number; alone: number; yours: number; answered: number; interested: number; read: number; important: number }
+export interface Matter { id: string; thread: string; sender: string; summary: string; importance: Importance; deadline: string; at: number }
+export interface Digest { needs: Need[]; n: number; say: string; did: string; next: string; matters: Matter[]; coming: Agreed[]; today: DayCount; yesterday: DayCount }
+/** A time that is agreed, or one that XENIO asks you about first (app/mail/diary.py). */
+export interface Agreed {
+  id: string; prospect: string; who: string; person: string; role: string; what: string; about: string; start: number; minutes: number; whole: boolean; place: string; state: "fixed" | "ask"; link: string; why: string; thread: string;
+  title: string; when: string; /** it stands in your calendar */ kept: boolean; over: boolean;
+}
+
+/** Who you are, once for all campaigns (app/mail/me.py). */
+export type Links = Record<"site" | "github" | "linkedin", string>;
+export interface Me { about: string; links: Links; resume: string; read: number | null; /** false on XENIO Cloud: a PDF is read on the Mac */ reads_pdf: boolean }
+export interface MeRead { about: string; sources: { what: string; ok: boolean; say: string }[] }
+
+/** A sheet of companies as XENIO understood it (app/mail/sheet.py). Nothing of it is kept until a campaign is made. */
+export type Kind = "company" | "person" | "title" | "address" | "role" | "site" | "note";
+export interface Sheet { name: string; tab: string; columns: { title: string; kind: Kind | "" }[]; rows: string[][]; left_out: number; examples: number; /** the Google Sheet it was read from, and its tab */ url?: string; gid?: string }
+export interface Upload { name: string; data: string }
+
+/** Campaigns (app/mail/outreach.py): first letters to a list of companies, their follow-ups and what came back. */
+export type Stance = "yes" | "no" | "later" | "question" | "other" | "";
+export type ProspectState = "new" | "found" | "ready" | "asked" | "going" | "sent" | "silent" | "answered" | "bounced" | "needs" | "skipped";
+export interface CampaignNumbers {
+  all: number; written: number; answered: number; interested: number; quiet: number; bounced: number; needs: number; ready: number; asked: number; looking: number; to_go: number; skipped: number;
+  /** "4 companies", or "6 people at 4 companies" */
+  reach: string;
+  /** how many wait because a colleague is written to first */
+  wait: number;
+  /** how many agreed to a call or an interview */
+  talks: number;
+}
+export interface CampaignWishes {
+  name: string; goal: string; about: string; how: string; per_day: number; follow: number; weekdays: boolean; from_time: string; to_time: string; each_first: boolean; attach: string;
+  /** whose PDF ``attach`` is: the resume of your profile, or this campaign's own */
+  attach_is: "me" | "own" | "";
+  /** answers that XENIO surely knows go by themselves */
+  alone: boolean;
+}
+/** The Google Sheet that a campaign looks into every 10 minutes for new companies (app/mail/link.py). */
+export interface Followed { name: string; tab: string; url: string; read: number; problem: string; /** Google has not been asked yet */ locked: boolean; added: number; added_at: number | null }
+export interface Campaign extends CampaignWishes {
+  sheet?: Followed | null;
+  id: string; state: "draft" | "running" | "paused" | "done"; why: string; made: number; started: number | null; numbers: CampaignNumbers; outlook: string; today: string; spent: number; estimate: number;
+}
+export interface Prospect {
+  id: string; company: string; person: string; title: string; role: string; address: string; site: string; note: string; state: ProspectState; step: number; next_at: number | null; subject: string; body: string; why: string;
+  stance: Stance; answer: string; sent: number | null; answered: number | null; thread: string;
+  /** the colleague who is written to first */
+  waits_for: string;
+  /** the next call or interview with them, or the last one */
+  date: Agreed | null;
+}
+export interface CampaignDetail { id: string; next_at: number | null; people: Prospect[] }
+export interface SentLetter { id: string; kind: Letter["kind"]; state: LetterState; subject: string; body: string; origin: string; sent: number | null }
+
+export type MailOp = "send" | "change" | "rewrite" | "stop" | "drop" | "write" | "look" | "settings" | "allow" | "seen" | "date_in" | "date_out" | "sample" | "sheet" | "me" | "me_read" | "prospect" | "prospect_letters" | "campaign"
+  | `campaign_${"new" | "change" | "add" | "again" | "try" | "start" | "pause" | "end" | "delete" | "sheet"}`;
+export type MailAct = (op: MailOp, extra?: Record<string, unknown>) => Promise<MailState>;

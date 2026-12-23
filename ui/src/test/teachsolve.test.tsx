@@ -87,4 +87,55 @@ describe("Teach & Solve", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Solve Two Sum/ }));
     await waitFor(() => expect(started).toEqual([{ action: "dsa_pattern_problem", stage: "arrays", idea: "Counting with a hash map" }]));
   });
+
+  /** select an element's words, as the mouse would */
+  const markWords = (el: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges(); sel.addRange(range);
+    document.dispatchEvent(new Event("pointerup", { bubbles: true }));
+  };
+  const talkingApi = (answer: () => Promise<unknown>) => {
+    const api = new FakeApi();
+    api.changeLearning.mockImplementation(async (c: Record<string, unknown>) => (c.action === "dsa_path" ? path() : c.action === "dsa_learn" ? { lesson: lesson(0) }
+      : c.action === "dsa_lesson_ask" ? answer() : {}) as never);
+    return api;
+  };
+
+  it("marked words are asked about in the panel, with the answer kept beside the lesson", async () => {
+    const api = talkingApi(async () => ({ reply: "Each item meets every item.", left: 59, talk: [
+      { step: 0, role: "you", quote: "Counting with two loops is O(n^2).", text: "why n squared?", at: "1" },
+      { step: 0, role: "xenio", quote: "", text: "Each item meets every item.", at: "1" }] }));
+    within(api);
+    await userEvent.click(await screen.findByRole("button", { name: /Start learning it/ }));
+    markWords(await screen.findByText("Counting with two loops is O(n^2)."));
+    await userEvent.click(await screen.findByRole("button", { name: "Ask XENIO" }));
+    const panel = screen.getByRole("complementary", { name: /Ask XENIO about this step/ });
+    expect(panel).toHaveTextContent("Counting with two loops is O(n^2).");  // the words are held in the question box
+    await userEvent.type(screen.getByLabelText("Your question"), "why n squared?{Enter}");
+    expect(await screen.findByText("Each item meets every item.")).toBeInTheDocument();
+    expect(api.changeLearning).toHaveBeenCalledWith(expect.objectContaining({ action: "dsa_lesson_ask", stage: "arrays", index: 0, text: "why n squared?",
+      quote: "Counting with two loops is O(n^2).", language: "cpp" }));
+    expect(screen.getByRole("button", { name: /Got it, check my understanding/ })).toBeInTheDocument();  // Enter in the panel did not move the lesson on
+    await userEvent.keyboard("{Escape}");  // the panel closes, the lesson stays
+    expect(screen.getByText("Counting with two loops is O(n^2).", { selector: ".tsf-teach *" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("Explain this asks at once, and a failed answer can be tried again", async () => {
+    let tries = 0;
+    const api = talkingApi(async () => {
+      if (++tries === 1) throw new Error("XENIO could not answer now: the models are busy. Try again in a moment");
+      return { reply: "Plainly.", talk: [{ step: 0, role: "you", quote: "x", text: "Explain this part to me.", at: "2" }, { step: 0, role: "xenio", quote: "", text: "Plainly.", at: "2" }] };
+    });
+    within(api);
+    await userEvent.click(await screen.findByRole("button", { name: /Start learning it/ }));
+    markWords(await screen.findByText("Counting with two loops is O(n^2)."));
+    await userEvent.click(await screen.findByRole("button", { name: "Explain this" }));
+    expect(await screen.findByText(/the models are busy/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    expect(await screen.findByText("Plainly.")).toBeInTheDocument();
+    expect(tries).toBe(2);
+  });
 });

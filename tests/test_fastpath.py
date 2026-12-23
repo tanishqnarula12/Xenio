@@ -264,3 +264,38 @@ def test_real_time_steps_read_plainly_in_the_chat():
     assert step_title('type #13 "Meeting is at 5\\n"', "Message...") == "Type “Meeting is at 5” in Message..."
     assert step_title('open "Messages"') == "Open Messages"
     assert ":" not in step_title('type "at 5:30"', "Note: title")  # the chat reads text before a colon as a tool name
+
+
+ON_SCREEN = ["Play the video now!", "play the video", "Play the video on the screen", "play this", "play it", "play the first one", "resume the video", "next video",
+             "open youtube and play the video", "search lofi on youtube and play the first one", "video chalao", "ye video play kar do", "वीडियो चलाओ",
+             "can you play this video?", "play the lofi girl one on the screen", "Xenio, play the video that's open", "play this song"]
+A_SONG = ["play Blinding Lights", "play music", "play the next song", "play the video of lofi girl", "play it on spotify", "play This Is America", "play It Will Rain",
+          "play That's What I Like", "play today's brief", "gaana chalao", "play video games by lana del rey", "pause the video", "open spotify and play believer"]
+
+
+def test_the_video_on_the_screen_is_never_a_song_on_spotify(fast):
+    """2026-12-22: with YouTube open, "Play the video now!" played a song from Spotify."""
+    from app.fastpath import FastReply
+    from app.language.detect import plays_on_screen
+
+    assert [t for t in ON_SCREEN if not plays_on_screen(t)] == [] and [t for t in A_SONG if plays_on_screen(t)] == []
+    fast._music = FakeMusic(service="spotify")
+    asked = []
+
+    async def agent(text, follow_up_only=False, on_screen=False):
+        if not on_screen:
+            return None
+        asked.append(text)
+        return FastReply("Playing it.", True, [], "", 5) if len(asked) == 1 else None
+
+    fast._realtime = agent
+    assert run(fast.handle("Play the video now!")).text == "Playing it." and asked == ["Play the video now!"]
+    assert run(fast.handle("play the video")) is None and "do not use Spotify" in fast.handoff  # the screen agent could not: the main model is told
+    assert fast.music.calls == [] and fast.opened_urls == []
+    assert run(fast.handle("play believer")).text.startswith("Playing Believer") and fast.handoff == ""  # a song is still a song, and the note is gone
+
+
+def test_a_video_asked_for_by_name_plays_on_youtube(fast):
+    fast._music = FakeMusic(service="spotify")
+    run(fast.handle("play the video of lofi girl"))
+    assert fast.music.calls[0][2] == "youtube" and fast.opened_urls

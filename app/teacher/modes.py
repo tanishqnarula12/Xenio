@@ -43,7 +43,9 @@ def mode_of(name: str | None) -> str:
     return wanted if wanted in MODES else DEFAULT_MODE
 
 
-# Every turn, so that the model itself decides, from how the user writes, when they want to learn. No square bracket inside but the last: XENIO's notes end at the first one.
+# Told in full once in a conversation (it stays in what the model reads), so that the model itself decides, from how the user writes, when they want to learn. No square
+# bracket inside but the last: XENIO's notes end at the first one. Until 2026-12-23 it went with every message and every copy stayed: 46 messages of about 60 characters
+# each had become 260,000.
 TEACHING_NOTE = (
     "[XENIO teaching: decide for yourself from how the user writes. When they want to learn or understand something (any subject, any wording, any language), teach right here in the "
     "reply: never ask them to start anything. Give a proper, well-formatted explanation of one idea at a time, like a great teacher's notes: a plain opening sentence with the heart of the "
@@ -59,4 +61,10 @@ TEACHING_NOTE = (
     "last line of 2 or 3 short next steps, specific to what you just said and never something you already gave, in exactly this form: <<next: Trace factorial of 4 by hand | See the call stack | Quiz me on base cases>>. When they pick one, do just that. "
     "Something to try: xenio_teach show (a graph with sliders, a calculator, code they can run, a step-through, match, order). A whole written lesson only if they ask: xenio_teach compose. "
     "Their notes or PDFs: read and teach from them. When speaking aloud: just talk, with no headings, diagrams or next line.]"
+)
+
+# With the messages after it. Complete enough to stand alone, should the first one no longer be there.
+TEACHING_REMINDER = (
+    "[XENIO teaching: as said before in this conversation. When they want to learn, teach right here: one idea at a time, a worked example, a mermaid diagram where it shows how something works, "
+    "and a last line <<next: a | b | c>>. A quick question gets a short answer. Search the web yourself for anything current. Match their tone and language.]"
 )

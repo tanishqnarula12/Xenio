@@ -220,7 +220,8 @@ class TestYourScreen:
         text, ok = asyncio.run(go())
         assert ok and desktop.done  # it waited, and went when you had stopped
 
-    def test_touching_the_mouse_while_an_agent_works_stops_it_and_it_does_not_fight_you(self):
+    def test_touching_the_mouse_while_an_agent_works_stops_it_and_it_does_not_fight_you(self, monkeypatch):
+        monkeypatch.setattr("app.foundry.computer.WAIT_SECONDS", 1.0)  # it waits for you to finish first: two minutes in earnest
         now = {"t": 100.0}
         idle = {"s": 100.0}
         watcher = YouWatcher(idle=lambda: idle["s"], clock=lambda: now["t"])
