@@ -7,10 +7,13 @@ import { go, home, PLACES, type Door } from "./places";
 interface Native {
   ready(): void; voices(): string; say(id: string, text: string, lang: string, rate: number, volume: number): void; hush(): void;
   info(): string; set(key: string, yes: boolean): void; ask(what: string): void; test(what: string): void; join(): void; tune?(on: boolean): void; pin?(which: string): void;
-  /** not in an older app */ listen?(id: string, nobody: number): void; enough?(id: string): void; deaf?(id: string): void;
+  /** not in an older app */ listen?(id: string, nobody: number): void; enough?(id: string): void; deaf?(id: string): void; wake?(on: boolean): void; every?(how: Every): void; call?(): void;
 }
-export interface AppInfo { version: string; id: string; loud: boolean; earphones: boolean; night: boolean; calls: boolean; /** not in an older app */ louder?: boolean; /** Android lets it show notifications, and a call over the whole screen */ notes: boolean; full: boolean; battery: boolean; joined: boolean; why: string }
-type Said = { t: "say"; id: string; is: "start" | "word" | "end" | "error"; at?: number } | { t: "go"; place: string } | { t: "info" } | { t: "back" } | { t: "music"; on: boolean } | Ear;
+export type Every = "off" | "charging" | "always";
+export interface AppInfo { version: string; id: string; loud: boolean; earphones: boolean; night: boolean; calls: boolean; /** not in an older app */ louder?: boolean; /** Android lets it show notifications, and a call over the whole screen */ notes: boolean; full: boolean; battery: boolean; joined: boolean; why: string;
+  /** Not in an older app. "Hey XENIO": wanted, possible on this phone, and it may use the microphone */ wake?: boolean; wakes?: boolean; hears?: boolean; /** also when the app is not open */ every?: Every;
+  /** you talk in a call without unlocking the phone */ unlocked?: boolean; /** how the last call reached the locked phone, and whether it may open over other apps */ ring?: "" | "came" | "quiet" | "hidden"; over?: boolean }
+type Said = { t: "say"; id: string; is: "start" | "word" | "end" | "error"; at?: number } | { t: "go"; place: string } | { t: "info" } | { t: "back" } | { t: "music"; on: boolean } | { t: "wake" } | Ear;
 type Ear = { t: "ear"; id: string; is: "on" | "level" | "done" | "silent" | "denied" | "failed"; at?: number; sound?: string };
 
 declare global { interface Window { XenioApp?: Native; xenioApp?: (said: Said) => void } }
@@ -30,14 +33,20 @@ export const useAppInfo = (): AppInfo | null => useSyncExternalStore((w) => { wa
 let music = false;
 export const useMusic = (): boolean => useSyncExternalStore((w) => { watchers.add(w); return () => { watchers.delete(w); }; }, () => music, () => false);
 export const app = {
-  set: (key: "loud" | "earphones" | "night" | "calls" | "louder", yes: boolean) => native()?.set(key, yes),
+  set: (key: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked", yes: boolean) => native()?.set(key, yes),
   /** Not in an older app. */
   pins: (): boolean => native()?.pin !== undefined,
   pin: (which: string) => native()?.pin?.(which),
-  ask: (what: "notes" | "full" | "battery" | "voice") => native()?.ask(what),
+  ask: (what: "notes" | "full" | "battery" | "voice" | "over" | "quiet" | "ears") => native()?.ask(what),
   test: (what: "call" | "note") => native()?.test(what),
   join: () => native()?.join(),
   ready: () => native()?.ready(),
+  /** XENIO has nothing to do: the phone listens for its name, if you want that. */
+  wake: (on: boolean) => native()?.wake?.(on),
+  every: (how: Every) => native()?.every?.(how),
+  /** One call about everything that needs you. Not in an older app. */
+  calls: (): boolean => native()?.call !== undefined,
+  call: () => native()?.call?.(),
 };
 
 // ---- the phone's ears ----
@@ -47,7 +56,7 @@ const WHY = {
   silent: () => new VoiceError("silent", "I heard nothing. Say it again, or type it."),
   failed: () => new VoiceError("failed", "The microphone is busy. Try it again, or type instead."),
 };
-const file = (sound: string): Blob => new Blob([Uint8Array.from(atob(sound), (c) => c.charCodeAt(0))], { type: "audio/mp4" });
+const file = (sound: string): Blob => { const raw = atob(sound); return new Blob([Uint8Array.from(raw, (c) => c.charCodeAt(0))], { type: raw.startsWith("RIFF") ? "audio/wav" : "audio/mp4" }); };
 
 /** Records with the phone's own recorder: nothing is lost while the figure is drawn, and the first word is there. Null in a browser and in an older app. */
 export function appRecorder(): ((options?: RecordOptions) => Promise<Recording>) | null {
@@ -92,13 +101,19 @@ const voice = {
   pause() { /* never asked for */ }, resume() { /* never asked for */ }, addEventListener() { /* the voices are known at once */ }, removeEventListener() { /* so nothing changes */ },
 };
 
-/** ``talk``: a call was taken, or the widget touched: XENIO listens. ``left``: the app is in front again. */
-export function meetApp(talk: () => void, back: () => void): void {
+/** What keeps a call away from your locked screen, and that you can change: or null. */
+export const unseen = (i: AppInfo | null): "notes" | "full" | "over" | null => (!i?.calls ? null : !i.notes ? "notes" : !i.full ? "full" : i.ring === "hidden" && i.over === false ? "over" : null);
+/** It listens for its name while it has nothing to do. */
+export const wakes = (i: AppInfo | null): boolean => i?.wake === true && i.wakes === true && i.hears === true;
+
+/** ``talk``: a call was taken, or the widget touched: XENIO listens. ``back``: the app is in front again. ``named``: you said "Hey XENIO". */
+export function meetApp(talk: () => void, back: () => void, named: () => void = talk): void {
   if (!inApp()) return;
   look();
   window.xenioApp = (said) => {
     if (said.t === "info") look();
     else if (said.t === "back") back();
+    else if (said.t === "wake") named();
     else if (said.t === "music") { music = said.on; watchers.forEach((w) => w()); }
     else if (said.t === "ear") ears.get(said.id)?.(said);
     else if (said.t === "go") { if (said.place === "talk") { home(); talk(); } else if (PLACES.some((p) => p === said.place)) go(said.place as Door); }

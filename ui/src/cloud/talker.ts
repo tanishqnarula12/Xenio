@@ -89,6 +89,9 @@ export class Talker {
     if (this.now.phase === "speaking") { this.mouth.stop(); void this.listen(); } else if (this.now.phase === "idle") void this.listen();
   }
 
+  /** You said its name. It may have been another word: then it is quiet again without a complaint. */
+  named(): void { if (this.now.phase === "idle") void this.listen(true); }
+
   async listen(answering = false): Promise<void> {
     if (this.recorder === startRecording) void unlockAudio(); // inside the tap: later there is none to ask with
     if (!answering) this.mouth.unlock();

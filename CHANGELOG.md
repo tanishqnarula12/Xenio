@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ### Added
 - **XENIO Mobile**, an Android app: XENIO calls you (reminders, calendar, urgent mail, interested companies), reads its
   notifications out loud, briefs you at nine, and has widgets made of dots. Calls end by themselves when all is settled.
+- **"Hey XENIO" on the phone**, recognised on the phone itself: while XENIO Mobile is open, and everywhere if you switch it on.
+- **One call for everything** that needs you, **Call back** on missed calls, and **Later** while it rings.
+- **Talk without unlocking** in a call on the phone, if you switch it on.
 - **XENIO Cloud**: mail, outreach, reminders, the briefing and talking on a small server of your own, also while the Mac is off.
 - **Outreach** from a file, a list or a linked Google Sheet: a letter for each company, follow-ups, answers, and interviews
   in your calendar. Nothing is sent before you press Start.
@@ -20,6 +23,7 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ### Fixed
 - Reflex no longer keeps running after XENIO is closed.
 - The daily brief shows its mails and appointments again, and a DSA re-solve counts for the streak.
+- Phone: a call that Android does not open over the locked screen lights it and opens by itself, and the app says what is in the way.
 - Phone: "Vibing" without music, words lost at the start of a sentence, notifications that went silent midway.
 
 ## [0.2.0] - 2026-12-16

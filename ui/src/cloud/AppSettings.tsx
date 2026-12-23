@@ -1,13 +1,13 @@
 // The app's own settings: how XENIO tells you things on this phone, and what Android still has to allow.
-import { BatteryCharging, BellRing, Building2, Flame, Headphones, LayoutDashboard, Maximize, Mic, Moon, PhoneCall, PhoneIncoming, Smartphone, Timer, Volume1, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BatteryCharging, BellRing, Building2, Flame, Ear, Headphones, Layers, LayoutDashboard, LockOpen, Maximize, Mic, Moon, PhoneCall, PhoneIncoming, Smartphone, Timer, Volume1, Volume2, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { feel } from "../phone/door";
-import { app, useAppInfo, type AppInfo } from "./app";
+import { app, useAppInfo, type AppInfo, type Every } from "./app";
 import { ask } from "./link";
 
 interface Phones { apps: { id: string; name: string }[]; others: number; alone: boolean }
 
-function Switch({ name, icon: Icon, label, what, info, off = false }: { name: "loud" | "earphones" | "night" | "calls" | "louder"; icon: LucideIcon; label: string; what: string; info: AppInfo; off?: boolean }) {
+function Switch({ name, icon: Icon, label, what, info, off = false }: { name: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked"; icon: LucideIcon; label: string; what: string; info: AppInfo; off?: boolean }) {
   return (
     <li><label className={`ca-row ${off ? "is-off" : ""}`}><Icon size={18} aria-hidden="true" /><span><strong>{label}</strong><span className="meta">{what}</span></span>
       <input type="checkbox" role="switch" checked={info[name] === true} disabled={off} onChange={(e) => { feel(5); app.set(name, e.target.checked); }} /></label></li>
@@ -15,6 +15,19 @@ function Switch({ name, icon: Icon, label, what, info, off = false }: { name: "l
 }
 function Allow({ icon: Icon, label, what, press }: { icon: LucideIcon; label: string; what: string; press: () => void }) {
   return <li><Icon size={18} aria-hidden="true" /><span><strong>{label}</strong><span className="meta">{what}</span></span><button type="button" className="ph-pill" aria-label={`Allow: ${label}`} onClick={() => { feel(); press(); }}>Allow</button></li>;
+}
+
+const EVERY: [Every, string][] = [["off", "Off"], ["charging", "While charging"], ["always", "Always"]];
+/** "Hey XENIO" when the app is not open. */
+function Everywhere({ info }: { info: AppInfo }) {
+  const off = info.wake !== true;
+  return (
+    <li className={`ca-every ${off ? "is-off" : ""}`}><AudioLines size={18} aria-hidden="true" />
+      <fieldset disabled={off}><legend><strong>Hey XENIO everywhere</strong></legend>
+        <span className="meta">In other apps, with the screen off and while locked. Say the name, wait a moment, then talk. Android shows a note and the microphone's dot all the time, and “Always” costs battery</span>
+        <span className="ca-pick">{EVERY.map(([how, label]) => <label key={how}><input type="radio" name="every" value={how} checked={info.every === how} onChange={() => { feel(5); app.every(how); }} /><span>{label}</span></label>)}</span>
+      </fieldset></li>
+  );
 }
 
 const WIDGETS: [string, LucideIcon, string, string][] = [
@@ -32,7 +45,8 @@ export function AppSettings() {
   if (!info) return null;
   const alone = async (yes: boolean) => { setError(null); try { setPhones(await ask<Phones>("/api/phone", { id: info.id, alone: yes })); } catch (e) { setError((e as Error).message); } };
   const test = (what: "call" | "note") => { feel(); setTrying(what); app.test(what); };
-  const missing = !info.notes || !info.full || !info.battery || !info.joined;
+  const every = info.wake === true && info.every !== undefined && info.every !== "off", hidden = info.over === false && (every || info.ring === "hidden"), deaf = info.wake === true && info.wakes === true && info.hears === false;
+  const missing = !info.notes || !info.full || !info.battery || !info.joined || hidden || deaf;
   return (
     <>
       {missing && (
@@ -40,6 +54,8 @@ export function AppSettings() {
           <ul className="ph-rows ph-rows--set">
             {!info.notes && <Allow icon={BellRing} label="Notifications" what="Without them I cannot tell you anything here" press={() => app.ask("notes")} />}
             {!info.full && <Allow icon={Maximize} label="Calls over the whole screen" what="So that I can ring you while the phone is locked" press={() => app.ask("full")} />}
+            {hidden && <Allow icon={Layers} label={every ? "Open over other apps" : "Open over the lock screen"} what={every ? "So that I can open when you say “Hey XENIO” in another app" : "My last call did not open on your locked phone. With this I can open it myself"} press={() => app.ask("over")} />}
+            {deaf && <Allow icon={Mic} label="Microphone" what="So that I hear “Hey XENIO”, and you" press={() => app.ask("ears")} />}
             {!info.battery && <Allow icon={BatteryCharging} label="Run without battery limits" what="Some phones put apps to sleep, and then I come late" press={() => app.ask("battery")} />}
             {!info.joined && <li><Smartphone size={18} aria-hidden="true" /><span><strong>This phone is not known yet</strong><span className="meta">{info.why || "It asks for its address at Google's push service"}</span></span>
               <button type="button" className="ph-pill" onClick={() => { feel(); app.join(); }}>Try again</button></li>}
@@ -53,12 +69,18 @@ export function AppSettings() {
           <Switch name="earphones" icon={Headphones} label="Only with earphones in" what="So that nobody else hears it" info={info} off={!info.loud} />
           <Switch name="night" icon={Moon} label="Quiet at night" what="From 11 pm to 7 am only your reminders speak" info={info} off={!info.loud} />
           <Switch name="calls" icon={PhoneIncoming} label="Call me" what="Before your reminders and your calendar, for urgent mail, and when a company is interested" info={info} />
+          {info.unlocked !== undefined && <Switch name="unlocked" icon={LockOpen} label="Talk without unlocking" what="Pick up and talk, as in any call. Whoever holds your phone then can talk to me too, and say yes for you" info={info} off={!info.calls} />}
+          {info.wakes && <Switch name="wake" icon={Ear} label="Hey XENIO" what="Say it while this app is open, and I listen. Your phone knows the name by itself: nothing leaves it before that" info={info} />}
+          {info.wakes && info.every !== undefined && <Everywhere info={info} />}
         </ul>
       </section>
       <section aria-labelledby="ca-try"><h2 className="ca-h" id="ca-try">Try it</h2>
         <div className="ca-try"><button type="button" className="btn btn--secondary" disabled={trying !== null} onClick={() => test("note")}><BellRing size={16} aria-hidden="true" /> A notification</button>
           <button type="button" className="btn btn--secondary" disabled={trying !== null} onClick={() => test("call")}><PhoneCall size={16} aria-hidden="true" /> A call</button></div>
         <p className="meta ca-try__say" role="status">{trying ? "In five seconds. Lock your phone now." : "Lock the phone after you press, to see it as it will be."}</p>
+        {info.ring === "came" && <p className="meta ca-try__say">My last call opened over your locked screen.</p>}
+        {info.ring === "quiet" && <div className="ca-quiet"><p className="meta">Do not disturb was on at my last call, so your phone kept it quiet. Let XENIO Mobile through, if I may ring you then too.</p><button type="button" className="ph-pill" onClick={() => { feel(); app.ask("quiet"); }}>Open its settings</button></div>}
+        {info.ring === "hidden" && info.over && <p className="meta ca-try__say">My last call rang, but did not open over your locked screen, although it may.</p>}
       </section>
       {app.pins() && (
         <section aria-labelledby="ca-widgets"><h2 className="ca-h" id="ca-widgets">Widgets for your home screen</h2>

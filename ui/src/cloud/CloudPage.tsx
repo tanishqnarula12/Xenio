@@ -1,6 +1,6 @@
 // XENIO Cloud's own page, for when the Mac is off: XENIO to talk to; what needs you, today, reminders and mail are behind its menu.
 // Served by app/cloud/service.py to your own devices only.
-import { AlarmClock, ArrowUp, ChevronLeft, CornerUpLeft, History, Loader2, Mic, Plus, SquarePen, Sunrise, X } from "lucide-react";
+import { AlarmClock, ArrowUp, ChevronLeft, CornerUpLeft, History, Loader2, Mic, PhoneCall, Plus, SquarePen, Sunrise, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { agentLook, type AgentLook } from "../agent/look";
 import { Button, Section } from "../components/ui";
@@ -9,7 +9,7 @@ import { Needs } from "../mail/Needs";
 import type { MailAct, MailState } from "../mail/types";
 import { usePrefersReducedMotion } from "../motion/prefers";
 import { feel } from "../phone/door";
-import { app, inApp, meetApp } from "./app";
+import { app, inApp, meetApp, useAppInfo, wakes } from "./app";
 import { AppSettings } from "./AppSettings";
 import { Chats, forget, ReadChat } from "./Chats";
 import { ask, type CloudState } from "./link";
@@ -132,9 +132,11 @@ export function CloudPage() {
   }, [load, talker]);
   useEffect(() => {
     if (!inApp()) return;
-    meetApp(() => talker.called(), () => void load());
+    meetApp(() => talker.called(), () => void load(), () => { feel(14); home(); talker.named(); });
     app.ready();
   }, [load, talker]);
+  const listens = wakes(useAppInfo()), idle = now.phase === "idle";
+  useEffect(() => { app.wake(listens && idle); }, [listens, idle]);
   const talked = state?.talk_n;
   useEffect(() => { if (talked !== undefined && talked !== talker.last) void talker.load().catch(() => undefined); }, [talked, talker]); // also what you said on another device
   const act = useCallback<MailAct>(async (op, extra) => {
@@ -163,7 +165,7 @@ export function CloudPage() {
                 {state.today.events.length > 0 && <ul>{state.today.events.map((e) => <li key={(e.id ?? e.title) + e.start}><time>{clock(e.start)}</time> <span>{e.title}{e.location ? <span className="meta"> {e.location}</span> : null}</span></li>)}</ul>}
                 {state.calendar_problem && <p className="meta">The calendar could not be read: {state.calendar_problem}</p>}
               </section>
-              {(state.mail.digest?.needs.length ?? 0) > 0 && <Section title="Needs you" id="cl-needs"><Needs items={state.mail.digest!.needs} account={state.mail.account} act={act} onOpen={read} /></Section>}
+              {(state.mail.digest?.needs.length ?? 0) > 0 && <Section title="Needs you" id="cl-needs">{app.calls() && <button type="button" className="cl-lock cl-lock--today" onClick={() => app.call()}><PhoneCall size={18} aria-hidden="true" /><span><strong>Go through it on a call</strong><span className="meta">I tell you each one, and you answer</span></span></button>}<Needs items={state.mail.digest!.needs} account={state.mail.account} act={act} onOpen={read} /></Section>}
             </>
           )}
         </Page>

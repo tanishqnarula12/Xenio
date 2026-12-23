@@ -31,7 +31,8 @@ A campaign can take its companies from a file, from a list you type, or from a l
 
 ## XENIO Mobile, the Android app
 
-`native/phone` is a small app without libraries. It opens XENIO Cloud's page and adds what a page cannot do:
+`native/phone` is an app of about 13 MB in plain Java. Its one library is sherpa-onnx, which recognises "Hey XENIO"
+(Apache License 2.0). It opens XENIO Cloud's page and adds what a page cannot do:
 
 - **Notifications that are read to you**, also while the phone is locked. Only XENIO's own: the app has no permission to
   see those of other apps.
@@ -48,6 +49,39 @@ A campaign can take its companies from a file, from a list you type, or from a l
   When your words could not be understood on the way, XENIO says so and listens again by itself, twice.
   When it is settled, XENIO asks "Shall I hang up, sir?" and your yes ends the call. When you say nothing, it asks once, and then says goodbye and
   hangs up by itself. Silence never sends or approves anything.
+- **One call for everything.** When several things are open, XENIO goes through them in one call: what you missed, then each
+  thing that waits for your word (a letter to send, a date for your calendar, something you had to do), then the news. You
+  answer each, XENIO does it and goes on. "Next" skips one, a question in between does not lose the place, and silence or
+  hanging up settles nothing: what is left waits in the app. It starts when you say "call me and tell me what needs me",
+  from the button on the first screen or on Today, and by itself: when three or more notes come within a quarter of an hour
+  and at least two things need you (at most once an hour, never in your quiet hours), or when several answers have waited
+  for hours.
+- **Missed calls** stand in one notification with **Call back**. One call: XENIO tells you that one thing. Several: it goes
+  through all of them, and through whatever else needs you. On a locked phone you unlock first. If the phone was off or
+  had no internet, a call that comes more than ten minutes late is shown as missed.
+- **Later:** the middle button while it rings, or "call me back in half an hour" in the call. XENIO calls again, after 15
+  minutes when you name no time.
+- **On the locked phone** a call opens over the lock screen. Android can refuse that, so the app checks each time whether the
+  call really opened: if not, it lights the screen, and opens the call itself when you allowed "Display over other apps".
+  When something is in the way, the app says so on its first screen, with the button that leads to the right switch.
+  *Do not disturb* keeps XENIO's calls quiet unless you let the app through.
+- **Talk without unlocking** (Menu, This app) is off at first: XENIO tells you why it calls, and you unlock the phone to
+  answer. Switched on, you pick up and talk. Then whoever holds your phone during a call can talk to XENIO as well.
+- **"Hey XENIO":** while the app is open and XENIO has nothing to do, the phone listens for the name with the same small
+  model as your Mac. It runs on the phone alone, and Android shows its green microphone dot meanwhile. Only the last second
+  is held in memory; when the name was said, the sound from there on goes to your server like any other question. It stops
+  when you leave the app, lock the phone or switch it off (Menu, This app). A word that sounds alike can wake it: it then
+  waits six seconds, and is quiet again when nobody speaks. It needs a 64-bit phone, as nearly all are.
+- **"Hey XENIO everywhere"** (Menu, This app; off at first) listens also when the app is not open: always, or only while the
+  phone charges. Say the name, wait a moment, and XENIO's call opens over whatever is there; on the locked phone you unlock
+  first, unless you allowed talking without it. Opening over other apps needs Android's "Display over other apps"; without
+  it you get a note to touch. Android shows a permanent note and the microphone's dot meanwhile. Good to know:
+  - A normal app has no use of the low-power chip that "Hey Google" runs on, so *Always* costs battery. While the room is
+    quiet the model rests and only the loudness is measured.
+  - It is stricter than in the open app. With computer voices it knew the name in 21 of 30 sentences and was never wrong in 50
+    minutes of other talk (in the open app: 24 of 30, and wrong four times). Real rooms and voices differ.
+  - During phone calls, and while another app records, Android gives it silence.
+  - After a restart of the phone or an update of the app Android wants one touch: XENIO leaves a note for that.
 - **Talking:** the app records with Android's own recorder, and music pauses while you speak. When the speech service is busy the server
   asks again for some seconds instead of losing what you said.
 - **Your yes on the notification:** when XENIO wrote an answer to an email, the notification shows it, with *Send it* and
@@ -76,7 +110,8 @@ native/phone/build.sh
 ```
 
 It needs a JDK, Google's build tools and the Android 36 platform in `~/Library/Caches/xenio-android` (or in
-`XENIO_ANDROID_TOOLS`); Google's own licence applies to its tools. The app is made for your server's name, which it takes
+`XENIO_ANDROID_TOOLS`); Google's own licence applies to its tools. The first build also fetches sherpa-onnx (about 39 MB) and
+its model, and checks both. The app is made for your server's name, which it takes
 from XENIO's data folder. The app and its signing key stay in that folder and never go into the repository. **Keep the
 key:** Android accepts an update only when it is signed with the same one.
 
@@ -92,5 +127,5 @@ Google does not document this way for apps, so it could stop working one day.
 ## How far it is tried
 
 The app has run on a real Android phone since December 2026: talking, spoken notifications, reminder calls, widgets and the
-chats. The newest parts are tested on a computer only: calls that end by themselves, calls about interested companies, the
+chats. The newest parts are tested on a computer only: the one call for everything, calling back, calls that end by themselves, calls about interested companies, the
 phone's own recorder in the app, and the check whether music is really heard.

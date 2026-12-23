@@ -11,6 +11,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import sys
 import threading
 import time
@@ -18,8 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from app.cloud.agenda import LATER
 from app.cloud.chats import Chats
-from app.cloud.phone import AHEAD, ASKED_FOR, INTERVIEW, Phones
+from app.cloud.phone import AHEAD, ASKED_FOR, INTERVIEW, ROUND, Phones
 from app.cloud.talk import Talk
 from app.cloud.voice import VOICE, Voice
 from app.cloud.watch import Watch
@@ -29,6 +31,7 @@ from app.integrations.email import GmailBackend
 from app.integrations.google import GoogleAuth, GoogleClient
 from app.integrations.nabh import Nabh
 from app.mail import aloud
+from app.mail.say import and_
 from app.mail.room import MailError, Mailroom
 from app.mail.store import MailStore
 from app.ui import push
@@ -80,6 +83,7 @@ class Cloud:
         self.talk = Talk(self.room, self.watch, calendar, chats=self.chats)
         self.phones = Phones(self.config, self._write, self.store, self.room, self.watch, clock)
         self.watch.rings = lambda: bool(self.phones.apps())
+        self.watch.ring_round = self.talk.ring_round = self.ring_round
         self.voice = Voice(self.folder, lambda: str(self.config.get("voice") or VOICE))
         self.stop = threading.Event()
         self._zone = ""
@@ -116,22 +120,59 @@ class Cloud:
 
     def tell(self, title: str, message: str, urgent: bool = False, tag: str = "", say: str = "", call: bool = False) -> None:
         """``say``: what is read to you, when that is more than what stands on the screen. ``call``: good news that is worth a call."""
-        page = "reminders" if tag.startswith(("rem-", ASKED_FOR)) else "today" if tag.startswith(INTERVIEW) else {"brief": "today", "calendar": "today", "streak": "practice"}.get(tag, "mail")
+        page = "reminders" if tag.startswith(("rem-", ASKED_FOR)) else "today" if tag.startswith(INTERVIEW) else {"brief": "today", "calendar": "today", ROUND: "today", "streak": "practice"}.get(tag, "mail")
         note = {"title": push.clip(title, 80), "body": push.clip(message, 400), "page": page, "tag": tag, "url": self.config.get("address") or "",
                 "say": aloud.short(say) if say else aloud.words(title, message, tag)}
         with self._lock:
             n = self.store.get("note_n", 0) + 1
-            note |= {"n": n, "call": self.phones.rings(urgent, tag, call)}
+            note |= {"n": n, "at": int(self.clock()), "call": self.phones.rings(urgent, tag, call)}
             if len(json.dumps({**note, **(acts := self.phones.acts(tag))}, ensure_ascii=False).encode()) < 3700:  # more does not fit into a push
                 note |= acts
             self.store.put("note_n", n)
             self.store.put("notes", [*self.store.get("notes", []), {"n": n, "at": self.clock(), "tag": tag, "title": note["title"], "body": note["body"]}][-PUSH_KEEP:])
             phones, key = self.phones.to(), self.config.get("push_key") or ""
         if key and any(app for _, app in phones) and self.voice.on:  # its sound is made first, so that the phone speaks the moment it shows the note
-            parts = aloud.pieces(self.phones.words(note)[0] if note["call"] else note["say"])
+            parts = aloud.pieces(self._first_words(note) if note["call"] else note["say"])
             threading.Thread(target=self._voiced, args=(parts, 12 if urgent or note["call"] or page == "reminders" else 60, note, phones, key, urgent), name="xenio-note").start()
         else:
             self._push(note, phones, key, urgent)
+
+    def _first_words(self, note: dict) -> str:
+        return self.talk.preview(self._notes(self.store.get("round_about", []))) if note["tag"] in (ROUND, "mail-waits") else self.phones.words(note)[0]
+
+    def _notes(self, ns: object) -> list[dict]:
+        wanted = {n for n in ns[-20:] if isinstance(n, int)} if isinstance(ns, list) else set()
+        return [x for x in self.store.get("notes", []) if x["n"] in wanted]
+
+    def ring_round(self, back: bool = False) -> bool:
+        """One call about everything. ``back``: you wanted it later."""
+        if not self.phones.apps():
+            return False
+        now = self.clock()
+        self.store.put("round_rang", now)
+        self.store.put("rounded", now)
+        needs = self.room.state()["digest"]["needs"]
+        names = [re.sub(r"\s*<[^<>]+>", "", x["title"]) for x in needs[:3]] + ([f"{len(needs) - 3} more"] if len(needs) > 3 else [])
+        title = "I call you back" if back else f"{len(needs)} thing{'' if len(needs) == 1 else 's'} for you" if needs else "You wanted me to call"
+        self.tell(title, and_(names) if names else "As you asked.", urgent=True, tag=ROUND)
+        return True
+
+    def _picked_up(self, body: dict) -> dict:
+        """You took a call, or call back: {"n"}: that note. {"all", "about": notes of calls that you missed}: everything."""
+        self.voice.wake()
+        note = next((x for x in self.store.get("notes", []) if x["n"] == body.get("n")), None)
+        whole = body.get("all") is True or note is not None and note["tag"] in (ROUND, "mail-waits")
+        if not whole and note is None:
+            return {"messages": []}  # then the app says what stands in the note, never your last chat
+        about = self._notes([*self.store.get("round_about", []), *(body.get("about") or [])]) if whole else []
+        said = self.talk.catch_up(about) if whole else self.talk.call(*self.phones.words(note))
+        self.store.put("rounded", self.clock())
+        self.store.put("picked", [*self.store.get("picked", []), *(x["n"] for x in ([note] if note else []) + about)][-60:])
+        if whole:
+            self.store.put("round_about", [])
+            self.store.put("callback", None)  # you two talk now
+            return self._aloud_soon(said)
+        return said
 
     def _voiced(self, parts: list[str], wait: float, *note) -> None:
         try:
@@ -143,7 +184,7 @@ class Cloud:
         for phone, app in phones if key else []:
             try:
                 # the app shows, and says, every note at once: Android keeps a "normal" one back while the phone lies still
-                push.send(phone, note, key, 900 if note["call"] else 12 * 3600, urgent or app, **({"post": self._post} if self._post else {}))
+                push.send(phone, note, key, 900 if note["call"] and not phone.get("late") else 12 * 3600, urgent or app, **({"post": self._post} if self._post else {}))
             except push.PushGone:
                 with self._lock:
                     self.phones.gone(phone)
@@ -170,9 +211,11 @@ class Cloud:
                 with self._lock:
                     return self.phones.change(body)
             if (method, path) == ("POST", "/api/talk/call"):  # you picked up
-                self.voice.wake()
-                note = next((x for x in self.store.get("notes", []) if x["n"] == body.get("n")), None)
-                return self.talk.call(*self.phones.words(note)) if note else {"messages": []}  # then the app says what stands in the note, never your last chat
+                return self._picked_up(body)
+            if (method, path) == ("POST", "/api/talk/later"):  # "not now" on a call that rings
+                n, minutes = body.get("n"), body.get("minutes")
+                self.watch.call_back(self.clock() + 60 * (minutes if isinstance(minutes, int) and 1 <= minutes <= 720 else LATER), [n] if isinstance(n, int) else [])
+                return {}
             if (method, path) == ("POST", "/api/voice"):  # the app will say these in a moment
                 parts = [str(p) for p in list(body.get("ahead") or [])[:12]]
                 if parts and self.voice.live:
@@ -288,7 +331,7 @@ class Cloud:
             took = [*took, x["id"]][-300:]
             self.store.put("took", took)
         since, now = int(body.get("notes_after") or 0), self.clock()
-        return {**back, "notes": [n for n in self.store.get("notes", []) if n["n"] > since and not n["tag"].startswith(AHEAD)], "mail": self.room.state(), "version": VERSION, "took": took, "mark": self.mark, "voice": self.voice.state(), "chats": self.chats.digest(), "apps": self.phones.apps(), "alone": self.config.get("alone") is True,
+        return {**back, "notes": [n for n in self.store.get("notes", []) if n["n"] > since and not n["tag"].startswith((AHEAD, ROUND))], "mail": self.room.state(), "version": VERSION, "took": took, "mark": self.mark, "voice": self.voice.state(), "chats": self.chats.digest(), "apps": self.phones.apps(), "alone": self.config.get("alone") is True,
                 "people": self.room.outreach.people(float(body.get("people_after") or 0)), "people_at": now - 1,
                 "google": print_of(self.google.load()), **({"talk": self.talk.since(int(body["talk_after"]))} if isinstance(body.get("talk_after"), int) else {})}
 

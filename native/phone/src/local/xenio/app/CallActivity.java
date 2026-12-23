@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -42,7 +43,7 @@ import org.json.JSONObject;
 
 /**
  * The call itself, also over a locked phone. You hear what it is about; then you two talk until one of you hangs up: XENIO listens, does it, answers and listens again.
- * To answer it you unlock the phone, so nobody else can give it orders.
+ * To answer it you unlock the phone, so nobody else can give it orders, unless you switched that off.
  */
 public final class CallActivity extends Activity {
     private static final DecelerateInterpolator OUT = new DecelerateInterpolator(2.2f);
@@ -54,7 +55,8 @@ public final class CallActivity extends Activity {
     private CallOrb orb;
     private TextView state, words;
     private LinearLayout keys;
-    private boolean picked, over, leaves;
+    private boolean picked, over, leaves, named;
+    private long born;
     private JSONObject ask;
     private Sound voice;
     private Ears ears;
@@ -71,6 +73,10 @@ public final class CallActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setVolumeControlStream(android.media.AudioManager.STREAM_RING);
         open = true;
+        Calls.came(this);
+        EarService.came(this);
+        EarService.look(this);
+        born = SystemClock.elapsedRealtime();
         shown = new WeakReference<>(this);
         FrameLayout all = new FrameLayout(this);
         all.setBackgroundColor(0xff090a0c);
@@ -107,12 +113,19 @@ public final class CallActivity extends Activity {
 
     private void begin(Intent intent) {
         if (picked && !"answer".equals(intent.getAction())) return;
+        if ("named".equals(intent.getAction())) {  // you called XENIO
+            picked = named = true;
+            words.setText("");
+            talk();
+            return;
+        }
+        if ("round".equals(intent.getAction())) { round(0); return; }
         try { note = new JSONObject(String.valueOf(intent.getStringExtra("note"))); } catch (JSONException e) { finish(); return; }
         if ("answer".equals(intent.getAction())) { answer(); return; }
         state.setText("is calling you");
         words.setText(note.optString("title"));
         breathe();
-        row(key(R.drawable.hang, 0xffe5484d, "Decline", v -> decline()), key(R.drawable.call, 0xff30a46c, "Answer", v -> answer()));
+        row(key(R.drawable.hang, 0xffe5484d, "Decline", v -> decline()), key(R.drawable.later, 0xff2b2f38, "Later", v -> later()), key(R.drawable.call, 0xff30a46c, "Answer", v -> answer()));
         main.postDelayed(() -> { if (!picked) finish(); }, 46_000);  // the ringing has ended, and the note says that you missed it
     }
 
@@ -141,8 +154,68 @@ public final class CallActivity extends Activity {
 
     private void decline() { sendBroadcast(new Intent(this, Calls.class).setAction("decline").putExtra("note", note.toString())); finish(); }
 
+    /** You are busy: XENIO calls again in a quarter of an hour. */
+    private void later() {
+        if (picked) return;
+        picked = true;
+        Calls.quiet(this);
+        orb.state(Shape.THINKING);
+        state.setText("One moment");
+        row(key(R.drawable.hang, 0xffe5484d, "Close", v -> finish()));
+        int n = note.optInt("n");
+        JSONObject about = note;
+        android.content.Context c = getApplicationContext();
+        Net.WORK.execute(() -> {
+            boolean ok = n == 0;
+            try { if (n != 0) { Net.ask(c, "/api/talk/later", new JSONObject().put("n", n).put("minutes", 15)); ok = true; } } catch (IOException | JSONException e) { /* then it is a missed call, and you call back */ }
+            boolean kept = ok;
+            main.post(() -> {
+                if (!kept) Missed.add(c, about, true);
+                if (over) return;
+                orb.state(Shape.DONE);
+                state.setText(kept ? "I call you in 15 minutes" : "I cannot reach your server. Call me back from the notification");
+                main.postDelayed(this::finish, kept ? 1400 : 3200);
+            });
+        });
+    }
+
+    /** One call about everything: what you missed, what needs you, and the news. ``n``: the call it began with, 0 when you call back. */
+    private void round(int n) {
+        picked = true;
+        Calls.quiet(this);
+        KeyguardManager lock = getSystemService(KeyguardManager.class);
+        orb.state(Shape.THINKING);
+        words.setText("");
+        if (n == 0 && lock.isKeyguardLocked() && !Keep.is(this, Keep.UNLOCKED)) {  // your letters are read out: only to you
+            state.setText("Unlock, and I tell you");
+            keys(key(R.drawable.mic, 0xff30a46c, "Unlock", v -> round(0)));
+            rest(25_000);
+            lock.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { if (!over) round(0); } });
+            return;
+        }
+        setVolumeControlStream(Sound.how(getSystemService(AudioManager.class), true).getVolumeControlStream());
+        orb.pulse();
+        state.setText("One moment");
+        keys();
+        int mine = ++turn;
+        String missed = Missed.words(this);
+        JSONArray about = Missed.numbers(this);
+        Net.WORK.execute(() -> {
+            JSONObject last = null;
+            try { last = last(Net.ask(this, "/api/talk/call", new JSONObject().put("n", n).put("all", true).put("about", about))); } catch (IOException | JSONException e) { /* said below */ }
+            JSONObject said = last;
+            main.post(() -> {
+                if (mine != turn || over) return;
+                if (said == null) { speak("I cannot reach your server just now, sir." + (missed.isEmpty() ? " Try it again in a minute." : " This is what you missed. " + missed)); return; }
+                Missed.clear(this);
+                hear(said, false);
+            });
+        });
+    }
+
     private void answer() {
         if (picked) return;
+        if (note.optInt("n") != 0 && (note.optString("tag").equals("roundup") || note.optString("tag").equals("mail-waits"))) { round(note.optInt("n")); return; }
         picked = true;
         Calls.quiet(this);
         setVolumeControlStream(Sound.how(getSystemService(AudioManager.class), true).getVolumeControlStream());  // the keys at the side change what you hear
@@ -220,10 +293,11 @@ public final class CallActivity extends Activity {
         orb.level(0);
         orb.state(Shape.IDLE);
         KeyguardManager lock = getSystemService(KeyguardManager.class);
-        if (!lock.isKeyguardLocked()) { listen(); return; }
-        state.setText("Unlock to answer me");
+        if (!lock.isKeyguardLocked() || Keep.is(this, Keep.UNLOCKED)) { listen(); return; }
+        state.setText(named ? "Unlock, and I listen" : "Unlock to answer me");
         keys(key(R.drawable.mic, 0xff30a46c, "Unlock and talk", v -> talk()));
-        rest(25_000);  // XENIO said what it had to say: a phone in your pocket does not stay on the line
+        EarService.deaf();  // what was said before it knows you does not count
+        rest(named ? 10_000 : 25_000);  // XENIO said what it had to say: a phone in your pocket does not stay on the line
         lock.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { listen(); } });
     }
 
@@ -236,15 +310,18 @@ public final class CallActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 7);
             return;
         }
-        boolean on = ears.listen(new Ears.Heard() {
+        boolean first = named;
+        named = false;
+        Ears.Heard to = new Ears.Heard() {
             @Override public void level(float how) { if (mine == turn) orb.level(how); }
-            @Override public void done(File sound) { if (mine != turn || over) return; orb.level(0); if (sound == null) quiet(); else think(sound); }
-        });
+            @Override public void done(File sound) { if (mine != turn || over) return; orb.level(0); if (sound != null) think(sound); else if (first) finish(); else quiet(); }  // another word that sounds like the name: gone again
+        };
+        boolean on = EarService.take(6_000, to) || ears.listen(first ? 6_000 : Ears.NOBODY, to);
         if (!on) { waits("The microphone is busy"); return; }
         state.setText("Listening");
         orb.state(Shape.LISTENING);
         orb.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        keys(key(R.drawable.mic, 0xff3b82c4, "Done", v -> ears.enough()));
+        keys(key(R.drawable.mic, 0xff3b82c4, "Done", v -> { ears.enough(); EarService.enough(); }));
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] got) {
@@ -312,7 +389,7 @@ public final class CallActivity extends Activity {
     /** Your touch on what XENIO asked, instead of saying yes. */
     private void yes() {
         KeyguardManager lock = getSystemService(KeyguardManager.class);
-        if (lock.isKeyguardLocked()) {
+        if (lock.isKeyguardLocked() && !Keep.is(this, Keep.UNLOCKED)) {
             lock.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() { @Override public void onDismissSucceeded() { yes(); } });
             return;
         }
@@ -341,7 +418,8 @@ public final class CallActivity extends Activity {
 
     @Override protected void onStop() {
         super.onStop();
-        if (ears.stop()) waits("Touch the microphone to talk");  // you left: nobody listens behind your back
+        if (SystemClock.elapsedRealtime() - born < 1500) return;  // a sleeping screen that goes on comes through here too
+        if (ears.stop() | EarService.deaf()) waits("Touch the microphone to talk");  // you left: nobody listens behind your back
     }
 
     @Override public void onBackPressed() { if (picked) finish(); /* a call is declined with its button, not by accident */ }
@@ -353,6 +431,8 @@ public final class CallActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         voice.stop();
         ears.stop();
+        EarService.deaf();
+        EarService.look(this);
     }
 
     // ---- small things ----

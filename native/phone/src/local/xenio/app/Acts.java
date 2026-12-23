@@ -51,7 +51,12 @@ public final class Acts extends BroadcastReceiver {
         String how = said == null || said.getCharSequence("how") == null ? "" : said.getCharSequence("how").toString().trim();
         if (!KNOWN.contains(op) || op.equals("rewrite") && how.isEmpty()) { Notes.show(c, note, false, true, ""); return; }
         int shown = intent.getIntExtra("shown", 0);
-        plain(c, shown, note.optString("title"), op.equals("send") ? "Sending it" : op.equals("rewrite") ? "Writing it again" : "One moment", 0);
+        if (shown == Missed.ID) {  // it was a call that you did not take: from here on it is a note like the others
+            Missed.clear(c);
+            shown = Notes.id(note);
+        }
+        int at = shown;
+        plain(c, at, note.optString("title"), op.equals("send") ? "Sending it" : op.equals("rewrite") ? "Writing it again" : "One moment", 0);
         PendingResult until = goAsync();
         Net.WORK.execute(() -> {
             String problem = "";
@@ -63,7 +68,7 @@ public final class Acts extends BroadcastReceiver {
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (!no.isEmpty()) Notes.show(c, note, false, true, no);
                 else if (op.equals("rewrite")) Notes.show(c, note, false, true, "Written again");
-                else plain(c, shown, note.optString("title"), op.equals("send") ? "Sent." : op.equals("stop") ? "Stopped. It waits in your mail." : op.equals("date_in") ? "It is in your calendar." : "Left out.", 60_000);
+                else plain(c, at, note.optString("title"), op.equals("send") ? "Sent." : op.equals("stop") ? "Stopped. It waits in your mail." : op.equals("date_in") ? "It is in your calendar." : "Left out.", 60_000);
                 Glance.soon(c);
                 until.finish();
             });

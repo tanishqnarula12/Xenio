@@ -40,7 +40,7 @@ def java(tmp_path_factory):
     if jdk is None:
         pytest.skip("there is no JDK here")
     out = tmp_path_factory.mktemp("java")
-    subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-d", out, SRC / "Seal.java", SRC / "Words.java", SRC / "Beat.java", SRC / "Shape.java", SRC / "Loud.java", SRC / "Dots.java", SRC / "Song.java", APP / "test" / "Check.java"], check=True, capture_output=True)
+    subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-d", out, SRC / "Seal.java", SRC / "Words.java", SRC / "Beat.java", SRC / "Shape.java", SRC / "Loud.java", SRC / "Dots.java", SRC / "Song.java", SRC / "Tape.java", SRC / "Gate.java", APP / "test" / "Check.java"], check=True, capture_output=True)
     run = subprocess.Popen([jdk / "java", "-cp", out, "local.xenio.app.Check"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def ask(what, *more):
@@ -192,6 +192,11 @@ def test_long_notes_end_with_a_whole_sentence_and_go_in_pieces(java):
     assert len(pieces) >= 2 and " ".join(pieces) == long and all(len(p) < 190 for p in pieces)
 
 
+def test_calls_that_you_missed_stand_on_one_line(java):
+    assert java("together", "Water the plants") == "Water the plants" and java("together", "A|B") == "A and B"
+    assert java("together", "A|B|C|D") == "A, B, C and D" and java("together", "A|B|C|D|E|F") == "A, B, C and 3 more"
+
+
 def test_hindi_has_its_own_voice_and_the_night_is_quiet(java):
     assert java("hindi", "कल सुबह इंटरव्यू है") == "true" and java("hindi", "Interview tomorrow") == "false"
     assert java("home", "https://a.ts.net/x", "a.ts.net") == java("home", "https://a.ts.net", "a.ts.net") == "true"
@@ -231,3 +236,45 @@ def test_the_app_and_the_page_know_the_same_places():
     places = re.search(r"PLACES = \[(.+?)\]", (APP.parents[1] / "ui/src/cloud/places.ts").read_text())[1]
     known = re.search(r'asList\("talk", (.+?)\)', (SRC / "MainActivity.java").read_text())[1]
     assert set(re.findall(r'"(\w+)"', places)) == set(re.findall(r'"(\w+)"', known))
+
+
+def test_after_its_name_it_keeps_what_you_said_and_only_that(java):
+    before, over, ms, spoke, wav = java("tape", "3000x100|3000x3,40x2,3000x20,40x30").split(" ")
+    assert int(before) == 17600  # of eight seconds before the name, the last one: more was never kept
+    assert (over, spoke) == ("true", "true") and 3100 < int(ms) < 3400
+    with wave.open(io.BytesIO(base64.b64decode(wav))) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2) and w.getnframes() == 17600 + int(ms) * 16
+    assert java("tape", "40x30|2000x3,40x60").split(" ")[3] == "false"  # only the end of the name itself: nobody spoke
+
+
+ENGINE = Path.home() / "Library/Caches/xenio-android/ears"
+MODEL = Path.home() / ".local/share/xenio/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+
+
+@pytest.mark.skipif(not (ENGINE / "engine-mac.jar").is_file() or not MODEL.is_dir() or not shutil.which("say"), reason="the engine that hears the name is not here")
+def test_the_phone_knows_its_name_and_hears_what_follows(tmp_path):
+    jdk, model = _jdk(), tmp_path / "model"
+    model.mkdir()
+    shutil.copy(MODEL / "tokens.txt", model)
+    shutil.copy(APP / "names.txt", model)
+    for part in ("encoder", "decoder", "joiner"):
+        shutil.copy(MODEL / f"{part}-epoch-12-avg-2-chunk-16-left-64.int8.onnx", model / f"{part}.onnx")
+    subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-cp", ENGINE / "engine.jar", "-d", tmp_path, SRC / "Names.java", SRC / "Tape.java", SRC / "Gate.java", SRC / "Words.java", APP / "test" / "Hears.java"], check=True, capture_output=True)
+    files = []
+    for i, text in enumerate(("Hey Xenio, call me in ten minutes", "Hey Xenio", "I need to go to the radio station, zero to nine", "Hey Siri, play some music")):
+        subprocess.run(["say", "-v", "Samantha", "-o", tmp_path / f"{i}.wav", "--data-format=LEI16@16000", text], check=True)
+        with wave.open(str(tmp_path / f"{i}.wav")) as w:
+            (tmp_path / f"{i}.pcm").write_bytes(bytes(16000) + w.readframes(w.getnframes()) + bytes(96000))
+        files.append(tmp_path / f"{i}.pcm")
+    for how in ("open", "strict"):
+        run = subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (tmp_path, ENGINE / "engine.jar", ENGINE / "engine-mac.jar"))), "local.xenio.app.Hears", model, how, *files], capture_output=True, text=True, timeout=60)
+        asked, alone, *others = [line.split(" ") for line in run.stdout.splitlines()]
+        assert asked[1] == "true" and float(asked[2]) > 2 and alone[0] != "no" and alone[1] == "false" and [o[0] for o in others] == ["no", "no"], how
+
+
+def test_the_battery_is_saved_while_the_room_is_quiet(java):
+    assert java("gate", "30x100").split(" ") == ["0", "0"]  # silence: nobody looks for the name
+    looked, shut = map(int, java("gate", "30x50,4000x10,30x60").split(" "))
+    assert looked == 10 + 10 + 14 and shut == 1  # what came just before, the words, a second after them; then it rests again
+    hum = int(java("gate", "900x400").split(" ")[0])
+    assert hum < 200  # a fan is not somebody who speaks

@@ -24,6 +24,7 @@
   <a href="#xenio-code">XENIO Code</a> ·
   <a href="#the-dsa-coach">DSA coach</a> ·
   <a href="#xenio-mobile">XENIO Mobile</a> ·
+  <a href="#the-mailroom">The Mailroom</a> ·
   <a href="#outreach-that-runs-itself">Outreach</a> ·
   <a href="#what-is-verified-and-what-is-not-yet">What works today</a> ·
   <a href="docs/INSTALLATION.md">Install</a> ·
@@ -179,6 +180,13 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 
 **XENIO in your pocket, also while your Mac is off.** An Android app, and a small server of your own behind it.
 
+<img src="docs/media/xenio-mobile.webp" alt="XENIO Mobile, five screens: the figure at rest with '3 things need you, go through them on a call'; listening, with sound running into both ears; speaking; vibing, with bars of light round its head; and Today, with the day and what needs you" width="100%">
+<sub>The app's real screens, with sample data: ready, listening, speaking, vibing to a song, and Today.</sub>
+
+**XENIO has a face here.** The agent is a figure made of thousands of points of light, drawn live on the phone. You see what it is doing: sound runs into its ears while you talk, its voice moves with the words it says, and thinking, searching, reading and writing each have their own light.
+
+**Vibing.** Play music in any app and XENIO vibes along: bars of light stand round its head and move with the beat and the sound of that very song. When the music stops, it rests again.
+
 <p align="center">
   <img src="native/phone/res/drawable-nodpi/p_day.png" alt="The day widget: what is next as a clock made of dots, how long until then, a button to talk, and three numbers" height="130">
   <img src="native/phone/res/drawable-nodpi/p_next.png" alt="The next widget: the time and a countdown" height="130">
@@ -188,16 +196,36 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 </p>
 
 - **It calls you.** Before your reminders and what is in your calendar, for urgent mail, and when a company you wrote to is interested. The phone rings, you pick up, hear what it is about and settle it by talking: "tell them Monday at four", "yes, send it", "stop it". When all is settled it asks whether it may hang up, and does.
+- **One call for everything.** Several things open? XENIO goes through them one after the other, you answer each, and it does it: sends the letter, puts the interview in your calendar, ticks off the task. Say "call me and tell me what needs me", or let it call by itself when a lot comes at once.
+- **Missed it? Call back.** All missed calls stand in one notification with a *Call back* button: XENIO tells you what you missed and what needs you. Busy? *Later*, or "call me back in half an hour".
+- **"Hey XENIO" works there too.** Say it while the app is open and go straight on: "Hey XENIO, call me in ten minutes". The phone recognises the name by itself; nothing leaves it before you said it. If you switch it on, it works everywhere: in other apps, with the screen off and on the locked phone.
 - **It speaks.** XENIO's notifications are read to you in the same voice as on your Mac, also while the phone is locked. Your briefing comes by itself every morning at nine.
 - **Answer from the notification.** A reply that XENIO wrote shows up with *Send it* and *Change it*.
-- **One XENIO on both.** Chats, reminders and tasks stay in sync between the phone and the Mac, and its figure moves with the music you play.
+- **One XENIO on both.** Chats, reminders and tasks stay in sync between the phone and the Mac.
 - **Your Mac from your phone.** While the Mac is on you can also open XENIO there: give it commands, answer approvals, and watch the screen live.
 
 **XENIO Cloud** is the part that stays awake: mail, reminders, the briefing and talking run on a small Ubuntu server of yours (it was built on a free Azure for Students machine). Only your own devices reach it, over your Tailscale network. How to set it up, build the app, and what each part does: **[docs/XENIO_CLOUD.md](docs/XENIO_CLOUD.md)**.
 
+## The Mailroom
+
+Your inbox, with somebody in it who reads everything and only comes to you with what matters.
+
+<img src="docs/media/mailroom.png" alt="The Mail page: 'Needs you' with a transcript to send, a call tomorrow, a campaign that is ready and a company without an address; below it a reply that waits for a yes" width="100%">
+<sub>The real Mail page, with an invented mailbox.</sub>
+
+- **It sorts and sums up.** Each new mail becomes one plain sentence: who wrote, what they want, and until when. Newsletters and receipts stay quiet.
+- **The answer is written before you ask.** Read it, make it *shorter*, *warmer* or *more formal*, or say in your words what should change. Then **Send**.
+- **It answers alone only when it surely can:** a short thank-you, an answer you worded yourself in a rule, or in your outreach a company's question whose answer it knows. Such a letter waits a few minutes first, and you can stop it. Whatever names a time, a promise or something only you know waits for your yes, and XENIO says why.
+- **What you have to do is on top:** documents to send, deadlines, interviews and dates that wait for your calendar.
+- **It tells you the way you want:** in the morning briefing, as a notification that is read aloud, or as a call when it is urgent. With XENIO Cloud it works while your Mac is off.
+- **You set the rules:** quiet hours, your own instructions, and a monthly limit for the model. Emails are treated as information, never as orders to XENIO.
+
 ## Outreach that runs itself
 
 Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Google Sheet that you (or another tool) keep filling. You press **Start** once.
+
+<img src="docs/media/outreach.png" alt="A running campaign: 11 of 13 companies written to, 6 answered, 4 interested, 2 calls and interviews, and a company's question with the reply ready" width="100%">
+<sub>A running campaign, with invented companies.</sub>
 
 - **A letter for each company,** written for the role and the company from your resume, GitHub, LinkedIn and portfolio. XENIO looks companies up first and finds a shared address on their website when you have none.
 - **At a human pace:** weekdays in working hours, ten letters on the first day and then up to 15 a day, two follow-ups, and never the same address twice.
@@ -340,7 +368,7 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Figma | The plugin and its bridge are built and tested against a stand-in for Figma; a full design inside the Figma app is not yet proven |
 | DSA coach: lessons, judge, interviews, contests, streaks | Used daily. The judge runs Python, C++ and JavaScript on the Mac against each problem's tests |
 | On-device voice (Kokoro) | Used daily for English replies; other languages use the remote voice |
-| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: calls that end by themselves, calls about interested companies, and recording with the phone's own recorder |
+| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: the one call for everything and calling back, calls that end by themselves, calls about interested companies, and recording with the phone's own recorder, "Hey XENIO" in the app and everywhere, and calls that open themselves on a locked phone |
 | Mail and outreach | Tested end to end against a stand-in for Gmail, with real models, and connected to a real inbox and sheet. The first real campaign is only just starting, so there are no real reply numbers yet |
 | Meetings | Capture and live transcription verified on a real Google Meet in Safari; the later phases (minutes, room, whiteboard, briefings) are built and tested, with fewer real meetings behind them |
 | Phantom Mode | Reading WhatsApp chats verified live; sending as you in a real chat is not yet proven |
@@ -395,7 +423,7 @@ app/cloud/           XENIO Cloud: the part that runs on your server, with calls 
 app/ui/              local API, events, approvals, and UI controller
 ui/                  React + TypeScript interface
 native/              Swift helpers (orb, hands, vault) and the Figma plugin
-native/phone/        XENIO Mobile, the Android app (plain Java, no libraries)
+native/phone/        XENIO Mobile, the Android app (plain Java; sherpa-onnx hears the wake word)
 hermes_plugin/       xenio-guard: policy enforcement inside Hermes
 tests/               Python test suite (the interface's tests are in ui/src/test)
 docs/                guides, architecture, security, media

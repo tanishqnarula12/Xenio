@@ -16,6 +16,7 @@ from app.cloud.phone import AHEAD, ASKED_FOR, INTERVIEW
 from app.integrations.base import IntegrationError, clip
 from app.mail import aloud
 from app.mail.digest import said
+from app.mail.rules import is_quiet
 from app.mail.say import and_
 from app.reminders import Parsed, clean_text, parse_when
 
@@ -30,6 +31,7 @@ LATE = 6 * 3600  # a reminder older than this is not worth ringing for any more
 MAX_REMINDERS = 100
 MAX_ERRANDS = 100
 MAX_TASKS = 40
+PILE, PILES_IN, BETWEEN_ROUNDS = 3, 15 * 60, 3600  # so many notes in so many seconds are one call instead, at most once an hour
 
 
 def _field(text: str, low: int, high: int) -> set[int]:
@@ -111,6 +113,7 @@ class Watch:
         self._calendar_at = 0.0
         self.calendar_problem = ""
         self.rings: Callable[[], bool] = lambda: False  # is there a phone that can ring?
+        self.ring_round: Callable[..., bool] = lambda back=False: False  # one call about everything (service.py)
 
     def now(self) -> datetime:
         return self.room.now()
@@ -289,6 +292,33 @@ class Watch:
     def _mac_schedule(self, r: dict) -> str:
         return next((m["schedule"] for m in (self.store.get("mac") or {}).get("reminders") or [] if m["id"] == r["id"] and not m["once"]), "")
 
+    # ---- one call about everything (app/cloud/agenda.py) ----
+
+    @_alone
+    def call_back(self, at: float, about: list[int] | None = None) -> None:
+        """``about``: notes of calls that you did not take."""
+        kept = self.store.get("callback") or {}
+        self.store.put("callback", {"at": at, "about": list(dict.fromkeys([*(kept.get("about") or []), *(about or [])]))[-20:]})
+
+    def _callback(self) -> None:
+        kept = self.store.get("callback")
+        if kept and self.clock() >= kept["at"]:
+            self.store.put("callback", None)
+            if self.clock() - kept["at"] < LATE:
+                self.store.put("round_about", kept["about"])
+                self.ring_round(back=True)
+
+    def _pile(self) -> None:
+        """Much came at once, and some of it needs you: one call about all of it, not at night."""
+        now, since = self.clock(), max(self.store.get("rounded", 0), self.clock() - PILES_IN)
+        came = [n for n in self.store.get("notes", []) if n["at"] > since and re.fullmatch(r"L\w+|mail-(?!trouble)\w+|outreach|date-.+", n["tag"])]
+        if len({n["tag"] + n["title"] for n in came}) < PILE or now - came[-1]["at"] < 20 or now - self.store.get("round_rang", 0) < BETWEEN_ROUNDS:
+            return
+        s = self.store.settings()
+        if is_quiet(self.now(), s["quiet_from"], s["quiet_to"]) or self.room.state()["digest"]["n"] < 2:
+            return
+        self.ring_round()
+
     # ---- the calendar, the morning, the streak ----
 
     def look_again(self) -> None:
@@ -376,7 +406,7 @@ class Watch:
             self.tell(f"Your {dsa['streak']}-day streak ends tonight", "One problem keeps it. A re-solve counts too.", urgent=True, tag="streak")
 
     def step(self) -> None:
-        parts = [*([self._ahead] if self.rings() else []), self._ring, self._interviews, self._soon, *([] if self.mac_is_here() else [self._daily])]  # your calendar is watched from here with the Mac on, too: one place, said once
+        parts = [*([self._ahead, self._callback, self._pile] if self.rings() else []), self._ring, self._interviews, self._soon, *([] if self.mac_is_here() else [self._daily])]  # your calendar is watched from here with the Mac on, too: one place, said once
         for part in parts:
             try:
                 part()

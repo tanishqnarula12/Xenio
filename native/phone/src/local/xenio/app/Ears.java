@@ -32,15 +32,21 @@ final class Ears {
 
     Ears(Context c) { app = c.getApplicationContext(); }
 
+    /** Everything else on the phone is silent until this is given back. */
+    static AudioFocusRequest quiet(Context c) {
+        AudioFocusRequest hold = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
+        c.getSystemService(AudioManager.class).requestAudioFocus(hold);
+        return hold;
+    }
+
     boolean listen(Heard to) { return listen(NOBODY, to); }
 
     /** False when the microphone cannot be had. ``nobody``: milliseconds without a word after which it gives up. Music waits meanwhile: a singer's words are not yours. */
     boolean listen(int nobody, Heard to) {
         stop();
         file = new File(app.getCacheDir(), "heard.m4a");
-        hold = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE).setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build();
-        app.getSystemService(AudioManager.class).requestAudioFocus(hold);
+        hold = quiet(app);
         try {
             tape = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(app) : new MediaRecorder();
             tape.setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION);

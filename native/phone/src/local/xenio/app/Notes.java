@@ -20,6 +20,7 @@ import org.json.JSONObject;
 /** What XENIO tells you, as notifications with its X, and out loud when you want that. */
 final class Notes {
     static final int BLUE = 0xff9fd0ff;
+    private static final long LATE = 10 * 60;  // seconds: a call that comes later than this is a missed one
 
     private Notes() { }
 
@@ -53,7 +54,12 @@ final class Notes {
         if (!fresh(c, note)) return;
         channels(c);
         Glance.soon(c);
-        if (note.optBoolean("call") && Keep.is(c, Keep.CALLS) && Calls.ring(c, note)) return;
+        if (note.optBoolean("call") && Keep.is(c, Keep.CALLS)) {
+            long since = System.currentTimeMillis() / 1000 - note.optLong("at", Long.MAX_VALUE / 2);
+            boolean late = since > LATE;  // the phone was off or had no internet
+            if (!late && Calls.ring(c, note)) return;
+            if (!CallActivity.open && c.getSystemService(NotificationManager.class).areNotificationsEnabled()) { Missed.add(c, note, false); return; }  // you were in another call, say
+        }
         show(c, note, false);
         if (SpeakService.may(c, note.optString("tag").startsWith("rem-"))) SpeakService.say(c, words(note));
     }
@@ -63,7 +69,9 @@ final class Notes {
     private static Bitmap face;
 
     /** XENIO's own little ball of light, at the side of its notes. */
-    private static synchronized Bitmap face(Context c) { return face == null ? face = CallOrb.picture(192) : face; }
+    static synchronized Bitmap face(Context c) { return face == null ? face = CallOrb.picture(192) : face; }
+
+    static int id(JSONObject note) { return note.optString("tag").isEmpty() ? 1000 + note.optInt("n") : note.optString("tag").hashCode(); }
 
     static void show(Context c, JSONObject note, boolean missed) { show(c, note, missed, false, ""); }
 
@@ -71,7 +79,7 @@ final class Notes {
     static void show(Context c, JSONObject note, boolean missed, boolean again, String how) {
         String title = note.optString("title"), body = note.optString("body"), tag = note.optString("tag"), draft = note.optString("draft");
         String whole = (how.isEmpty() ? "" : how + "\n\n") + body + (draft.isEmpty() ? "" : "\n\nMy answer:\n" + draft);
-        int id = tag.isEmpty() ? 1000 + note.optInt("n") : tag.hashCode();
+        int id = id(note);
         Intent open = new Intent(c, MainActivity.class).setAction("open." + id).putExtra("place", note.optString("page")).putExtra("mac", note.optString("mac"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         Intent hear = new Intent(c, SpeakService.class).setAction("say." + id).putExtra("text", words(note));
@@ -79,6 +87,7 @@ final class Notes {
         Notification.Builder made = new Notification.Builder(c, "notes").setSmallIcon(R.drawable.x).setLargeIcon(face(c)).setColor(BLUE).setContentTitle(missed ? "Missed call: " + title : title).setContentText(how.isEmpty() ? body : how)
                 .setStyle(new Notification.BigTextStyle().bigText(whole)).setAutoCancel(true).setOnlyAlertOnce(again).setShowWhen(true).setCategory(missed ? Notification.CATEGORY_MISSED_CALL : Notification.CATEGORY_MESSAGE)
                 .setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        if (tag.equals("roundup") || tag.equals("mail-waits")) made.addAction(Missed.action(c, "Go through them"));
         if (!Acts.on(c, made, note, id)) made.addAction(new Notification.Action.Builder(null, "Say it again", PendingIntent.getForegroundService(c, id, hear, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         made.addAction(new Notification.Action.Builder(null, "Talk to XENIO", PendingIntent.getActivity(c, id, talk, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         c.getSystemService(NotificationManager.class).notify(id, made.build());

@@ -1,5 +1,5 @@
 // The first thing you see while your Mac is away: XENIO itself. Tap and talk, or type; what it did stands under its words.
-import { ArrowUp, CalendarDays, Check, Keyboard, Menu, MessagesSquare, Mic, Square, WifiOff, X } from "lucide-react";
+import { ArrowUp, CalendarDays, Check, Keyboard, LockKeyhole, Menu, MessagesSquare, Mic, PhoneCall, Square, WifiOff, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Agent } from "../agent/Agent";
 import { agentLook, type AgentLook } from "../agent/look";
@@ -10,7 +10,7 @@ import { LetterCard } from "../mail/LetterCard";
 import type { MailAct } from "../mail/types";
 import { greeting } from "../pages/greeting";
 import { feel } from "../phone/door";
-import { useMusic } from "./app";
+import { app, unseen, useAppInfo, useMusic, wakes } from "./app";
 import type { CloudState } from "./link";
 import type { Now, Talker } from "./talker";
 import { Ask, Did, Links } from "./Words";
@@ -89,6 +89,7 @@ export function TalkHome({ talker, now, state, away, reduced, act, shown, onLook
   const sent = answer?.letter && !letter ? state?.mail.done.find((l) => l.id === answer.letter && l.state === "sent") : undefined;
   const done = useDone(now);
   const plays = useMusic() && shown;
+  const info = useAppInfo(), hidden = unseen(info), calm = now.phase === "idle" && !answer && !now.error && !away;
   const phase = phaseOf(now, answer?.ask ? "Your call" : letter ? "Ready to send" : "", away !== null, done, plays);
   const music = plays && phase.state === "IDLE";
   const look = useMemo(() => agentLook(phase.state, { tool: now.tool, writing: now.phase === "working" && !now.doing && now.words !== "", music }), [phase.state, now.tool, now.phase, now.doing, now.words !== "", music]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -117,8 +118,11 @@ export function TalkHome({ talker, now, state, away, reduced, act, shown, onLook
           : busy && now.heard ? <p className="ph-said ph-said--you"><span className="sr-only">You said: </span><span className="ph-said__words">{now.heard}</span></p>
           : answer ? <p className="ph-said ph-said--xenio cl-answer" aria-live="polite">{answer.text}</p>
           : <p className="ph-said">{now.phase === "listening" ? "I send it when you stop." : busy ? "" : away ?? (state?.mac ? "Your Mac is on. I am here too." : <><span>{hello}{/[?!]$/.test(hello) ? "" : "."}</span> <span>Your Mac is away, I am here.</span></>)}</p>}
+        {calm && wakes(info) && <p className="cl-name">Say “Hey XENIO”</p>}
       </div>
       <div className="ph-act">
+        {calm && hidden && <button type="button" className="cl-lock" onClick={() => { feel(); app.ask(hidden); }}><LockKeyhole size={18} aria-hidden="true" /><span><strong>My calls do not reach your lock screen</strong><span className="meta">Touch here, and switch it on for XENIO Mobile</span></span></button>}
+        {calm && !hidden && needs > 1 && app.calls() && <button type="button" className="cl-lock" onClick={() => { feel(); app.call(); }}><PhoneCall size={18} aria-hidden="true" /><span><strong>{needs} things need you</strong><span className="meta">Go through them on a call</span></span></button>}
         {steps.length > 0 && <ol className="ph-steps" aria-label="What XENIO did so far">{steps.map((s, i) => <li key={`${now.steps.length - steps.length + i}-${s}`} className="is-done"><Check size={14} aria-hidden="true" /><span>{s}</span></li>)}</ol>}
         {answer?.did && answer.did.length > 0 && <Did did={answer.did} />}
         {sent && <Did did={[`Sent to ${sent.to_address}`]} />}

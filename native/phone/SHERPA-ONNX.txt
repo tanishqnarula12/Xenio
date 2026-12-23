@@ -1,0 +1,5 @@
+XENIO Mobile hears its name with sherpa-onnx 1.13.8 (https://github.com/k2-fsa/sherpa-onnx)
+and the keyword model sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.
+Copyright the k2-fsa project and its contributors. Licensed under the Apache License, Version 2.0:
+http://www.apache.org/licenses/LICENSE-2.0
+sherpa-onnx contains ONNX Runtime, copyright Microsoft Corporation, under the MIT License.

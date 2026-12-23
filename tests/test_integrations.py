@@ -383,15 +383,23 @@ def test_recent_mail_puts_unread_important_first_and_keeps_out_promotions():
 
 def test_messages_are_fetched_together_and_stay_in_gmails_order():
     """2026-12-22: ten emails took 7.4 s, one request after another."""
+    import threading
     import time as clock
+
+    now, most, guard = 0, 0, threading.Lock()
 
     class Slow:
         def get(self, url, params=None):
+            nonlocal now, most
             if url.endswith("/messages"):
                 return {"messages": [{"id": f"message{i}"} for i in range(10)]}
+            with guard:
+                now += 1
+                most = max(most, now)
             clock.sleep(0.05 if url.endswith("0") else 0.02)
+            with guard:
+                now -= 1
             return {"id": url.rsplit("/", 1)[-1], "payload": {"headers": [{"name": "Subject", "value": url[-1]}]}}
 
-    started = clock.monotonic()
     got = mail.GmailBackend(Slow()).search("is:unread", 10)
-    assert [m.subject for m in got] == [str(i) for i in range(10)] and clock.monotonic() - started < 0.18
+    assert [m.subject for m in got] == [str(i) for i in range(10)] and most > 2  # counted, not timed: a busy computer is slower

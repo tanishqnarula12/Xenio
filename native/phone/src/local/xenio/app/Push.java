@@ -36,7 +36,7 @@ final class Push {
             String key = there.optString("key");
             if (key.isEmpty()) return trouble(c, "Open XENIO on your Mac once: it has not made its key for notifications yet");
             boolean known = there.optJSONArray("apps") != null && there.getJSONArray("apps").toString().contains("\"" + id + "\"");
-            if (!anyway && known && key.equals(Keep.text(c, "push_key")) && System.currentTimeMillis() - Keep.at(c).getLong("push_at", 0) < WEEK) return trouble(c, "");
+            if (!anyway && known && Keep.at(c).getBoolean("push_late", false) && key.equals(Keep.text(c, "push_key")) && System.currentTimeMillis() - Keep.at(c).getLong("push_at", 0) < WEEK) return trouble(c, "");
             Bundle ask = new Bundle();
             for (String name : new String[]{"sender", "subscription", "X-subscription"}) ask.putString(name, key);
             for (String name : new String[]{"subtype", "X-subtype"}) ask.putString(name, "wp:" + id);
@@ -62,8 +62,8 @@ final class Push {
         Seal seal = seal(c);
         JSONObject keys = new JSONObject().put("p256dh", Seal.b64(seal.point)).put("auth", Seal.b64(seal.auth));
         JSONObject address = new JSONObject().put("endpoint", "https://fcm.googleapis.com/fcm/send/" + parts[2]).put("keys", keys);
-        Net.ask(c, "/api/phone", new JSONObject().put("id", Keep.id(c)).put("name", Keep.name()).put("subscription", address));
-        Keep.at(c).edit().putString("push_key", key).putLong("push_at", System.currentTimeMillis()).apply();
+        Net.ask(c, "/api/phone", new JSONObject().put("id", Keep.id(c)).put("name", Keep.name()).put("late", true).put("subscription", address));
+        Keep.at(c).edit().putString("push_key", key).putLong("push_at", System.currentTimeMillis()).putBoolean("push_late", true).apply();
     }
 
     static synchronized Seal seal(Context c) throws Exception {

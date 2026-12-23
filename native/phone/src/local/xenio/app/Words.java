@@ -32,6 +32,14 @@ final class Words {
         return PICTURES.matcher(LINK.matcher(text == null ? "" : text).replaceAll("")).replaceAll("").replace("\u2026", ".").replaceAll("\\s+", " ").trim();
     }
 
+    /** Calls that you did not take, on one line: "Acme is interested, Water the plants and 2 more". */
+    static String together(List<String> titles) {
+        int n = titles.size(), shown = n > 4 ? 3 : n;
+        List<String> all = new ArrayList<>(titles.subList(0, shown));
+        if (n > shown) all.add((n - shown) + " more");
+        return all.size() < 2 ? String.join("", all) : String.join(", ", all.subList(0, all.size() - 1)) + " and " + all.get(all.size() - 1);
+    }
+
     static boolean hindi(String text) {
         int n = 0;
         for (int i = 0; i < text.length(); i++) if (text.charAt(i) >= 0x0900 && text.charAt(i) <= 0x097f) n++;

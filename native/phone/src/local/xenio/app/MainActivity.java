@@ -218,6 +218,8 @@ public final class MainActivity extends Activity {
             then.accept(said.length > 0 && said[0] == PackageManager.PERMISSION_GRANTED);
         }
         tell("info");
+        if (bridge != null) bridge.back();
+        EarService.look(this);
     }
 
     /** To the page: what happened, as {"t": what, ...}. */
@@ -310,7 +312,8 @@ public final class MainActivity extends Activity {
         page.onResume();
         tune.front(true);
         if (failed) load();  // you may have switched Tailscale on meanwhile
-        else { tell("info"); tell("back"); }
+        else { tell("info"); tell("back"); bridge.back(); }
+        EarService.look(this);
     }
 
     @Override protected void onStop() {
@@ -320,6 +323,7 @@ public final class MainActivity extends Activity {
         tune.front(false);
         Voice.of(this).hush();
         page.onPause();
+        EarService.look(this);
         Glance.soon(this);
     }
 

@@ -367,7 +367,7 @@ class Mailroom:
             self.store.put("told_again", [*told, *(i for i, _ in late)][-200:])
             self.told_needs()
             names = say.and_(list(dict.fromkeys(name for _, name in late))[:4])
-            self.tell(f"{names} still wait{'s' if len(late) == 1 else ''} for your yes", "The answer is written: read it and tap Send." if len(late) == 1 else "The answers are written: read them and tap Send.", tag="mail-waits")
+            self.tell(f"{names} still wait{'s' if len(late) == 1 else ''} for your yes", "The answer is written: read it and tap Send." if len(late) == 1 else "The answers are written: read them and tap Send.", tag="mail-waits", call=len(late) > 1)
 
     def _answer(self, mail: dict, row: dict, verdict: dict, own_words: dict | None, bulk: bool, style: list[str], prospect: dict | None = None, times=None) -> dict:
         settings, headers, now = self.store.settings(), mail["headers"], self.clock()

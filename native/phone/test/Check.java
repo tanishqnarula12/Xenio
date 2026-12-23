@@ -7,6 +7,8 @@ import java.util.Base64;
 
 /** The parts of the app that need no phone, for tests/test_phone_native.py: one question on each line, one answer on each line, both in base64. */
 final class Check {
+    private static short[] tone(String s) { short[] x = new short[1280]; java.util.Arrays.fill(x, Short.parseShort(s.split("x")[0])); return x; }
+
     public static void main(String[] args) throws Exception {
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.US_ASCII));
         Seal seal = null;
@@ -19,6 +21,7 @@ final class Check {
                 case "spoken": out = Words.spoken(text(a[1]), text(a[2])); break;
                 case "aloud": out = Words.aloud(text(a[1]), text(a[2]), text(a[3])); break;
                 case "pieces": out = String.join("|", Words.pieces(text(a[1]))); break;
+                case "together": out = Words.together(java.util.Arrays.asList(text(a[1]).split("\\|"))); break;
                 case "hindi": out = "" + Words.hindi(text(a[1])); break;
                 case "home": out = "" + Words.home(text(a[1]), text(a[2])); break;
                 case "hush": {  // how loud it was, every 80 ms: when it is over, and whether anybody spoke
@@ -51,6 +54,24 @@ final class Check {
                     for (int i = 0; i < s.count; i++) { far = Math.max(far, Math.hypot(s.out[i * 5] - 360, s.out[i * 5 + 1] - 360)); bright = Math.max(bright, s.out[i * 5 + 3]); }
                     for (float x : s.out) sane &= !Float.isNaN(x) && !Float.isInfinite(x);
                     out = sane + " " + far + " " + bright + " " + s.rgb[0] + " " + s.rgb[1] + " " + s.rgb[2] + " " + s.glow;
+                    break;
+                }
+                case "gate": {  // "loudness*steps": how many steps the engine had to look at, and how often it could forget
+                    Gate g = new Gate();
+                    int[] did = new int[2];
+                    for (String s : text(a[1]).split(",")) for (int i = Integer.parseInt(s.split("x")[1]); i > 0; i--) g.heard(tone(s), 1280, (x, n) -> { did[0]++; return false; }, () -> did[1]++);
+                    out = did[0] + " " + did[1];
+                    break;
+                }
+                case "tape": {  // "loudness*steps" before and after the name: how much of it is kept, when it is over, and whether you spoke
+                    String[] two = text(a[1]).split("\\|", -1);
+                    Tape t = new Tape();
+                    for (String s : two[0].split(",")) for (int i = Integer.parseInt(s.split("x")[1]); i > 0; i--) t.before(tone(s), 1280);
+                    int before = t.sound().length;
+                    t.begin();
+                    boolean over = false;
+                    for (String s : two[1].split(",")) for (int i = Integer.parseInt(s.split("x")[1]); i > 0 && !over; i--) over = t.more(tone(s), 1280);
+                    out = before + " " + over + " " + t.ms() + " " + t.spoke() + " " + Base64.getEncoder().encodeToString(t.wav());
                     break;
                 }
                 case "song": {  // "feels" and then, each tenth of a second: how far the sound goes, whether Android says that music plays, whether XENIO speaks

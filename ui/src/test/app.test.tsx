@@ -9,23 +9,24 @@ import { mailState } from "./fakes";
 
 const all: AppInfo = { version: "1.0.7", id: "abcdefgh1234", loud: true, earphones: false, night: true, calls: true, notes: true, full: true, battery: true, joined: true, why: "" };
 let info: AppInfo, native: Record<string, ReturnType<typeof vi.fn>>, posted: [string, unknown][], app: boolean;
+let needs: { id: string }[] = [];
 const phones = { apps: [{ id: all.id, name: "Pixel" }], others: 1, alone: false };
 
 beforeEach(() => {
   info = { ...all }; posted = []; app = false;
-  native = { ready: vi.fn(), voices: vi.fn(() => "en-IN,hi-IN"), say: vi.fn(), hush: vi.fn(), info: vi.fn(() => JSON.stringify(info)), set: vi.fn((k: "loud", yes: boolean) => { info = { ...info, [k]: yes }; }), ask: vi.fn(), test: vi.fn(), join: vi.fn(), tune: vi.fn(), pin: vi.fn() };
+  native = { ready: vi.fn(), voices: vi.fn(() => "en-IN,hi-IN"), say: vi.fn(), hush: vi.fn(), info: vi.fn(() => JSON.stringify(info)), set: vi.fn((k: "loud", yes: boolean) => { info = { ...info, [k]: yes }; }), ask: vi.fn(), test: vi.fn(), join: vi.fn(), tune: vi.fn(), pin: vi.fn(), call: vi.fn() };
   window.XenioApp = native as unknown as NonNullable<typeof window.XenioApp>;
   window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit = {}) => {
     const body: unknown = init.body ? JSON.parse(String(init.body)) : null;
     posted.push([path, body]);
-    const said = path === "/api/state" ? { mail: mailState({ on: true }), mac: false, app, phones: 1, calendar_problem: "", phone: "", today: { lines: ["A quiet day."], events: [] }, reminders: [] }
+    const said = path === "/api/state" ? { mail: { ...mailState({ on: true }), ...(needs.length ? { digest: { needs, n: needs.length, said: "", did: "", next: "", matters: [], coming: [] } } : {}) }, mac: false, app, phones: 1, calendar_problem: "", phone: "", today: { lines: ["A quiet day."], events: [] }, reminders: [] }
       : path === "/api/phone" ? { ...phones, ...(body as object | null) } : { messages: [], live: null };
     return new Response(JSON.stringify(said), { status: 200 });
   }));
   history.replaceState(null, "", "/");
 });
-afterEach(() => { delete window.XenioApp; delete window.xenioApp; vi.unstubAllGlobals(); });
+afterEach(() => { delete window.XenioApp; act(() => { window.xenioApp?.({ t: "info" }); }); delete window.xenioApp; vi.unstubAllGlobals(); });
 const outside = (said: Parameters<NonNullable<typeof window.xenioApp>>[0]) => act(() => { window.xenioApp!(said); });
 
 describe("the phone's ears", () => {
@@ -164,6 +165,129 @@ describe("the page in the app", () => {
     fireEvent.click(within(need).getByRole("button", { name: "Try again" }));
     expect(native.join).toHaveBeenCalled();
     expect(within(need).getByText(/Is Tailscale on/)).toBeInTheDocument();
+  });
+});
+
+describe("Hey XENIO", () => {
+  const wake = () => native.wake!.mock.calls.map((c) => c[0] as boolean);
+  beforeEach(() => { native.wake = vi.fn(); native.listen = vi.fn(); native.enough = vi.fn(); native.deaf = vi.fn(); info = { ...all, wake: true, wakes: true, hears: true, unlocked: false, ring: "", over: false }; });
+
+  it("listens for its name while it has nothing to do, then for you, and does not complain about a false alarm", async () => {
+    render(<CloudPage />);
+    expect(await screen.findByText("Say “Hey XENIO”")).toBeInTheDocument();
+    await waitFor(() => expect(wake().at(-1)).toBe(true));
+    outside({ t: "go", place: "reminders" });
+    outside({ t: "wake" });
+    await waitFor(() => expect(native.listen).toHaveBeenCalledTimes(1));
+    expect(location.hash).toBe("");
+    const [id, nobody] = native.listen!.mock.calls[0] as [string, number];
+    expect(nobody).toBe(6000);
+    expect(wake().at(-1)).toBe(false); // the microphone is yours now
+    outside({ t: "ear", id, is: "on" });
+    expect(await screen.findByRole("heading", { name: "Listening" })).toBeInTheDocument();
+    outside({ t: "wake" });
+    expect(native.listen).toHaveBeenCalledTimes(1);
+    outside({ t: "ear", id, is: "silent" });
+    expect(await screen.findByRole("heading", { name: "Ready" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(wake().at(-1)).toBe(true);
+  });
+
+  it("is off when you switched it off, and asks for the microphone when that is missing", async () => {
+    info = { ...info, hears: false };
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Menu" }));
+    fireEvent.click(await screen.findByRole("link", { name: /This app/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow: Microphone" }));
+    expect(native.ask).toHaveBeenLastCalledWith("ears");
+    fireEvent.click(screen.getByRole("switch", { name: /Hey XENIO/ }));
+    expect(native.set).toHaveBeenCalledWith("wake", false);
+    outside({ t: "info" });
+    expect(screen.queryByRole("button", { name: "Allow: Microphone" })).not.toBeInTheDocument();
+    expect(wake()).not.toContain(true);
+  });
+
+  it("listens everywhere only when you choose it, and asks for the right to open over other apps", async () => {
+    native.every = vi.fn((how: "always") => { info = { ...info, every: how }; });
+    info = { ...info, every: "off" };
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Menu" }));
+    fireEvent.click(await screen.findByRole("link", { name: /This app/ }));
+    const all3 = within(screen.getByRole("group", { name: "Hey XENIO everywhere" }));
+    expect(all3.getByRole("radio", { name: "Off" })).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Allow: Open over other apps" })).not.toBeInTheDocument();
+    fireEvent.click(all3.getByRole("radio", { name: "Always" }));
+    expect(native.every).toHaveBeenCalledWith("always");
+    outside({ t: "info" });
+    expect(all3.getByRole("radio", { name: "Always" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Allow: Open over other apps" }));
+    expect(native.ask).toHaveBeenLastCalledWith("over");
+    info = { ...info, wake: false };
+    outside({ t: "info" });
+    expect(all3.getByRole("radio", { name: "Always" })).toBeDisabled();
+  });
+
+  it("sends a recording that the phone could not press as what it is", async () => {
+    meetApp(vi.fn(), vi.fn());
+    const started = appRecorder()!(), id = String(native.listen!.mock.calls[0]![0]);
+    window.xenioApp!({ t: "ear", id, is: "on" });
+    window.xenioApp!({ t: "ear", id, is: "done", sound: btoa("RIFF....WAVE") });
+    expect((await (await started).done)!.type).toBe("audio/wav");
+  });
+});
+
+describe("a call on the locked phone", () => {
+  it.each([[{ full: false }, "full"], [{ notes: false }, "notes"], [{ ring: "hidden", over: false }, "over"]] as const)("says on its first screen when it cannot be seen: %o", async (what, asks) => {
+    info = { ...all, ...what };
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /My calls do not reach your lock screen/ }));
+    expect(native.ask).toHaveBeenLastCalledWith(asks);
+  });
+
+  it("says nothing when all is well, or when you want no calls", async () => {
+    info = { ...all, full: false, calls: false };
+    render(<CloudPage />);
+    expect(await screen.findByRole("heading", { name: "Ready" })).toBeInTheDocument();
+    expect(screen.queryByText(/lock screen/)).not.toBeInTheDocument();
+  });
+
+  it("tells you why the last one was not there", async () => {
+    info = { ...all, unlocked: false, ring: "quiet", over: false };
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Menu" }));
+    fireEvent.click(await screen.findByRole("link", { name: /This app/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Open its settings" }));
+    expect(native.ask).toHaveBeenLastCalledWith("quiet");
+    fireEvent.click(screen.getByRole("switch", { name: /Talk without unlocking/ }));
+    expect(native.set).toHaveBeenCalledWith("unlocked", true);
+  });
+});
+
+describe("one call about everything", () => {
+  const need = (id: string) => ({ rank: 1, kind: "todo", title: `Thing ${id}`, text: "", said: "", id, do: "seen", letter: "", mail: "", thread: "", link: "", at: 0 });
+  afterEach(() => { needs = []; });
+
+  it("is offered when several things need you, on Home and on Today", async () => {
+    needs = [need("a"), need("b"), need("c")];
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /3 things need you/ }));
+    expect(native.call).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Today/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Go through it on a call/ }));
+    expect(native.call).toHaveBeenCalledTimes(2);
+  });
+
+  it("not for one thing, and not in a browser", async () => {
+    needs = [need("a")];
+    const one = render(<CloudPage />);
+    await screen.findByRole("heading", { name: "Ready" });
+    expect(screen.queryByText(/on a call/)).not.toBeInTheDocument();
+    one.unmount();
+    needs = [need("a"), need("b")];
+    delete window.XenioApp;
+    render(<CloudPage />);
+    await screen.findByRole("heading", { name: "Ready" });
+    expect(screen.queryByText(/on a call/)).not.toBeInTheDocument();
   });
 });
 

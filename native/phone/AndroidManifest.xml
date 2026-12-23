@@ -6,8 +6,11 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -19,7 +22,7 @@
         <package android:name="com.tailscale.ipn" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
-    <application android:label="XENIO Mobile" android:icon="@mipmap/ic_launcher" android:theme="@style/Dark" android:allowBackup="false" android:hardwareAccelerated="true"
+    <application android:label="XENIO Mobile" android:icon="@mipmap/ic_launcher" android:theme="@style/Dark" android:allowBackup="false" android:hardwareAccelerated="true" android:extractNativeLibs="true"
         android:usesCleartextTraffic="false" android:supportsRtl="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|locale|layoutDirection">
@@ -37,6 +40,13 @@
         <service android:name=".TalkTile" android:exported="true" android:label="Talk to XENIO" android:icon="@drawable/x" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
+        <service android:name=".EarService" android:exported="false" android:foregroundServiceType="microphone" />
+        <receiver android:name=".EarService$Again" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".Calls" android:exported="false" />
         <receiver android:name=".Acts" android:exported="false" />
         <!-- only Google's service holds this permission -->

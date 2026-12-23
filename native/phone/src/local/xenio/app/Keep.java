@@ -7,7 +7,7 @@ import java.util.UUID;
 
 /** What this app remembers. */
 final class Keep {
-    static final String LOUD = "loud", EARPHONES = "earphones", NIGHT = "night", CALLS = "calls", LOUDER = "louder";
+    static final String LOUD = "loud", EARPHONES = "earphones", NIGHT = "night", CALLS = "calls", LOUDER = "louder", UNLOCKED = "unlocked", WAKE = "wake";
 
     private Keep() { }
 
@@ -17,7 +17,7 @@ final class Keep {
 
     static void put(Context c, String key, String value) { at(c).edit().putString(key, value).apply(); }
 
-    static boolean is(Context c, String key) { return at(c).getBoolean(key, !key.equals(EARPHONES)); }
+    static boolean is(Context c, String key) { return at(c).getBoolean(key, !key.equals(EARPHONES) && !key.equals(UNLOCKED)); }
 
     static String host(Context c) { return c.getString(R.string.cloud_host); }
 

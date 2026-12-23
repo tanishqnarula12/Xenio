@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 
+from app.cloud.agenda import HANG_UP, Agenda, about, hang_up, means, read_out, send_it
 from app.cloud.chats import Chats, around
 from app.cloud.phone import spoken_soon
 from app.cloud.weather import WeatherError, forecast
@@ -20,7 +21,7 @@ from app.foundry.messages import neutral
 from app.foundry.webtools import WebError, WebTools
 from app.integrations.base import IntegrationError, clip
 from app.integrations.nabh import NabhError
-from app.mail import aloud, freetime, reader, rules, say
+from app.mail import freetime, reader, rules, say
 from app.mail.meter import OverBudget
 from app.mail.office import known
 from app.mail.room import MailError
@@ -52,7 +53,7 @@ _SEND = re.compile(r"\W*(?:(?:yes|yeah|ok(?:ay)?|sure|haan?|ji)\W+)?(?:please\W+
 _BYE = re.compile(r"\W*(?:(?:ok(?:ay)?|yes|yeah|sure|please|no|nope|great|alright|perfect|thanks?|thank you)\W+)*(?:(?:you (?:can|may) )?(?:good ?)?bye(?: bye)?|that['’]?s (?:all|it)|nothing(?: else)?|(?:you (?:can|may) )?(?:hang up|(?:cut|end) the call)|talk (?:to you )?later|see you|bas|rakhta hoon|rakhti hoon)(?:\W+(?:for now|then|now|thanks?|thank you|bye|bro|xenio))*\W*", re.IGNORECASE)
 _FINE = re.compile(r"\W*(?:(?:ok(?:ay)?|alright|all right|got it|i got it|understood|great|perfect|cool|nice|fine|good|thanks?(?: a lot)?|thank you(?: so much| very much)?|theek hai|thik hai|accha|achha|shukriya|dhanyavaad|ठीक है|अच्छा|धन्यवाद|bro|xenio|then)\W*)+", re.IGNORECASE)
 _ELSE = re.compile(r"\b(?:any|some)thing (?:else|more)\b[^.!?]*\?\W*$", re.IGNORECASE)
-HANG_UP, BYE = "Shall I hang up, sir?", "Okay. Talk to you soon, sir."
+BYE = "Okay. Talk to you soon, sir."
 _DAY = re.compile(r"\W*(?:hey |ok |xenio,? )*(?:(?:good )?morning|(?:give me |tell me )?(?:my |the )?(?:daily |morning )?brief(?:ing)?|brief me|(?:how(?:['’]?s| is| does)|what(?:['’]?s| is)) (?:on )?(?:my |the )?(?:day|today)(?: look(?:ing)?(?: like)?)?"
                   r"|what(?:['’]?s| is) (?:up|on|going on) today|what needs (?:me|my attention)|what do i have (?:to do )?today|plan for today)\W*(?:xenio|bro|today)?\W*", re.IGNORECASE)
 _AND_THEN = re.compile(r"\b(?:and|then|also)\b (?:also |then |please )?(?:add|put|tell|write|mail|email|send|remind|move|book|what|how|who|when|check|show|search|find|cancel|mark)\b", re.IGNORECASE)
@@ -119,6 +120,7 @@ What you know now
 {facts}"""
 
 SPOKEN = "\n\nWhat they say reaches you through speech recognition, and that mishears. When a word makes no sense there, take the one that sounds like it and fits what you two talk about. When you cannot tell and it changes what you would do, ask in one short sentence."
+IN_A_ROUND = " You are going through what waits for them, one thing after the other. Answer only what they just said, shortly: the question that is still open, and the next thing, are said for you after it."
 ON_A_CALL = "\n\nYou two are on the phone now. Never ask whether there is anything else or whether to hang up: that is asked for you when it is time."
 
 
@@ -132,6 +134,7 @@ class Turn:
         self.ends = False  # what you two had to settle is settled
         self.unheard = ""  # why there is no question: nothing was said, or it could not be heard
         self.did: list[str] = []  # what really happened, in words of this file: never the model's
+        self.ours = False  # the words are a round's own (app/cloud/agenda.py), whole as they are
         self.letter = ""
         self.ask: dict | None = None
         self.links: list[dict] = []
@@ -141,7 +144,9 @@ class Turn:
         self.acted = False  # a tool that does something ran, also when there was nothing left to do ("it is there already")
 
 
-class Talk:
+class Talk(Agenda):
+    TURN = Turn
+
     def __init__(self, room, watch, calendar, web: Callable[[], WebTools] = WebTools, weather: Callable[..., str] = forecast, chats: Chats | None = None):
         """``room``: the mailroom, whose store and monthly limit are used. ``web()``: made when it is first needed."""
         self.room, self.watch, self.calendar, self._web, self._weather = room, watch, calendar, web, weather
@@ -155,6 +160,7 @@ class Talk:
         self._count = 0
         self._heard_of: dict[str, float] = {}  # letters that you were asked about in this call
         self._days: tuple[float, list[dict]] = (0.0, [])
+        self._begin()
 
     # ---- what the page asks ----
 
@@ -170,7 +176,7 @@ class Talk:
     @staticmethod
     def _shown(m: dict) -> dict:
         ask = m.get("ask")
-        return {**m, "ask": {k: ask[k] for k in ("id", "text", "yes")} if ask and not ask.get("hang") else None}  # on the page nobody hangs up
+        return {**m, "ask": {k: ask[k] for k in ("id", "text", "yes")} if ask and not (ask.get("hang") or ask.get("more")) else None}  # on the page nobody hangs up
 
     def since(self, n: int) -> list[dict]:
         """For your Mac, whose chat list shows it too: what was said since it last heard."""
@@ -307,9 +313,10 @@ class Talk:
     def call(self, said: str, letter: str = "") -> dict:
         """You picked up: what XENIO says first. About a letter, your "yes" after it is the press on Send."""
         to = self.store.letter(letter) if letter else None
-        ask = _about(to) if to else None
+        ask = about(to) if to else None
         with self._change:
             self._interrupt()
+            self._round = None
             last = next(iter(self.store.get("talk", [])[-1:]), None)
             if not (last and last["who"] == "xenio" and last["text"] == said):  # picked up twice, on a weak line
                 self._keep(who="xenio", text=said, did=[], letter=letter, ask=ask, links=[])
@@ -317,7 +324,7 @@ class Talk:
 
     def _go_on(self, turn: Turn, asked: dict, said: str) -> str:
         """On the phone: the next answer that waits for your yes, right after this one, until none is left or you say goodbye."""
-        if not turn.call or not asked.get("letter"):
+        if not turn.call or not asked.get("letter") or self._in_round(turn):  # a round goes on by itself (_conclude)
             return said
         now = self.clock()
         self._heard_of = {k: at for k, at in self._heard_of.items() if now - at < ANSWER_WITHIN} | {asked["letter"]: now}
@@ -326,10 +333,9 @@ class Talk:
             turn.ends = True
             return f"{said} Nothing else waits for your yes."
         letter = left[0]
-        turn.letter, turn.ask = letter["id"], _about(letter)
+        turn.letter, turn.ask = letter["id"], about(letter)
         wrote = self.store.one("mail", letter["mail"]) or {}
-        company = next((p["company"] for p in self.room.outreach.people() if p["id"] == letter["prospect"]), "") or rules.name_of(wrote.get("sender") or "") or letter["to_address"]
-        return f"{said} Next, {company}. {say.full(wrote.get('summary') or '')} {_read_out(letter)}".replace("  ", " ")
+        return f"{said} Next, {self._whom(letter)}. {say.full(wrote.get('summary') or '')} {read_out(letter)}".replace("  ", " ")
 
     def clear(self) -> dict:
         """A new chat. The one before goes into the list."""
@@ -418,8 +424,8 @@ class Talk:
                     if turn.over:
                         return
             said = self._at_once(turn, text) or self._think(turn, text, spoken)
-            if turn.call and turn.letter and turn.ask is None and not turn.bye and (letter := self.store.letter(turn.letter)) and letter["state"] in ("waiting", "failed"):
-                turn.ask, said = _about(letter), _read_out(letter)
+            if turn.call and turn.letter and turn.ask is None and not turn.bye and not turn.ours and (letter := self.store.letter(turn.letter)) and letter["state"] in ("waiting", "failed"):
+                turn.ask, said = about(letter), read_out(letter)
             said = self._conclude(turn, said)
         except OverBudget:
             said, wrong = "This month's limit for the model is used up, so I can only tell you what I know without it: your day, your mail, your outreach and reminders. You can raise the limit in Mail settings.", True
@@ -442,19 +448,23 @@ class Talk:
         """What needs no model, or ""."""
         if (asked := self._asked()) and (goes := asked.get("goes")):  # an answer that goes by itself in a few minutes
             if _SEND.fullmatch(text) and (letter := self.store.letter(goes)) and letter["state"] == "holding":
-                return self._go_on(turn, _send_it(letter), self._settle(turn, {**_send_it(letter), "id": asked["id"]}, True))
+                return self._go_on(turn, send_it(letter), self._settle(turn, {**send_it(letter), "id": asked["id"]}, True))
             if _STOP.fullmatch(text):
                 return self._settle(turn, asked, False)
         if (asked := self._asked()) and (_YES.fullmatch(text) or _NO.fullmatch(text) or asked.get("letter") and _SEND.fullmatch(text)):
             return self._go_on(turn, asked, self._settle(turn, asked, not _NO.fullmatch(text)))
+        if asked and (word := means(asked, text)) is not None:
+            return self._settle(turn, asked, word)
         if turn.call:
             before = next((m["text"] for m in reversed(self.store.get("talk", [])[:-1]) if m["who"] == "xenio"), "")
-            if _BYE.fullmatch(text) or _NO.fullmatch(text) and _ELSE.search(before):
-                turn.bye = True
+            if _BYE.fullmatch(text) or _NO.fullmatch(text) and _ELSE.search(before) and not self._in_round(turn):
+                turn.bye, self._round = True, None
                 return BYE
             if _FINE.fullmatch(text) and not before.rstrip().endswith("?"):  # "okay, thanks": you know what you had to know
                 turn.ends = True
                 return "Alright."
+        if said := self._about_calls(turn, text):
+            return said
         if _DAY.fullmatch(text):
             return self.watch.brief(self.room.state()["digest"])["say"]
         try:
@@ -482,9 +492,13 @@ class Talk:
 
     def _conclude(self, turn: Turn, said: str) -> str:
         """On the phone, when it is done or settled: XENIO asks whether it may hang up, and your "yes" ends the call."""
-        if not turn.call or turn.bye or turn.ask is not None or said.rstrip().endswith("?") or not (turn.did or turn.ends):
+        if not turn.call or turn.bye or turn.ask is not None or said.rstrip().endswith("?"):
             return said
-        turn.ask = _hang_up()
+        if self._in_round(turn):
+            said = self._go_on_with(turn, said)
+        if turn.ask is not None or said.rstrip().endswith("?") or not (turn.did or turn.ends):
+            return said
+        turn.ask = hang_up()
         return f"{said} {HANG_UP}"
 
     def quiet(self) -> dict:
@@ -493,9 +507,10 @@ class Talk:
             self._interrupt()
             asked = (next(iter(self.store.get("talk", [])[-1:]), None) or {}).get("ask") or {}
             if asked.get("hang"):
+                self._round = None
                 self._keep(who="xenio", text=BYE, did=[], letter="", ask=None, links=[])
                 return {**self.state(), "bye": True}
-            self._keep(who="xenio", text=("It waits for you in your mail. " if asked.get("letter") else "") + HANG_UP, did=[], letter="", ask=_hang_up(), links=[])
+            self._keep(who="xenio", text=("It waits for you in your mail. " if asked.get("letter") else "") + HANG_UP, did=[], letter="", ask=hang_up(), links=[])
         return self.state()
 
     def _asked(self) -> dict | None:
@@ -505,9 +520,17 @@ class Talk:
     def _settle(self, turn: Turn, asked: dict, yes: bool) -> str:
         with self._change:
             self.store.put("talk", [{**m, "ask": None} if (m.get("ask") or {}).get("id") == asked["id"] else m for m in self.store.get("talk", [])])
+        self._was_asked(asked, yes)
         if asked.get("hang"):
             turn.bye = yes
-            return BYE if yes else "Okay, I am listening."
+            if yes:
+                self._round = None
+            return BYE if yes else "Okay." if self._in_round(turn) else "Okay, I am listening."
+        try:
+            if (word := self._settle_round(turn, asked, yes)) is not None:
+                return word
+        except MailError as exc:
+            return f"That did not work: {exc}"
         if goes := asked.get("goes"):
             turn.ends, letter = True, self.store.letter(goes)
             if letter is None or letter["state"] != "holding":
@@ -548,7 +571,7 @@ class Talk:
             self._may_read(address)
         before = self._before()
         words = f"{before.pop()['content']}\n{text}" if before and before[-1]["role"] == "user" else text  # you went on before the answer came
-        messages: list[dict] = [{"role": "system", "content": self._brief(spoken) + (SPOKEN if spoken else "") + (ON_A_CALL if turn.call else "")}, *before, {"role": "user", "content": words}]
+        messages: list[dict] = [{"role": "system", "content": self._brief(spoken) + (SPOKEN if spoken else "") + (ON_A_CALL + (IN_A_ROUND if self._in_round(turn) else "") if turn.call else "")}, *before, {"role": "user", "content": words}]
         for n in range(ROUNDS):
             self._show(turn, "", words="")
             out = self._ask(meter, turn, messages, last=n == ROUNDS - 1)
@@ -836,7 +859,7 @@ class Talk:
         if len(found) != 1:
             names = [people.get(x["prospect"]) or x["to_address"] for x in (found or waiting)[:6]]
             return f"Which one? These wait: {neutral(say.and_(names))}." if names else "No letter waits for their yes. Write one with write_email."
-        turn.letter, turn.ask = found[0]["id"], _about(found[0])
+        turn.letter, turn.ask = found[0]["id"], about(found[0])
         if gap := rules.gaps(found[0]["body"]):
             return f"It is on their screen now, and it cannot go yet: only they know {neutral(gap)}. To: {found[0]['to_address']}\n<letter>\n{rules.inside(neutral(found[0]['body'][:1500]))}\n</letter>\nIf they told you, write the whole letter again with write_email and again=true. If not, ask them for it."
         return f"It is on their screen now. Not sent: it needs their yes. To: {found[0]['to_address']}\n<letter>\n{rules.inside(neutral(found[0]['body'][:1500]))}\n</letter>\nTell them in a sentence what it says and ask whether you should send it."
@@ -985,31 +1008,6 @@ class Talk:
         except Exception:  # noqa: BLE001 - the model says that it did not work, and you can ask again
             log.exception("%s did not work", name)
             return "That did not work, because of a problem on the server. Tell them that it is not done."
-
-
-def _hang_up() -> dict:
-    return {"id": f"H{secrets.token_hex(6)}", "text": HANG_UP, "yes": "Hang up", "hang": True, "title": ""}
-
-
-def _send_it(letter: dict) -> dict:
-    """The question whose "yes" is the press on Send."""
-    return {"id": f"S{letter['id']}", "text": f"Send it to {letter['to_address']}?", "yes": "Send it", "letter": letter["id"], "title": letter["to_address"]}
-
-
-def _about(letter: dict) -> dict | None:
-    """What your "yes" means for this letter: send it, or let it go by itself. Nothing while there is a gap in it."""
-    if rules.gaps(letter["body"]):
-        return None
-    if letter["state"] == "holding":
-        return {"id": f"G{letter['id']}", "text": f"Let my answer to {letter['to_address']} go?", "yes": "Let it go", "goes": letter["id"], "title": letter["to_address"]}
-    return _send_it(letter)
-
-
-def _read_out(letter: dict) -> str:
-    if gap := rules.gaps(letter["body"]):
-        return f"My answer is written, and I only need one thing from you: {gap}. What should I write?"
-    words = " ".join(str(letter["body"]).split())
-    return f"Here is what I would write to {letter['to_address'].split('@')[0].replace('.', ' ')}: “{words}” Shall I send it?" if len(words) <= 700 else f"It is written, and a long one. It begins: “{aloud.short(words, 300)}” The rest is in the app. Shall I send it?"
 
 
 def _pauses(args: object) -> bool:

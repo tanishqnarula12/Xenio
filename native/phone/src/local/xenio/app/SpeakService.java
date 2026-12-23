@@ -33,7 +33,7 @@ public final class SpeakService extends Service {
         if (Keep.is(c, Keep.EARPHONES) && !ears) return false;
         if (!asked && Keep.is(c, Keep.NIGHT) && Words.night(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) return false;
         if (CallActivity.open || Calls.ringing()) return false;  // XENIO is on the phone with you: it is on the screen
-        if (MainActivity.front && (Voice.busy() || Sound.busy() || !sound.getActiveRecordingConfigurations().isEmpty())) return false;  // you two are talking: it is on the screen
+        if (MainActivity.front && (Voice.busy() || Sound.busy() || !Wake.waits() && !sound.getActiveRecordingConfigurations().isEmpty())) return false;  // you two are talking: it is on the screen
         if (sound.getMode() != AudioManager.MODE_NORMAL || !ears && sound.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) return false;
         int quiet = c.getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
         return quiet == NotificationManager.INTERRUPTION_FILTER_ALL || quiet == NotificationManager.INTERRUPTION_FILTER_UNKNOWN;

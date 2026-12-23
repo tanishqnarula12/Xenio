@@ -187,7 +187,8 @@ class Setup:
 
     def _send_code(self) -> None:
         app = self._app()
-        self._ssh("sudo rm -rf /opt/xenio-cloud.new && sudo mkdir -p /opt/xenio-cloud.new && sudo tar xz -C /opt/xenio-cloud.new", bundle(self.page, self.folder / "android" / "XENIO.apk"), 180)
+        code = bundle(self.page, self.folder / "android" / "XENIO.apk")
+        self._ssh("sudo rm -rf /opt/xenio-cloud.new && sudo mkdir -p /opt/xenio-cloud.new && sudo tar xz -C /opt/xenio-cloud.new", code, 180 + len(code) // 30_000)  # also over a weak line
         self._ssh("sudo bash /opt/xenio-cloud.new/app/cloud/server/install.sh", timeout=900)
         (self.folder / "cloud_app").write_text(app, encoding="utf-8")
 
