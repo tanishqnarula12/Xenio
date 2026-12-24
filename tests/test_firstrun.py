@@ -12,7 +12,7 @@ from app import firstrun
 from app.firstrun import Brain, SetupError, check_key, env_for, make_app, provider_of, set_up_hermes, write_env
 
 ROOT = Path(__file__).resolve().parents[1]
-NABH_KEY, OPEN_KEY = "nbh_test_0123456789", "sk-or-v1-test0123456789"
+NABH_KEY, OPEN_KEY = "nbh_test_0123456789abcdef", "sk-or-v1-test_0123456789abcdef"  # made up (.gitleaks.toml knows this pattern)
 
 
 def asker(answers):
