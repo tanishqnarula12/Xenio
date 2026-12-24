@@ -5,7 +5,7 @@ import pytest
 from app.mail import rules
 from app.mail.office import Office
 from app.mail.room import CALLS_A_DAY, GOOD_A_DAY, MailError
-from tests.test_mail_cloud import Gmail, Model, come_in, move, office, post  # noqa: F401 - post and office are fixtures
+from tests.test_mail_cloud import Gmail, Model, Refused, come_in, move, office, post  # noqa: F401 - post and office are fixtures
 
 DKIM = "mx.google.com; dkim=pass header.i=@college.example; spf=pass; dmarc=none"
 KIND = {"importance": "normal", "kind": "thanks", "good": True, "summary": "Prof. Rao liked your project.", "reply": "Thank you so much for your kind words!\n\nSam"}
@@ -208,3 +208,51 @@ def test_what_was_kept_of_a_server_is_forgotten_with_it(office, tmp_path):  # no
     assert o.store.get("seen_there")["mail"]["on"] is True
     o.leave()
     assert not o.store.get("seen_there") and o.state()["where"] == "mac"
+
+
+def test_a_call_about_a_mail_leaves_the_reminders_alone(office, tmp_path):  # noqa: F811
+    """2026-12-24, 23:08: the first such call wrote over the reminders' note, and the server refused every hello of the Mac for an hour."""
+    o = office
+    o.act("settings", {"on": True, "name": "Sam"})
+    c = move(o, tmp_path)
+    c.room.store.put("rang", {"r1": {"at": 1, "once": True}})
+    assert c.room._may_ring({"authentication-results": DKIM}) and c.room._may_ring({"authentication-results": DKIM})
+    assert c.store.get("rang") == {"r1": {"at": 1, "once": True}} and len(c.store.get("mail_rang")) == 2
+    c.store.put("rang", [1.0, 2.0])  # a server that has the damage already
+    o.hello()
+    c.watch.step()
+    assert o.state()["problem"] == "" and o.heard and isinstance(c.watch.reminders(), list)
+
+
+def test_a_server_that_answers_with_an_error_is_not_called_away(office, tmp_path):  # noqa: F811
+    o = office
+    o.act("settings", {"on": True, "name": "Sam"})
+    c = move(o, tmp_path)
+    ask = c.ask
+
+    def broken(method, path, body):
+        if path == "/api/mac":
+            raise Refused("XENIO Cloud hit an internal error", 500)
+        return ask(method, path, body)
+
+    c.ask = broken
+    o.hello()
+    assert "Your server has a problem: XENIO Cloud hit an internal error" in o.state()["problem"]
+    c.ask = ask
+    o.hello()
+    assert o.state()["problem"] == ""
+
+
+def test_no_two_parts_of_the_server_keep_different_things_under_one_name():
+    """Names that several files write are shared on purpose, and listed here. A new one is a question first."""
+    import collections
+    import re
+    from pathlib import Path
+
+    writes = collections.defaultdict(set)
+    for part in ("mail", "cloud"):
+        for file in (Path(__file__).resolve().parents[1] / "app" / part).glob("*.py"):
+            for name in re.findall(r'store\.put\(\s*"(\w+)"', file.read_text(encoding="utf-8")):
+                writes[name].add(file.stem)
+    shared = {name for name, files in writes.items() if len(files) > 1}
+    assert shared <= {"also", "callback", "me", "news_n", "round_about", "round_rang", "rounded", "settings", "talk"}, shared

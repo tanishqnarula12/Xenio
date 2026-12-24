@@ -452,10 +452,10 @@ class Mailroom:
 
     def _may_ring(self, headers: dict) -> bool:
         """Worth a call, says the model; but a mail whose sender is in doubt does not ring your phone, and it rings only a few times a day."""
-        rang = [at for at in self.store.get("rang", []) if at > self.clock() - 86400]
+        rang = [at for at in self.store.get("mail_rang", []) if at > self.clock() - 86400]
         if len(rang) >= CALLS_A_DAY or not rules.came_from_there(headers.get("authentication-results", "")):
             return False
-        self.store.put("rang", [*rang, self.clock()])
+        self.store.put("mail_rang", [*rang, self.clock()])  # ("rang" belongs to the reminders, app/cloud/watch.py)
         return True
 
     def _announce(self, row: dict, letter: dict | None, always: bool, ignore: bool, settled: str = "", call: bool = False, sure: bool = True) -> None:

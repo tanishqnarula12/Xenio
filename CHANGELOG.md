@@ -41,6 +41,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - **Mark and ask** in lessons, and solutions in the language you are coding in.
 
 ### Fixed
+- A call about a mail no longer writes over the reminders' own note, which made the server refuse the Mac; a server with that damage repairs itself.
+- A server that answers with an error says so, and can be updated from the page.
 - Mail opens at once with what it last knew, also when the server answers slowly, and a Mac that is newer than its server says so.
 - An update of the server sends the phone app only when it is a new one: about 3 MB instead of 15.
 - A call ends when you say so, in your own words ("you can hung up", "okay that's it, cut the call", "phone rakh do"), and when XENIO says goodbye itself.

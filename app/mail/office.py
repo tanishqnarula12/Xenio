@@ -30,6 +30,7 @@ COPY_EVERY = 6 * 3600
 MORE = ("made", "campaign", "letters", "sheet", "me_read")  # what an answer to one request holds on top of the state
 LOOKS = ("campaign", "prospect_letters", "sheet")  # they change nothing
 OLDER = "Your server runs an older XENIO: press Update the server in Settings, XENIO Cloud, then try again"
+AWAY = "XENIO Cloud cannot be reached right now"
 HELLO_FOR, AGAIN_IN = 20.0, 5.0  # seconds that one hello may take, and until the next one after it failed
 HELLO_EVERY = 30.0
 STEP = 3.0
@@ -237,7 +238,7 @@ class Office:
         try:
             out = self._line(link["host"]).ask(method, path, body, timeout)
         except ConnectionError as exc:
-            self.cloud_problem = "XENIO Cloud cannot be reached right now"
+            self.cloud_problem = AWAY
             log.info("XENIO Cloud: %s", exc)
             raise MailError(self.cloud_problem) from None
         self.cloud_problem, self.heard = "", self.clock()
@@ -257,8 +258,12 @@ class Office:
                 body["google"] = mine
             try:
                 back = self._ask("POST", "/api/mac", body, HELLO_FOR)
-            except MailError:
+            except MailError as exc:
                 self._asked = self.clock() - HELLO_EVERY + AGAIN_IN  # a line that has just come up drops the first ones
+                if str(exc) != AWAY:  # it answers, and refuses: said as that, or everybody looks at the internet
+                    self.cloud_problem = f"Your server has a problem: {clip(exc, 120)}. Press Update the server: that repairs most of them"
+                    if before[1] != self.cloud_problem:
+                        log.warning("XENIO Cloud refuses the hello: %s", clip(exc, 160))
                 if before[1] != self.cloud_problem:
                     self._changed()
                 return

@@ -101,7 +101,15 @@ class Setup:
         link = self.office.link
         mark = self.office.mark
         return {"linked": link is not None, "address": f"https://{link['host']}/" if link else "", "busy": self.busy, "step": self.step, "link": self.link, "error": self.error,
-                "problem": self.office.cloud_problem, "phone_on": bool(self.owner()), "update": bool(link and mark and (mark != code_mark() or self._app() not in ("", self._sent()))), "heard": self.office.heard or None}
+                "problem": self.office.cloud_problem, "phone_on": bool(self.owner()), "update": bool(link) and self._can_update(mark), "heard": self.office.heard or None}
+
+    def _can_update(self, mark: str) -> bool:
+        """``mark``: the code that the server says it runs; "" while it has not said so. A server that answers with an error never says it, and needs the button most (2026-12-24: it was gone)."""
+        from app.mail.office import AWAY
+
+        if not mark:
+            return self.office.cloud_problem not in ("", AWAY)
+        return mark != code_mark() or self._app() not in ("", self._sent())
 
     def _app(self) -> str:
         """The version of the Android app that this Mac has built, or ""."""

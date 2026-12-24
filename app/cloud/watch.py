@@ -120,6 +120,11 @@ class Watch:
 
     # ---- the Mac ----
 
+    def _rang(self) -> dict:
+        """Which of the Mac's reminders rang here. For an hour on 2026-12-24 the mailroom wrote its own list under this name, and nothing of the Mac was heard any more: that is not taken for one."""
+        kept = self.store.get("rang", {})
+        return kept if isinstance(kept, dict) else {}
+
     def mac_is_here(self) -> bool:
         return self.clock() - self.store.get("mac_seen", 0) < AWAY_AFTER
 
@@ -150,7 +155,7 @@ class Watch:
             self.store.put("own_reminders", [r for r in self.store.get("own_reminders", []) if r["id"] not in over])
         soon = {r["id"] for r in self.store.get("own_reminders", []) if r["at"] <= self.clock() + 120}  # these ring here first
         self.store.put("off", [i for i in self.store.get("off", []) if i in there])
-        rang = self.store.get("rang", {})
+        rang = self._rang()
         return {"rang": [i for i, r in rang.items() if r.get("once")], "errands": [e for e in errands if e.get("reminder") not in soon],
                 "own": [r for r in self.store.get("own_reminders", []) if not r.get("schedule") and not r.get("call") and r["id"] not in soon]}
 
@@ -197,7 +202,7 @@ class Watch:
     def reminders(self) -> list[dict]:
         """Yours from the Mac, and those made here (on your phone, with the Mac off); soonest first."""
         out = []
-        rang, off = self.store.get("rang", {}), self.store.get("off", [])
+        rang, off = self._rang(), self.store.get("off", [])
         for r in (self.store.get("mac") or {}).get("reminders") or []:
             if r["id"] in off:
                 continue
@@ -275,7 +280,7 @@ class Watch:
                 with self._lock:
                     self.store.put("own_reminders", [{**x, "at": again} if x["id"] == r["id"] else x for x in self.store.get("own_reminders", [])])
             else:
-                rang = self.store.get("rang", {})
+                rang = self._rang()
                 rang[r["id"]] = {"at": now, "once": r["once"]}
                 self.store.put("rang", dict(list(rang.items())[-200:]))
 

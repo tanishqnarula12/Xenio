@@ -427,3 +427,18 @@ def test_the_phone_app_is_sent_only_when_it_is_another_one(tmp_path, page):
     s._send_code()  # a new server has none, whatever the last one had
     assert has_app()
     assert "/opt/xenio-cloud/page/xenio.apk" in (setting.HERE / "install.sh").read_text()  # the server keeps the one it has
+
+
+def test_a_server_with_an_error_can_be_updated(tmp_path, page):
+    """2026-12-24: the button came only after a hello that worked, so a server that refused every hello could not be repaired from the page."""
+    from app.mail.office import AWAY
+
+    s, office = make(tmp_path, page, Server(), Answers())
+    office.link, office.mark = {"host": "xenio-cloud.tail1.ts.net", "since": 0, "notes": 0}, ""
+    office.cloud_problem = "Your server has a problem: XENIO Cloud hit an internal error"
+    assert s.state()["update"] is True
+    for quiet in ("", AWAY):  # nothing is known yet, or nobody is there to update
+        office.cloud_problem = quiet
+        assert s.state()["update"] is False
+    office.mark = "older"
+    assert s.state()["update"] is True
