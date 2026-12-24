@@ -22,6 +22,7 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 
 ### Fixed
 - Reflex no longer keeps running after XENIO is closed.
+- XENIO closes its databases after each use. After long War Room jobs too many files stayed open, and reading windows could fail.
 - The daily brief shows its mails and appointments again, and a DSA re-solve counts for the streak.
 - Phone: a call that Android does not open over the locked screen lights it and opens by itself, and the app says what is in the way.
 - Phone: "Vibing" without music, words lost at the start of a sentence, notifications that went silent midway.

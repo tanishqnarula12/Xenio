@@ -30,6 +30,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from app.integrations.base import Database
+
 log = logging.getLogger("xenio.memory.learned")
 
 KINDS = ("identity", "goal", "project", "preference", "skill", "routine", "people", "other")
@@ -109,7 +111,7 @@ class LearnedMemory:
             pass
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
+        conn = sqlite3.connect(self.path, timeout=10, factory=Database)
         conn.row_factory = sqlite3.Row
         return conn
 

@@ -17,6 +17,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from app.integrations.base import Database
 from app.ui.uploads import FILE_CLOSE, FILE_OPEN
 
 _ID = re.compile(r"^chat_[0-9a-f]{16}$")
@@ -94,7 +95,7 @@ class ChatHistory:
             pass
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
+        conn = sqlite3.connect(self.path, timeout=10, factory=Database)
         conn.row_factory = sqlite3.Row
         return conn
 

@@ -2216,11 +2216,13 @@ class Helper:
                 raise MacError("the accessibility helper stopped unexpectedly") from None
             deadline = time.monotonic() + (timeout or self.timeout)
             fd = proc.stdout.fileno()
+            ready = select.poll()  # not select(): that one cannot wait for a file number above 1023, and XENIO can have that many open
+            ready.register(fd, select.POLLIN)
             while True:
-                # raw reads into our own buffer: a buffered reader could hold a whole answer that select() never sees
+                # raw reads into our own buffer: a buffered reader could hold a whole answer that poll() never sees
                 while b"\n" not in self._buf:
                     left = deadline - time.monotonic()
-                    if left <= 0 or not select.select([fd], [], [], left)[0]:
+                    if left <= 0 or not ready.poll(left * 1000):
                         self._kill()  # an app that hangs the helper must not hang XENIO; the next call starts fresh
                         raise MacError("the accessibility lookup timed out (an app did not answer)")
                     chunk = os.read(fd, 65536)

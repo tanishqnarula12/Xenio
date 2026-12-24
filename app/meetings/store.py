@@ -15,6 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
+from app.integrations.base import Database
 from app.safety.policy import redact_for_file
 
 MIGRATIONS: list[tuple[int, str]] = [
@@ -55,7 +56,7 @@ class MeetingStore:
             pass
 
     def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
+        conn = sqlite3.connect(self.path, timeout=10, factory=Database)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         return conn

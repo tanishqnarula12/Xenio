@@ -15,6 +15,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from app.integrations.base import Database
 from app.safety.policy import redact_secrets
 
 MIGRATIONS: list[tuple[int, str]] = [
@@ -76,7 +77,7 @@ class FoundryStore:
             pass
 
     def connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=15)
+        conn = sqlite3.connect(self.path, timeout=15, factory=Database)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")

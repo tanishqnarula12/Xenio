@@ -10,7 +10,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from app.integrations.base import clip
+from app.integrations.base import Database, clip
 
 ID = re.compile(r"chat_[0-9a-f]{16}")
 MOST, LONGEST, SHOWN = 500, 12_000, 300  # messages of one chat, characters of one message, chats in the list
@@ -45,7 +45,7 @@ class Chats:
         self._digest = ""
 
     def _open(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.path, timeout=10)
+        db = sqlite3.connect(self.path, timeout=10, factory=Database)
         db.row_factory = sqlite3.Row
         return db
 

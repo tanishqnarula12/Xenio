@@ -2,6 +2,7 @@
 window listing without the Accessibility permission, and read-only checks against the real window server. No input
 is ever posted (fake event sinks)."""
 
+import os
 import plistlib
 import sys
 import time
@@ -146,6 +147,25 @@ for line in sys.stdin:
         continue
     print(json.dumps({"id": req["id"], "ok": True, "result": {"cmd": req["cmd"], "args": req["args"]}}), flush=True)
 """
+
+
+def test_the_helper_answers_with_a_thousand_files_open():
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft < 1400:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (1400, hard))
+    files, h = [], M.Helper(timeout=5, command=[sys.executable, "-c", _ECHO])
+    try:
+        while not files or files[-1] < 1100:
+            files.append(os.open(os.devnull, os.O_RDONLY))
+        assert h.call("find", id=7) == {"cmd": "find", "args": {"id": 7}}
+    finally:
+        h.close()
+        for fd in files:
+            os.close(fd)
+        if soft < 1400:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
 def test_helper_round_trip_errors_and_restart():
