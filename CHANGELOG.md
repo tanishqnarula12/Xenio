@@ -38,6 +38,7 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ### Fixed
 - `xenio` started in a folder with its own `app/` package ran that folder's code instead of XENIO's (also `xenio code`).
 - A copied, unfilled `.env` no longer counts as having a key.
+- On the phone's Messages page a newer suggested answer no longer replaces the words you are typing.
 - Listening no longer stops in the middle of a sentence, and long answers and messages are not cut.
 - Backups to Google Drive work again.
 - Reflex no longer keeps running after XENIO is closed.

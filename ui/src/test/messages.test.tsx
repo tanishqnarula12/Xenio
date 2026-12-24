@@ -71,6 +71,15 @@ describe("Messages", () => {
     expect(screen.getByRole("textbox", { name: "Answer Priya" })).toHaveValue("Yes");
   });
 
+  it("never replaces what you are typing with a newer answer of its own", async () => {
+    render(<CloudPage />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Answer Priya" }), { target: { value: "Give me ten min" } });
+    state = { ...state, open: [chat("c1", "Priya", { reply: "At eight." }), chat("c4", "Dev", { reply: "Sure." }), state.open[1]!] };
+    fireEvent.click(within(screen.getByText("Lab group asks when you come.").closest("li")!).getByRole("button", { name: "Settled" }));
+    expect(await screen.findByRole("textbox", { name: "Answer Dev" })).toHaveValue("Sure."); // the newer state is on the page
+    expect(screen.getByRole("textbox", { name: "Answer Priya" })).toHaveValue("Give me ten min");
+  });
+
   it("puts a chat away when it is settled", async () => {
     render(<CloudPage />);
     fireEvent.click(within((await screen.findByText("Lab group asks when you come.")).closest("li")!).getByRole("button", { name: "Settled" }));

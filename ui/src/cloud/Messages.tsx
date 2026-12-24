@@ -19,11 +19,11 @@ const clock = (at: number) => {
 };
 
 function Chat({ c, act }: { c: Heard; act: (body: Record<string, string>) => Promise<HeardState> }) {
-  const [text, setText] = useState(c.reply);
+  const [mine, setMine] = useState<string | null>(null); // what you typed; XENIO's answer shows only until then, and a new one never replaces your words
+  const text = mine ?? c.reply;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
-  useEffect(() => { setText(c.reply); }, [c.reply]);
   const run = async (body: Record<string, string>) => {
     feel();
     setBusy(true);
@@ -38,7 +38,7 @@ function Chat({ c, act }: { c: Heard; act: (body: Record<string, string>) => Pro
       <ul className="hd-said" aria-label={`Last messages of ${c.who}`}>{c.last.map((m, i) => <li key={`${m.at}-${i}`} className={m.who === "you" ? "is-you" : undefined}>{c.group && m.who !== "you" && <b>{m.who}</b>} {m.text}</li>)}</ul>
       {c.can ? (
         <form onSubmit={send} aria-labelledby={id}>
-          <textarea rows={2} value={text} maxLength={1000} placeholder="Your answer" aria-label={`Answer ${c.who}`} onChange={(e) => setText(e.target.value)} />
+          <textarea rows={2} value={text} maxLength={1000} placeholder="Your answer" aria-label={`Answer ${c.who}`} onChange={(e) => setMine(e.target.value)} />
           <div className="button-row"><Button type="submit" variant="primary" disabled={busy || !text.trim()}>{busy ? <Loader2 size={15} className="spin-when-motion" aria-hidden="true" /> : <Send size={15} aria-hidden="true" />} Send</Button>
             <Button type="button" disabled={busy} onClick={() => void run({ op: "done" })}><Check size={15} aria-hidden="true" /> Settled</Button></div>
         </form>
