@@ -48,6 +48,9 @@ final class Missed {
         return false;
     }
 
+    /** A note about more than one thing: you two go through them. */
+    static boolean round(String tag) { return tag.equals("roundup") || tag.equals("evening") || tag.equals("mail-waits"); }
+
     /** The call about everything. */
     static Intent back(Context c) { return new Intent(c, CallActivity.class).setAction("round").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION); }
 

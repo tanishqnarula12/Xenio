@@ -51,6 +51,9 @@ KEYCHAIN_SERVICE = "XENIO Backup"
 DRIVE = "https://www.googleapis.com/drive/v3/files"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 TIMEOUT = 120
+PIECE = 1024 * 1024  # an upload goes in pieces (Google wants multiples of 256 KB), each with its own TIMEOUT: on 2026-12-24 one of 2 MB took 76 s
+WAITS = (2, 5, 15, 30, 60)  # seconds before each new try when the connection drops; a piece that arrives starts them again
+SLEEP: Callable[[float], None] = time.sleep  # replaced in tests
 
 DATABASES = ("learning.db", "learned.db", "chats.db", "personal.db", "meetings.db")
 FILES = ("sources.jsonl", "model_choice.json", "proactive_state.json", "engineering_roles.toml")
@@ -75,6 +78,10 @@ def secret_file(path: Path) -> bool:
 
 class BackupError(Exception):
     """Words fit to show: never a passphrase, never a token."""
+
+
+class Offline(BackupError):
+    """The connection dropped, or Google had a moment: worth another try."""
 
 
 # ---- the passphrase ------------------------------------------------------------------------------------------------------
@@ -189,7 +196,7 @@ class Drive:
         self.auth = auth
 
     def _call(self, method: str, url: str, *, params: dict | None = None, body: bytes | None = None,
-              headers: dict | None = None, raw: bool = False):
+              headers: dict | None = None, raw: bool = False, piece: bool = False):
         query = urllib.parse.urlencode(params or {})
         full = f"{url}?{query}" if query else url
         for attempt in (0, 1):
@@ -208,6 +215,8 @@ class Drive:
             except urllib.error.HTTPError as exc:
                 if exc.code == 401 and attempt == 0:
                     continue
+                if piece and exc.code == 308:  # "go on": an upload that is not complete yet, with what has arrived
+                    return b"", {**dict((exc.headers or {}).items()), "unfinished": "yes"}
                 text = ""
                 try:
                     text = json.loads(exc.read().decode("utf-8", "replace")).get("error", {}).get("message", "")
@@ -218,9 +227,10 @@ class Drive:
                                       "(console.cloud.google.com/apis/library/drive.googleapis.com), then back up again") from None
                 if exc.code in (401, 403):
                     raise BackupError("Google refused Drive access: connect Google Drive again from Settings") from None
-                raise BackupError(f"Google Drive answered {exc.code}{': ' + text[:120] if text else ''}") from None
+                raise (Offline if exc.code >= 500 or exc.code == 429 else BackupError)(
+                    f"Google Drive answered {exc.code}{': ' + text[:120] if text else ''}") from None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                raise BackupError(f"could not reach Google Drive ({getattr(exc, 'reason', exc)})") from None
+                raise Offline(f"could not reach Google Drive ({getattr(exc, 'reason', exc)})") from None
         raise BackupError("Google refused Drive access")  # pragma: no cover
 
     def folder(self) -> str:
@@ -240,9 +250,35 @@ class Drive:
         where = next((v for k, v in head.items() if k.lower() == "location"), "")
         if not where.startswith("https://www.googleapis.com/upload/drive/"):
             raise BackupError("Google Drive did not start the upload")
+        return self._send(where, blob)
+
+    def _send(self, where: str, blob: bytes) -> dict:
+        """The file in pieces. When the connection drops, Google is asked how much arrived and the rest goes on from there:
+        in one go, 29 MB had to fit into one timeout, which a slow connection never managed."""
         url, _, query = where.partition("?")
-        return self._call("PUT", url, params=dict(urllib.parse.parse_qsl(query)), body=blob,
-                          headers={"Content-Type": "application/octet-stream"})
+        params, total, at, tries, ask = dict(urllib.parse.parse_qsl(query)), len(blob), 0, 0, False
+        while True:
+            part = b"" if ask else blob[at:at + PIECE]
+            span = f"bytes */{total}" if ask else f"bytes {at}-{at + len(part) - 1}/{total}"
+            try:
+                body, head = self._call("PUT", url, params=params, body=part, raw=True, piece=True,
+                                        headers={"Content-Type": "application/octet-stream", "Content-Range": span})
+            except Offline:
+                if tries >= len(WAITS):
+                    raise
+                SLEEP(WAITS[tries])
+                tries, ask = tries + 1, True
+                continue
+            if "unfinished" not in head:
+                return json.loads(body.decode("utf-8")) if body.strip() else {}
+            arrived = next((int(v.rsplit("-", 1)[1]) + 1 for k, v in head.items() if k.lower() == "range"), 0)
+            if arrived > at:
+                tries = 0
+            elif not ask:  # a piece that was taken and did not count: not for ever
+                if tries >= len(WAITS):
+                    raise BackupError("Google Drive did not take the upload")
+                tries += 1
+            at, ask = arrived, False
 
     def list(self, folder: str) -> list[dict]:
         q = f"'{folder}' in parents and trashed = false"

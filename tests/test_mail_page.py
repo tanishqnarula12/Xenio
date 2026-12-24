@@ -267,6 +267,44 @@ def test_a_server_of_someone_else_or_one_that_does_not_answer_gets_nothing(tmp_p
     assert "No space left" in s.error and office.link is None and len(office.store.letters(("waiting",))) == 1 and "disable --now" in server.commands[-1]  # never two post offices
 
 
+class Drops(Server):
+    """The line breaks ``times`` times at one step, as over a weak hotspot."""
+
+    def __init__(self, at, words, times):
+        super().__init__()
+        self.at, self.words, self.times = at, words, times
+
+    def __call__(self, args, input=None, **kw):  # noqa: A002
+        out = super().__call__(args, input, **kw)
+        if self.at in args[-1] and self.times:
+            self.times -= 1
+            return SimpleNamespace(returncode=255, stdout=b"", stderr=self.words)
+        return out
+
+
+TIMED_OUT = b"Connection timed out during banner exchange\nConnection to UNKNOWN port 65535 timed out"
+
+
+@pytest.mark.parametrize(("at", "words", "times", "tries", "error"), [
+    ("tar xz", TIMED_OUT, 2, 3, ""), ("tar xz", b"client_loop: send disconnect: Broken pipe", 1, 2, ""), ("install.sh", TIMED_OUT, 1, 2, ""),
+    ("install.sh", b"client_loop: send disconnect: Broken pipe", 1, 1, "the line to the server broke"),  # it may still be at it: never twice at once
+    ("tar xz", TIMED_OUT, 99, 4, "the line to the server broke: your internet may be weak"),
+])
+def test_an_update_goes_on_when_the_internet_drops(tmp_path, page, at, words, times, tries, error):
+    server = Drops(at, words, times)
+    s, _ = make(tmp_path, page, server, Answers())
+    steps = []
+    s.changed = lambda: steps.append(s.step)
+    s.address = "xenio-cloud"
+    try:
+        s._send_code()
+        said = ""
+    except SetupError as exc:
+        said = str(exc)
+    assert said.startswith(error) and bool(said) == bool(error) and "UNKNOWN" not in said
+    assert sum(at in c and "sudo" in c for c in server.commands) == tries and ("The internet dropped: XENIO tries again" in steps) == (tries > 1)
+
+
 @pytest.mark.parametrize("line", ["", "XENIO 1.2.3 ssh-ed25519 AAAA", "XENIO 192.168.1.2 ssh-ed25519 " + "A" * 68, "XENIO 999.1.1.1 ssh-ed25519 " + "A" * 68, "20.1.2.3"])
 def test_only_the_line_azure_printed(tmp_path, page, line):
     s, _ = make(tmp_path, page, Server(), Answers())
@@ -346,3 +384,26 @@ def test_the_phone_and_the_mac_have_the_same_chats(mail, tmp_path):
     meet()
     assert goa not in [c["id"] for c in there()] and len(there()) == 2
     cloud.store.close()
+
+
+def test_every_button_of_the_mail_page_gets_through_the_mac():
+    """"Delete" was once built for the page and for the server, and forgotten in between."""
+    from app.ui.post import FROM_A_PHONE
+
+    types = (setting.ROOT / "ui" / "src" / "mail" / "types.ts").read_text(encoding="utf-8")
+    said = types.split("export type MailOp =")[1].split(";")[0]
+    ops = set(re.findall(r'"(\w+)"', re.sub(r"`[^`]*`", "", said)))
+    for start, rest in re.findall(r"`(\w+)\$\{([^}]*)\}`", said):
+        ops |= {start + word for word in re.findall(r'"(\w+)"', rest)}
+    assert {"prospect_delete", "campaign_start", "prep_call", "send"} <= ops
+    assert ops - set(FROM_A_PHONE) == {"allow", "sample"}  # those only on the Mac itself
+
+
+def test_a_company_is_deleted_through_the_macs_own_server(stack):  # noqa: F811
+    ctl = stack.ctl if hasattr(stack, "ctl") else stack[0]
+    store = ctl.post.office.store
+    store.insert("campaigns", {"id": "K1", "name": "x", "state": "paused", "goal": "g", "about": "", "how": "", "per_day": 5, "follow": 0, "weekdays": 1, "from_time": "09:30", "to_time": "17:30", "each_first": 0, "attach": "", "why": "", "made": 1, "changed": 1})
+    store.insert("prospects", {"id": "P1", "campaign": "K1", "n": 1, "company": "Acme", "person": "", "address": "a@acme.example", "site": "", "sure": 0, "note": "", "state": "skipped", "step": 0, "subject": "", "body": "", "facts": "", "thread": "",
+                               "letter": "", "why": "", "stance": "", "answer": "", "tries": 0, "changed": 1, "anyway": 0})
+    out = ctl.post_op("mail", "prospect_delete", {"id": "K1", "ids": ["P1"]})
+    assert out["campaign"]["people"] == [] and store.one("prospects", "P1")["gone"] == 1

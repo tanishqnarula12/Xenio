@@ -38,6 +38,17 @@ def _no_system_settings(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_list_of_holidays(monkeypatch):
+    """Google's public list of holidays is never read in tests: only the days that XENIO knows by itself."""
+    from app.mail import holidays
+
+    def offline(_where):
+        raise OSError("offline in tests")
+
+    monkeypatch.setattr(holidays, "fetch", offline)
+
+
+@pytest.fixture(autouse=True)
 def _no_notifications(monkeypatch):
     """Tests never show a real notification on the Mac running them; the ones about notify() pass their own ``run``."""
     from app.desktop import notify as module
@@ -52,6 +63,12 @@ def _no_notifications(monkeypatch):
 
     monkeypatch.setattr(module, "notify", quiet)
     return shown
+
+
+@pytest.fixture(autouse=True)
+def _nothing_prepared(monkeypatch):
+    """Tests of the mailroom never read up on a company for an interview; tests/test_prep.py does, with made-up pages."""
+    monkeypatch.setattr("app.mail.prep.Prep._in_background", lambda self, do: None)
 
 
 class _NoWindows:

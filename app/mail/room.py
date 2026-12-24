@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from app.integrations.base import IntegrationError, clip
 from app.mail import digest, link, reader, rules, say
 from app.mail.diary import Diary
+from app.mail.prep import Prep
 from app.mail.freetime import DAY, days_named, hours_named, times_named, times_offered
 from app.mail.meter import Meter, OverBudget
 from app.mail.outreach import Outreach
@@ -60,6 +61,7 @@ class Mailroom:
         self._looking = threading.Lock()
         self.diary = Diary(self, calendar)
         self.outreach = Outreach(self, web, read_pdf=read_pdf)
+        self.prep = Prep(self, calendar, web)
 
     def model(self, campaign: str = "") -> Meter:
         """The one that reads and writes, with what it costs written down."""
@@ -576,6 +578,9 @@ class Mailroom:
             self.store._do("UPDATE mail SET seen=1 WHERE id=?", lid)
         elif op in ("date_in", "date_out"):
             self.diary.act(op, p)
+        elif op.startswith("prep"):
+            made = self.prep.act(op, p)
+            return {**self.state(), **made}
         elif op.startswith(("campaign", "prospect", "sheet", "me")):
             made = self.outreach.act(op, p)
             return {**self.state(), **made}
@@ -637,7 +642,7 @@ class Mailroom:
         return {"version": self.store.version(), "on": settings["on"], "account": self.gmail.account() if self.gmail.ready() else "", "can_read": self.gmail.ready(),
                 "can_send": self.gmail.can_send(), "can_sheets": link.allowed(getattr(self.gmail, "client", None)), "problem": self.problem, "looked": self.looked or None, "now": self.clock(), "settings": settings,
                 "waiting": sorted((shown(x) for x in reversed(self.store.letters(OPEN))), key=lambda x: {"urgent": 0, "important": 1}.get((x["from"] or {}).get("importance"), 2)), "done": [shown(x) for x in self.store.done()],
-                "mail": self.store.mail(), "campaigns": campaigns, "digest": digest.digest(self, campaigns), "me": self.outreach.me(),
+                "mail": self.store.mail(), "campaigns": campaigns, "digest": digest.digest(self, campaigns), "me": self.outreach.me(), "preps": self.prep.state(),
                 "spent": round(self.store.get("spent", {}).get(self.now().strftime("%Y-%m"), 0), 2)}
 
     # ---- all day ----
@@ -651,7 +656,7 @@ class Mailroom:
 
     def step(self) -> None:
         """Called every few seconds by whoever runs it. Never raises: one bad letter must not stop the post."""
-        for part in (self.send_due, self.look, self._keep_diary, self.outreach.step, self._still_waiting):
+        for part in (self.send_due, self.look, self._keep_diary, self.outreach.step, self.prep.step, self._still_waiting):
             try:
                 part()
             except MailError as exc:

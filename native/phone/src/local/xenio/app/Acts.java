@@ -20,7 +20,9 @@ import org.json.JSONObject;
 
 /** Your yes right on a notification: "Send it", or in your words what should be different. Android asks for your finger or your code first when the phone is locked. */
 public final class Acts extends BroadcastReceiver {
-    private static final List<String> KNOWN = Arrays.asList("send", "stop", "rewrite", "date_in", "date_out");
+    private static final class Done extends IOException { }
+
+    private static final List<String> KNOWN = Arrays.asList("send", "stop", "rewrite", "date_in", "date_out", "heard");
 
     /** The buttons of a note. False when it has none, or when this Android cannot make sure that it is you: then you open the note. */
     static boolean on(Context c, Notification.Builder made, JSONObject note, int id) {
@@ -49,26 +51,28 @@ public final class Acts extends BroadcastReceiver {
         String op = act.optString("op");
         Bundle said = RemoteInput.getResultsFromIntent(intent);
         String how = said == null || said.getCharSequence("how") == null ? "" : said.getCharSequence("how").toString().trim();
-        if (!KNOWN.contains(op) || op.equals("rewrite") && how.isEmpty()) { Notes.show(c, note, false, true, ""); return; }
+        String words = how.isEmpty() ? act.optString("text") : how;  // for somebody else's chat: yours, or those that XENIO showed you
+        if (!KNOWN.contains(op) || op.equals("rewrite") && how.isEmpty() || op.equals("heard") && words.isEmpty()) { Notes.show(c, note, false, true, ""); return; }
         int shown = intent.getIntExtra("shown", 0);
         if (shown == Missed.ID) {  // it was a call that you did not take: from here on it is a note like the others
             Missed.clear(c);
             shown = Notes.id(note);
         }
         int at = shown;
-        plain(c, at, note.optString("title"), op.equals("send") ? "Sending it" : op.equals("rewrite") ? "Writing it again" : "One moment", 0);
+        plain(c, at, note.optString("title"), op.equals("send") || op.equals("heard") ? "Sending it" : op.equals("rewrite") ? "Writing it again" : "One moment", 0);
         PendingResult until = goAsync();
         Net.WORK.execute(() -> {
             String problem = "";
             try {
+                if (op.equals("heard")) { Net.ask(c, "/api/heard", new JSONObject().put("op", "send").put("chat", act.optString("id")).put("text", words)); throw new Done(); }
                 JSONObject state = Net.ask(c, "/api/mail", new JSONObject().put("op", op).put("id", act.optString("id")).put("how", how));
                 if (op.equals("rewrite")) note.put("draft", draft(state, act.optString("id"), note.optString("draft")));
-            } catch (Net.Said e) { problem = e.getMessage(); } catch (IOException | JSONException e) { problem = "Your server did not answer. Look in the app whether it was done."; }
+            } catch (Done e) { /* sent */ } catch (Net.Said e) { problem = e.getMessage(); } catch (IOException | JSONException e) { problem = "Your server did not answer. Look in the app whether it was done."; }
             String no = problem;
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (!no.isEmpty()) Notes.show(c, note, false, true, no);
                 else if (op.equals("rewrite")) Notes.show(c, note, false, true, "Written again");
-                else plain(c, at, note.optString("title"), op.equals("send") ? "Sent." : op.equals("stop") ? "Stopped. It waits in your mail." : op.equals("date_in") ? "It is in your calendar." : "Left out.", 60_000);
+                else plain(c, at, note.optString("title"), op.equals("send") || op.equals("heard") ? "Sent." : op.equals("stop") ? "Stopped. It waits in your mail." : op.equals("date_in") ? "It is in your calendar." : "Left out.", 60_000);
                 Glance.soon(c);
                 until.finish();
             });

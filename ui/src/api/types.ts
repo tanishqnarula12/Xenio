@@ -904,6 +904,8 @@ export interface DsaStage {
 }
 
 export interface DsaStatus {
+  /** your next interview, when you write code there: the coach takes what they ask for */
+  focus?: { who: string; role: string; when: string; stages: string[]; names: string[] } | null;
   settings: { started: boolean; language: string; languages: Record<string, string>; remind: string; goal: number; stage: string; mix: "both" | "interview" | "original"; handle: string };
   xp: DsaXp;
   awards: DsaAward[];

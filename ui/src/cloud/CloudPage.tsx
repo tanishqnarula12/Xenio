@@ -6,14 +6,16 @@ import { agentLook, type AgentLook } from "../agent/look";
 import { Button, Section } from "../components/ui";
 import { MailDesk } from "../mail/MailDesk";
 import { Needs } from "../mail/Needs";
+import { Interviews } from "../mail/Prep";
 import type { MailAct, MailState } from "../mail/types";
 import { usePrefersReducedMotion } from "../motion/prefers";
 import { feel } from "../phone/door";
 import { app, inApp, meetApp, useAppInfo, wakes } from "./app";
 import { AppSettings } from "./AppSettings";
 import { Chats, forget, ReadChat } from "./Chats";
-import { ask, type CloudState } from "./link";
+import { ask, type CloudState, WORDS } from "./link";
 import { CloudMenu } from "./Menu";
+import { Messages } from "./Messages";
 import { Mouth } from "./mouth";
 import { back, chatId, go, home, onPlace, openChat, place } from "./places";
 import { css, TalkHome } from "./Talk";
@@ -88,7 +90,7 @@ function Conversation({ talker, now, onLetter }: { talker: Talker; now: Now; onL
         <div ref={end} />
       </div>
       <form className="ph-tell cl-tell" onSubmit={send}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask, or tell me what to do" aria-label="Tell XENIO" enterKeyHint="send" autoComplete="off" maxLength={2000} />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask, or tell me what to do" aria-label="Tell XENIO" enterKeyHint="send" autoComplete="off" maxLength={WORDS} />
         <button type="submit" className="ph-tell__send" aria-label="Send" disabled={!text.trim()}><ArrowUp size={18} aria-hidden="true" /></button>
       </form>
     </div>
@@ -108,7 +110,7 @@ function Page({ title, name, onTalk, children }: { title: string; name: string; 
     </>
   );
 }
-const TITLES = { menu: "Menu", today: "Today", reminders: "Reminders", mail: "Mail", chats: "Chats", chat: "Chat", app: "This app" };
+const TITLES = { menu: "Menu", today: "Today", reminders: "Reminders", messages: "Messages", mail: "Mail", interviews: "Interviews", chats: "Chats", chat: "Chat", app: "This app" };
 
 export function CloudPage() {
   const [state, setState] = useState<CloudState | null>(null);
@@ -156,8 +158,8 @@ export function CloudPage() {
       <div hidden={at !== ""}><TalkHome talker={talker} now={now} state={state} away={away} reduced={reduced} act={act} shown={at === ""} onLook={setLook} onMenu={() => go("menu")} onWords={() => go("said")} onToday={() => go("today")} /></div>
       {at === "said" ? <Conversation talker={talker} now={now} onLetter={read} /> : at !== "" && (
         <Page title={(at === "chat" && title) || TITLES[at]} name={at} onTalk={talk}>
-          {at === "menu" ? <CloudMenu state={state} /> : at === "app" ? <AppSettings /> : at === "chats" ? <Chats now={now.messages} onNow={() => go("said")} onNew={() => { forget(); void talker.clear(); home(); }} />
-            : at === "chat" ? <ReadChat key={chatId()} id={chatId()} talker={talker} onTitle={setTitle} onGone={(talking) => { if (talking) home(); else go("said"); }} /> : !state ? wait : at === "mail" ? <MailDesk mail={state.mail} act={act} open={open} listed /> : at === "reminders" ? <Reminders state={state} onState={setState} /> : (
+          {at === "menu" ? <CloudMenu state={state} /> : at === "app" ? <AppSettings /> : at === "messages" ? <Messages /> : at === "chats" ? <Chats now={now.messages} onNow={() => go("said")} onNew={() => { forget(); void talker.clear(); home(); }} />
+            : at === "chat" ? <ReadChat key={chatId()} id={chatId()} talker={talker} onTitle={setTitle} onGone={(talking) => { if (talking) home(); else go("said"); }} /> : !state ? wait : at === "mail" ? <MailDesk mail={state.mail} act={act} open={open} listed /> : at === "interviews" ? <Interviews mail={state.mail} act={act} calls={app.calls()} /> : at === "reminders" ? <Reminders state={state} onState={setState} /> : (
             <>
               <section className="ph-today cl-today" aria-labelledby="cl-today-h">
                 <h2 className="ph-today__label" id="cl-today-h"><Sunrise size={16} aria-hidden="true" /> Your day</h2>

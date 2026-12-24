@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from app.cloud.phone import AHEAD, ASKED_FOR, INTERVIEW, ROUND, bare, spoken_soon
+from app.cloud.evening import Evening, order, wants
+from app.cloud.phone import AHEAD, ASKED_FOR, EVENING, HEARD, INTERVIEW, OFFER, PRACTICE, ROUND, bare, spoken_soon
 from app.integrations.base import IntegrationError
 from app.mail import aloud, rules, say
 from app.mail.digest import needs as digest_needs
@@ -17,10 +18,10 @@ HELLO = f"Hi {aloud.YOU}, it's XENIO."
 STAYS = 1800.0  # seconds without a word between you two, and it is not the same round any more
 NEWS_FOR, NEWS, AT_ONCE = 12 * 3600, 4, 4  # how old news may be, how many are said, and how much is told in one go
 LATER = 15  # minutes, when you do not say how many
-ASKS = ("letter", "date_in", "seen")
+ASKS = ("letter", "date_in", "seen", "practise", "heard", "wake")
 HANG_UP = "Shall I hang up, sir?"
 _REMINDER = (AHEAD, ASKED_FOR, "rem-")
-_COVERS = (ROUND, "mail-waits")  # notes that only say how much there is
+_COVERS = (ROUND, EVENING, "mail-waits")  # notes that only say how much there is
 _NEWS = re.compile(r"L\w+|mail(?:-(?!waits)\w+)?|outreach|sheet|date-.+")
 _CALL_BACK = re.compile(r"\W*(?:(?:no|not now|ok(?:ay)?|please|sorry|sir|i(?:['’]| a)m (?:a (?:bit|little) )?busy(?: right)?(?: now)?|i(?:['’]| a)m (?:driving|in a meeting|in (?:a )?class|outside)|can you|could you|just|xenio|bro)\W+)*"
                         r"(?:call|ring)(?: me)?(?:(?P<back> back| again)\b)?(?:\W+(?P<when>(?:in|after|at|tomorrow|tonight) ?[\w :.]{0,24}|later|then))?(?:\W+(?:please|bro|xenio|okay|ok))*\W*", re.IGNORECASE)
@@ -76,6 +77,8 @@ class Agenda:
 
     ring_round = staticmethod(lambda: False)  # rings you about everything, now; False when no phone can ring
 
+    evening: Evening
+
     def _begin(self) -> None:
         self._round: dict | None = None  # {"at", "left": what comes, "now": what you were asked about, "n": the message that began it}
 
@@ -87,7 +90,7 @@ class Agenda:
                 return self.state()
             self._interrupt()
             turn = self._turn_of_ours()
-            r = {"at": self.clock(), "left": self._items(digest, missed), "now": None, "n": 0}
+            r = self._new_round(digest, missed)
             said = self._opening(turn, r)
             self._round = r if r["now"] or r["left"] else None
             self._answer(turn, said)
@@ -96,8 +99,13 @@ class Agenda:
 
     def preview(self, missed: list[dict]) -> str:
         """What ``catch_up`` would say first. It changes nothing: its sound is made before the phone rings."""
-        r = {"at": 0.0, "left": self._items(self.room.state()["digest"], missed), "now": None, "n": 0}
-        return self._opening(self._turn_of_ours(), r, dry=True)
+        return self._opening(self._turn_of_ours(), self._new_round(self.room.state()["digest"], missed), dry=True)
+
+    def _new_round(self, digest: dict, missed: list[dict], evening: bool = False) -> dict:
+        r = {"at": self.clock(), "left": self._items(digest, missed), "now": None, "n": 0, "evening": evening or any(x.get("tag") == EVENING and datetime.fromtimestamp(x["at"], self.room.now().tzinfo).date() == self.room.now().date() for x in missed)}
+        if r["evening"]:  # what goes on tomorrow and what went on today is told in one go, and the news is part of it
+            r["left"] = [i for i in r["left"] if i["do"] != "news" and i.get("kind") != "date"] + ([wake] if (wake := self.evening.wake()) else [])
+        return r
 
     def _turn_of_ours(self):
         turn = type(self).TURN()
@@ -106,6 +114,16 @@ class Agenda:
 
     def _opening(self, turn, r: dict, dry: bool = False, hello: str = HELLO) -> str:
         n, yours = len(r["left"]), sum(i["do"] in ASKS for i in r["left"])
+        if r["evening"]:
+            n = sum(i["do"] != "wake" for i in r["left"])
+            still = f"{'One thing' if n == 1 else f'{n} things'} still wait{'s' if n == 1 else ''} for you." if n else "Nothing waits for you tonight."
+            said = " ".join(x for x in (hello and self.evening.hello(), *self.evening.lines(), still, self._next(turn, r, first=True, dry=dry)) if x)
+            if not dry:
+                self.evening.told()
+            if turn.ends:
+                turn.ask = hang_up()
+                said += f" {HANG_UP}"
+            return said
         if not n:
             return f"{hello} Nothing waits for you right now. What can I do for you?".strip()
         much = "There is one thing" if n == 1 else f"I have {n} things for you" + (f", and {yours} of them need{'s' if yours == 1 else ''} your word" if 0 < yours < n else "")
@@ -132,12 +150,20 @@ class Agenda:
                 first.append(found)
             elif (letter := self.store.letter(tag) if tag else None) and letter["state"] == "holding":
                 first.append({"do": "letter", "id": tag, "title": self._whom(letter)})
+            elif tag.startswith((OFFER, PRACTICE)):
+                key = tag.removeprefix(OFFER).removeprefix(PRACTICE)
+                if (x := self.room.prep.one(key)) and self.room.prep.shown(x)["can_practise"] and not x["off"] and not any(y["id"] == key for y in first if y["do"] == "practise"):
+                    first.append({"do": "practise", "id": key, "title": f"{x['what']} with {x['who']}", "when": self.room.prep.shown(x)["when"]})
+            elif tag.startswith(HEARD) and self.heard is not None and self.heard.one(tag.removeprefix(HEARD)):
+                continue  # it is among your chats, when it still matters
             elif not any(x.get("tag") == tag for x in first):
                 first.append({"do": "", "tag": tag, "note": note, "missed": True})
         for x in needs:
             if x.get("do") not in ASKS or x.get("kind") in ("asked", "failed"):  # a campaign's letters and those that did not go: on their page
                 x["do"] = ""
-        items = [*first, *needs]
+        chats = [{"do": "heard" if c["reply"] else "", "id": c["id"], "said": say.full(c["say"]) + (" Tell me what to say when you want to answer." if c["asks"] and c["can"] and not c["reply"] else ""), "title": f"{c['who']} on {c['app']}"}
+                 for c in (self.heard.open()[:5] if self.heard is not None else [])]
+        items = [*first, *chats, *needs]
         news = self._news(items, told)
         return [*items, *([{"do": "news", "notes": news}] if news else [])]
 
@@ -195,7 +221,8 @@ class Agenda:
                 continue
             if item["do"] in ASKS:
                 r["now"], turn.ask, turn.letter = item, ask, letter
-                lead = "" if first and not r["left"] and not out else "First, " if first and not out else "And the last one: " if not r["left"] else "Next, "
+                more = any(i["do"] != "wake" for i in r["left"])
+                lead = "" if item["do"] == "wake" or first and not more and not out else "First, " if first and not out else "And the last one: " if not more else "Next, "
                 return " ".join([*out, lead + (text[0].lower() + text[1:] if lead and text.startswith("For ") else text)])
             out.append(text)
             if len(out) >= AT_ONCE and r["left"]:
@@ -203,7 +230,7 @@ class Agenda:
                 turn.ask = {"id": f"M{secrets.token_hex(6)}", "text": "Shall I go on?", "yes": "Go on", "more": True, "title": ""}
                 return " ".join([*out, "Shall I go on?"])
         r["now"], turn.ends = None, True
-        return " ".join([*out, *([] if first and len(out) < 2 else ["That was everything."])])
+        return " ".join([*out, *([] if first and len(out) < 2 else ["That was everything for today. Sleep well." if r["evening"] and self.room.now().hour >= 20 else "That was everything."])])
 
     def _present(self, item: dict, dry: bool) -> tuple[str, dict | None, str]:
         do = item["do"]
@@ -225,6 +252,14 @@ class Agenda:
         if do == "date_in":
             why = "" if (item.get("text") or "").startswith("Shall I") else say.full(item.get("text") or "")
             return " ".join(x for x in (say.full(item["title"]), why, "Shall I put it in your calendar?") if x), {"id": f"D{item['id']}", "text": f"Put it in your calendar? {item['title']}", "yes": "Put it in", "put": item["id"], "title": item["title"]}, ""
+        if do == "practise":
+            return f"{say.full(item['title'] + ' ' + item['when'])} Shall we do a practice interview?", {"id": f"P{item['id']}", "text": "Shall we do a practice interview now?", "yes": "Practise", "practise": item["id"], "title": item["title"]}, ""
+        if do == "heard":
+            c = self.heard.one(item["id"])
+            return f"{item['said']} I would answer: “{c['reply']}” Shall I send it?", self.answer_to(c), ""
+        if do == "wake":
+            text, ask = self.evening.asks(item)
+            return text, ask, ""
         if do == "seen":
             asks = "Is that done already?" if item.get("kind") == "todo" else "Have you seen to that?"
             return f"{say.full(item['said'])} {asks}", {"id": f"T{item['id']}", "text": f"Done? {item['title']}", "yes": "Yes, done", "seen": item["id"], "title": item["title"]}, ""
@@ -235,6 +270,14 @@ class Agenda:
         if item["do"] == "letter":
             letter = self.store.letter(item["id"])
             return letter is not None and letter["state"] in ("waiting", "holding", "failed")
+        if item["do"] == "practise":
+            x = self.room.prep.one(item["id"])
+            return x is not None and not x["off"] and x["start"] > self.clock()
+        if item["do"] == "wake":
+            return item["at"] > self.clock()
+        if item["do"] == "heard":
+            c = self.heard.one(item["id"])
+            return c is not None and c["state"] in ("now", "today") and bool(c["reply"])
         if item["do"] == "date_in":
             row = self.store.one("dates", item["id"])
             return row is not None and row["state"] == "ask"
@@ -247,7 +290,7 @@ class Agenda:
 
     def _was_asked(self, asked: dict, yes: bool) -> None:
         """You answered it, one way or the other: it does not come again."""
-        if (r := self._round) and (now := r["now"]) and now["id"] in (asked.get("letter"), asked.get("goes"), asked.get("put"), asked.get("seen")):
+        if (r := self._round) and (now := r["now"]) and now["id"] in (asked.get("letter"), asked.get("goes"), asked.get("put"), asked.get("seen"), asked.get("practise"), asked.get("heard"), asked.get("wake")):
             r["now"] = None
             if yes and asked.get("seen") and now.get("letter"):  # the answer waited until you had done that
                 r["left"].insert(0, {"do": "letter", "id": now["letter"], "title": f"My answer to {self._whom(self.store.letter(now['letter']) or {'mail': '', 'prospect': '', 'to_address': 'them'})}"})
@@ -258,6 +301,12 @@ class Agenda:
             if not yes:
                 self._round, turn.ends = None, True
             return "" if yes else "Okay, it is all in the app."
+        if asked.get("wake"):
+            if not yes:
+                return "Okay, I let you sleep."
+            at = self.evening.wakes(asked)
+            turn.did.append(f"A call {at}: to wake you")
+            return f"Good, I call you {at}."
         if date := asked.get("put"):
             self.room.act("date_in" if yes else "date_out", {"id": date})
             self._forget_days()
@@ -272,7 +321,7 @@ class Agenda:
 
     def _go_on_with(self, turn, said: str) -> str:
         """After each of your answers: back to what still waits for one, or on to the next thing."""
-        r = self._round
+        r, turn.ends = self._round, False  # settled is only what you two just had: the rest still comes
         r["at"] = self.clock()
         if (now := r["now"]) and self._open(now):
             _, turn.ask, turn.letter = self._present(now, True)
@@ -283,8 +332,14 @@ class Agenda:
         return said
 
     def _again(self, item: dict) -> str:
+        if item["do"] == "wake":
+            return f"So, s{self.evening.asks(item)[0][1:]}"
         if item["do"] == "date_in":
             return f"So, shall I put {item['title']} in your calendar?"
+        if item["do"] == "heard":
+            return f"So, shall I send that to {item['title']}?"
+        if item["do"] == "practise":
+            return f"So, shall we practise for your {say.small(item['title'])}?"
         if item["do"] == "seen":
             return f"So, is this done: {say.small(item['title'])}?" if item.get("kind") == "todo" else f"So, have you seen to the mail from {item['title'].rpartition(': ')[2]}?"
         letter = self.store.letter(item["id"])
@@ -310,12 +365,39 @@ class Agenda:
             return "I am calling you, sir." if self.ring_round() else "I can call you once XENIO's app is on your phone."
         return ""
 
-    def _start(self, turn) -> str:
+    def _start(self, turn, evening: bool = False) -> str:
         """You are on the phone anyway, and ask for all of it."""
-        r = {"at": self.clock(), "left": self._items(self.room.state()["digest"], []), "now": None, "n": 0}
+        r = self._new_round(self.room.state()["digest"], [], evening)
         said, turn.ours = self._opening(turn, r, hello=""), True
         self._round = r if r["now"] or r["left"] else None
         return said
+
+    def _change_evening(self, turn, on: bool | None, at: str) -> str:
+        now = self.evening.set(on, at)
+        turn.did.append(f"The evening call comes at {self.evening.when()}" if now["on"] else "No more evening calls")
+        return f"Okay, I call you every evening at {self.evening.when()}." if now["on"] else "Okay, no more evening calls. Ask me how your day was whenever you like."
+
+    def _wraps_up(self, turn, text: str) -> str:
+        """"How was my day?", "good night", or "seven thirty" to "shall I wake you at eight?"; else ""."""
+        if (wish := order(text)) is not None:
+            try:
+                return self._change_evening(turn, *wish)
+            except ValueError as exc:
+                return f"That did not work: {exc}."
+        kind = wants(text)
+        if not kind:
+            return ""
+        if kind == "day" and turn.call:
+            return "Yes." if self._in_round(turn) else self._start(turn, evening=True)
+        n, wake = self.evening.waits() if kind == "day" else 0, self.evening.wake()
+        words = [*self.evening.lines(), *([f"{'One thing waits' if n == 1 else f'{n} things wait'} for you, on your Today page."] if n else [])] if kind == "day" else ["Good night, sir.", *self.evening.ahead()]
+        if self.room.now().hour >= 17 and kind == "day":
+            self.evening.told()  # then I need not call you for it
+        if wake:
+            said, turn.ask = self.evening.asks(wake)
+            words.append(said)
+        turn.ends = kind == "night"
+        return " ".join(words)
 
     def _call_back(self, turn, when: str) -> str:
         when = re.sub(r"^after ", "in ", " ".join(when.lower().split()).rstrip("."))

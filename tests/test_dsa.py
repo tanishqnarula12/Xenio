@@ -1618,3 +1618,28 @@ class TestTranslation:
         assert self.run(coach, monkeypatch, free, ["wrong", "wrong", "accepted"]) == "c\n"
         assert free.models[0] == free.models[1] != free.models[2]
         assert "it failed" in str(free.asked[1]) and "it failed" not in str(free.asked[2])
+
+
+class TestYourInterview:
+    """2026-12-24: until the day the coach takes what they ask for, beginning with what you have begun already."""
+
+    def test_its_topics_come_first_but_never_before_a_review_or_a_stage_that_you_chose(self, world):
+        coach, _, _ = world
+        assert coach._pick(set())[0] == "arrays" and coach.status()["focus"] is None
+        coach.next_interview = lambda: {"who": "Acme", "role": "SDE intern", "when": "Monday at 11 AM", "stages": ["heaps", "stack", "cooking"]}
+        stage, idea, level, why = coach._pick(set())
+        assert (stage, level, why) == ("stack", "Easy", "interview") and coach._pick({idea})[1] != idea
+        assert coach.status()["focus"]["names"] == ["Stacks", "Heaps"] or coach.status()["focus"]["stages"] == ["stack", "heaps"]
+        coach.configure(stage="arrays")
+        assert coach._pick(set())[0] == "arrays"
+
+    def test_nothing_breaks_when_the_mail_is_away_or_they_ask_for_no_code(self, world):
+        coach, _, _ = world
+
+        def away():
+            raise RuntimeError("no mail")
+
+        coach.next_interview = away
+        assert coach._pick(set())[0] == "arrays" and coach.status()["focus"] is None
+        coach.next_interview = lambda: {"who": "Acme", "role": "", "when": "today", "stages": ["cooking"]}
+        assert coach._pick(set())[3] == "new"

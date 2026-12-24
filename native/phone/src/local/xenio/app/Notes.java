@@ -51,6 +51,7 @@ final class Notes {
     }
 
     static void arrived(Context c, JSONObject note) {
+        if (note.has("do")) { Others.answer(c, note); return; }  // nothing to show: an answer of yours that goes out from here
         if (!fresh(c, note)) return;
         channels(c);
         Glance.soon(c);
@@ -87,7 +88,7 @@ final class Notes {
         Notification.Builder made = new Notification.Builder(c, "notes").setSmallIcon(R.drawable.x).setLargeIcon(face(c)).setColor(BLUE).setContentTitle(missed ? "Missed call: " + title : title).setContentText(how.isEmpty() ? body : how)
                 .setStyle(new Notification.BigTextStyle().bigText(whole)).setAutoCancel(true).setOnlyAlertOnce(again).setShowWhen(true).setCategory(missed ? Notification.CATEGORY_MISSED_CALL : Notification.CATEGORY_MESSAGE)
                 .setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
-        if (tag.equals("roundup") || tag.equals("mail-waits")) made.addAction(Missed.action(c, "Go through them"));
+        if (Missed.round(tag)) made.addAction(Missed.action(c, "Go through them"));
         if (!Acts.on(c, made, note, id)) made.addAction(new Notification.Action.Builder(null, "Say it again", PendingIntent.getForegroundService(c, id, hear, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         made.addAction(new Notification.Action.Builder(null, "Talk to XENIO", PendingIntent.getActivity(c, id, talk, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         c.getSystemService(NotificationManager.class).notify(id, made.build());

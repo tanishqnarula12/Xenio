@@ -306,7 +306,7 @@ class Diary:
             letter = self.store.add({"kind": "reply", "to_address": row["address"], "subject": f"Re: {p['subject']}" if p["subject"] else f"Thank you for the {row['what'].lower()}", "body": made, "thread": row["thread"],
                                      "reply_to": talk[-1]["message_id"] if talk else "", "refs": talk[-1]["message_id"] if talk else "", "why": f"after your {row['what'].lower()}", "prospect": row["prospect"],
                                      "about": f"a thank-you after your {row['what'].lower()} with {row['who']}"}, "written by XENIO: a thank-you")
-            self.room.tell(f"How was the {row['what'].lower()} with {row['who']}?", "A thank-you is ready. Add what you talked about, then send it.", tag=letter["id"])
+            self.room.tell(f"How was the {row['what'].lower()} with {row['who']}?", "A thank-you is ready. Add what you talked about, then send it.", tag=letter["id"], call=True)
 
     # ---- what the pages show, and what you do ----
 

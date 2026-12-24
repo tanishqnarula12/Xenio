@@ -127,7 +127,7 @@ describe("a talk", () => {
     server.messages = [you(1, "How is my day?"), xenio(2, "One lecture at 4. Nothing else.")];
     server.plan = [[{ doing: "Listening to it", tool: "hear" }, { heard: "How is my day?", doing: "", tool: "" }, server.over({ heard: "How is my day?" })]];
     await t.listen();
-    expect(asked).toEqual([{ small: true, maxSeconds: 60 }]);
+    expect(asked).toEqual([{ small: true }]);
     expect(server.asked[0]![0]).toMatch(/^\/api\/talk\?key=\w+$/);
     expect((server.asked[0]![1] as Blob).type).toBe("audio/webm");
     expect(phases).toEqual(["listening", "sending", "working", "speaking", "idle"]);

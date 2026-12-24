@@ -11,7 +11,7 @@ import type { MailAct } from "../mail/types";
 import { greeting } from "../pages/greeting";
 import { feel } from "../phone/door";
 import { app, unseen, useAppInfo, useMusic, wakes } from "./app";
-import type { CloudState } from "./link";
+import { WORDS, type CloudState } from "./link";
 import type { Now, Talker } from "./talker";
 import { Ask, Did, Links } from "./Words";
 
@@ -64,7 +64,7 @@ function Type({ talker, onClose }: { talker: Talker; onClose: () => void }) {
       <ul className="ph-quick" aria-label="Often asked">{QUICK.map((q) => <li key={q}><button type="button" onPointerDown={(e) => e.preventDefault()} onClick={() => go(q)}>{q}</button></li>)}</ul>
       <div className="ph-type__row"><IconButton label="Close the keyboard" icon={X} onClick={onClose} />
         <form className="ph-tell cl-tell" onSubmit={(e: FormEvent) => { e.preventDefault(); go(text); }}>
-          <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask, or tell me what to do" aria-label="Tell XENIO" enterKeyHint="send" autoComplete="off" maxLength={2000} />
+          <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ask, or tell me what to do" aria-label="Tell XENIO" enterKeyHint="send" autoComplete="off" maxLength={WORDS} />
           <button type="submit" className="ph-tell__send" aria-label="Send" disabled={!text.trim()} onPointerDown={(e) => e.preventDefault()}><ArrowUp size={18} aria-hidden="true" /></button>
         </form></div>
     </section>

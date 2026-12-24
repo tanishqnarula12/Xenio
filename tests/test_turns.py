@@ -3,6 +3,7 @@
 import asyncio
 
 import httpx
+import numpy as np
 
 from app.config import Secret, STTSettings
 from app.hermes.client import HermesReply
@@ -471,3 +472,25 @@ async def test_each_early_transcript_is_handed_on_before_the_turn_ends():
     ended = await _feed(rec, early, [LOUD] * 10 + [QUIET] * 30)
     assert heard == ["search for headphones"]  # once, at the first pause
     assert ended is not None
+
+
+async def test_who_has_spoken_for_a_while_may_think_between_two_sentences():
+    """2026-12-24: a long request stopped after 15 s, or at the first full stop."""
+    async def transcribe(audio):
+        return "I built a bus tracker for my college."
+
+    def turn(*frames):
+        rec = UtteranceRecorder(silence_seconds=2.0, max_seconds=300, start_timeout=6, vad=LevelVad())
+        return _feed(rec, EarlyTranscriber(transcribe, end_seconds=0.8, patience_seconds=2.0), [f for part in frames for f in part])
+
+    talk = [LOUD] * 200  # 16 s
+    assert await turn(talk, [QUIET] * 20, talk, [QUIET] * 40) > 420  # 1.6 s of thinking is no end
+    assert await turn([LOUD] * 20, [QUIET] * 40) <= 20 + 12  # a short order goes at once
+
+
+def test_a_television_does_not_keep_a_long_turn_open():
+    rec = UtteranceRecorder(silence_seconds=2.0, max_seconds=300, start_timeout=6, vad=LevelVad())
+    you, far = np.full(1280, 6000, np.int16), np.full(1280, 500, np.int16)
+    frames = [you] * 160 + [far] * 400
+    ended = next((i for i, f in enumerate(frames, 1) if rec.feed(f)), None)
+    assert ended is not None and ended <= 160 + 26

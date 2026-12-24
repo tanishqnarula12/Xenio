@@ -25,7 +25,20 @@ A campaign can take its companies from a file, from a list you type, or from a l
 - **Access:** the sheet can be open to anyone with the link. Otherwise you allow `spreadsheets.readonly` once on Google's
   own page. XENIO cannot change a sheet.
 - **Pace:** 10 letters on the first day, 5 more on each day it sent, up to the number you set (15 at first). Letters go
-  out on weekdays from 9:30 to 17:30.
+  out on weekdays from 9:30 to 17:30, and not on public holidays. Which days those are comes from Google's public holiday
+  calendar for your country, read once a week without a sign-in; India, the UK, Germany, Singapore, the UAE, the USA, Canada
+  and Australia are known.
+- **It learns what works:** for each kind of role it counts which first letters got an answer: short or long, how they begin,
+  what the subject says, when they went, and to whom. A letter counts after six days. XENIO writes more in the way that does
+  better, but keeps trying the other one. It says "short letters work better" only with at least 15 letters of each kind and
+  when the numbers make it at least 90 % sure; before that it says that it is still too early.
+- **Wrong addresses:** before a letter goes, XENIO looks whether the address stands on the company's website, and asks a public name
+  server (dns.google) whether its domain takes email. A shared address that is not on their website is replaced by the one that is.
+  One that surely does not work is left out. One that is only not shown anywhere is written to last, and when two of those come
+  back, the others of that kind are left out too. Nobody can ask a mailbox whether it exists, so a few letters still come back.
+- **A letter that came back** goes once more, to another address on their website when there is one.
+- **Delete** companies that were skipped or came back, one by one or all of them, with Undo. The linked sheet does not bring them back.
+- **The week on Sunday:** what went out, who answered, what works, and what comes next. Or ask: "what works best in my outreach?"
 - **Your yes:** nothing goes out before you press *Start*. For a linked sheet that covers the companies added later, and
   the page says so. Chat can prepare or pause a campaign, but it cannot start one.
 
@@ -34,8 +47,8 @@ A campaign can take its companies from a file, from a list you type, or from a l
 `native/phone` is an app of about 13 MB in plain Java. Its one library is sherpa-onnx, which recognises "Hey XENIO"
 (Apache License 2.0). It opens XENIO Cloud's page and adds what a page cannot do:
 
-- **Notifications that are read to you**, also while the phone is locked. Only XENIO's own: the app has no permission to
-  see those of other apps.
+- **Notifications that are read to you**, also while the phone is locked: XENIO's own, and from other apps only what matters,
+  when you allowed that (see [below](#your-other-notifications)).
 - **Your day at 9:** the briefing comes by itself every morning, with your name: your calendar, reminders, mail and tasks.
   The server sends it when your Mac is off. Calendar events are announced about ten minutes before they start.
 - **Calls:** XENIO rings about five minutes before each of your reminders, twelve minutes before what is in your calendar,
@@ -59,6 +72,13 @@ A campaign can take its companies from a file, from a list you type, or from a l
 - **Missed calls** stand in one notification with **Call back**. One call: XENIO tells you that one thing. Several: it goes
   through all of them, and through whatever else needs you. On a locked phone you unlock first. If the phone was off or
   had no internet, a call that comes more than ten minutes late is shown as missed.
+- **The evening call:** once a day, at 21:30 until you choose another time (Menu, This app, or "call me at ten for the wrap-up").
+  You hear what got done (DSA, tasks, interviews, outreach, mail, what you spent), what is first tomorrow, what is due, and the
+  weather when it matters. Then you settle what still waits, as in every call. When tomorrow begins before noon and nothing of
+  yours rings before it, XENIO offers to wake you an hour earlier; "no, at 7:30" works too. It waits while something in your
+  calendar goes on or you two are talking, up to 90 minutes; after that you get a note and no call. When there is nothing to
+  tell, it does not call. What you spent is said in the call and never stands on the locked screen. No model is involved.
+  "How was my day?" and "good night" tell it at any time.
 - **Later:** the middle button while it rings, or "call me back in half an hour" in the call. XENIO calls again, after 15
   minutes when you name no time.
 - **On the locked phone** a call opens over the lock screen. Android can refuse that, so the app checks each time whether the
@@ -103,6 +123,41 @@ A campaign can take its companies from a file, from a list you type, or from a l
   touch), what is next with a countdown, your outreach (every company a dot), your DSA streak, and the orb to talk to. Add
   them in the app (Menu, This app). There is also a quick settings tile.
 
+### Your other notifications
+
+Off until you allow it: Menu, *This app*, *Go through them for me*. Android then opens its own page where you switch XENIO Mobile
+on. If it says **Restricted setting**, as it does for apps from outside the Play Store: open XENIO Mobile's app info (there is a
+button), touch the three dots at the top, *Allow restricted settings*, and try again.
+
+- **What it does.** WhatsApp and other chats, your bank, your college: XENIO reads what comes, tells you what matters, and rings
+  only when one person writes that it is urgent. A date in a message becomes a reminder. The rest waits on the *Messages* page
+  without a sound. Ask: "any messages?", "what did Priya write?", "how much did I spend today?"
+- **Your yes sends.** An answer may be ready on the notification, on the page and in a call. It goes out through the chat's own
+  notification, from your phone, and never without your yes. That works while the chat's notification is there; when it is gone,
+  XENIO says so.
+- **What leaves the phone.** Codes for signing in never do. The rest goes to your own server, sealed like everything else, is
+  kept for three days and never goes to the Mac. Chats are read by the same model as your mail, through Nabh. What your bank
+  writes is read by plain code only, and its amounts are never read out loud from a notification.
+- **What it costs.** About 3 paise for each chat that is read, and at most 60 a day. A busy group is looked at every ten minutes
+  at most, and only when a word in it could matter to you.
+- **Which apps.** Each app has its own switch. XENIO's own notes, the system's, Gmail and the calendar are left out: those it
+  knows from the source.
+
+This uses what Android itself offers. XENIO does not sign in to WhatsApp and uses no unofficial client, which could get your
+number blocked.
+
+### Interviews
+
+For each interview in your calendar the *Interviews* page has what the company does, what of yours fits, likely questions, what
+to ask them, and a plan for the days until then. XENIO offers a practice call the evening before.
+
+- **A real one:** it calls and plays the interviewer: you, your project, the work, the basics, a problem out loud, a design, how
+  you work with others, why them, and then your questions. It asks further into what you said. *Whole* takes about 20 minutes,
+  *Technical* 15, *HR* 10, *Short* 8.
+- **It waits for you.** It knows a pause for thinking from the end of an answer, and one answer may take five minutes.
+- **What you get after it:** a mark for each part, what was good, what to work on, and for each answer how it could sound, made only
+  from what you said and what is in your papers. *Coach me* gives you a tip after each answer.
+
 ### Build it
 
 ```sh
@@ -127,5 +182,5 @@ Google does not document this way for apps, so it could stop working one day.
 ## How far it is tried
 
 The app has run on a real Android phone since December 2026: talking, spoken notifications, reminder calls, widgets and the
-chats. The newest parts are tested on a computer only: the one call for everything, calling back, calls that end by themselves, calls about interested companies, the
+chats. The newest parts are tested on a computer only: your other notifications, the evening call, the new interviews, the one call for everything, calling back, calls that end by themselves, calls about interested companies, the
 phone's own recorder in the app, and the check whether music is really heard.

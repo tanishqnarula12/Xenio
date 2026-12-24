@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, kind TEXT, state TEXT, 
 CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, name TEXT, state TEXT, goal TEXT, about TEXT, how TEXT, per_day INTEGER, follow INTEGER, weekdays INTEGER, from_time TEXT,
   to_time TEXT, each_first INTEGER, attach TEXT, why TEXT, made REAL, started REAL, changed REAL, alone INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, campaign TEXT, n INTEGER, company TEXT, person TEXT, address TEXT, site TEXT, sure INTEGER, note TEXT, state TEXT, step INTEGER,
-  next_at REAL, subject TEXT, body TEXT, facts TEXT, thread TEXT, letter TEXT, why TEXT, stance TEXT, answer TEXT, tries INTEGER, sent REAL, answered REAL, changed REAL, anyway INTEGER, role TEXT DEFAULT '', title TEXT DEFAULT '', own INTEGER DEFAULT 0);
+  next_at REAL, subject TEXT, body TEXT, facts TEXT, thread TEXT, letter TEXT, why TEXT, stance TEXT, answer TEXT, tries INTEGER, sent REAL, answered REAL, changed REAL, anyway INTEGER, role TEXT DEFAULT '', title TEXT DEFAULT '', own INTEGER DEFAULT 0, way TEXT DEFAULT '',
+  proof TEXT DEFAULT '', former TEXT DEFAULT '', gone INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS prospects_campaign ON prospects (campaign, state);
 CREATE INDEX IF NOT EXISTS prospects_thread ON prospects (thread);
 CREATE TABLE IF NOT EXISTS dates (id TEXT PRIMARY KEY, thread TEXT, prospect TEXT, who TEXT, person TEXT, role TEXT, address TEXT, what TEXT, about TEXT, start REAL, minutes INTEGER, whole INTEGER,
@@ -42,9 +43,10 @@ CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS mail_at ON mail (at);
 CREATE INDEX IF NOT EXISTS letters_state ON letters (state);
 """
-# columns that a mail.db from before 2026-12-23 does not have
-_LATER = (("prospects", "role", "TEXT DEFAULT ''"), ("prospects", "title", "TEXT DEFAULT ''"), ("prospects", "own", "INTEGER DEFAULT 0"), ("letters", "attach", "TEXT DEFAULT ''"), ("mail", "todo", "TEXT DEFAULT ''"),
-          ("mail", "seen", "INTEGER DEFAULT 0"), ("mail", "prospect", "TEXT DEFAULT ''"), ("mail", "due", "TEXT DEFAULT ''"), ("campaigns", "alone", "INTEGER DEFAULT 1"))
+# columns that a mail.db from before does not have
+_LATER = (("prospects", "role", "TEXT DEFAULT ''"), ("prospects", "title", "TEXT DEFAULT ''"), ("prospects", "own", "INTEGER DEFAULT 0"), ("prospects", "way", "TEXT DEFAULT ''"), ("letters", "attach", "TEXT DEFAULT ''"), ("mail", "todo", "TEXT DEFAULT ''"),
+          ("mail", "seen", "INTEGER DEFAULT 0"), ("mail", "prospect", "TEXT DEFAULT ''"), ("mail", "due", "TEXT DEFAULT ''"), ("campaigns", "alone", "INTEGER DEFAULT 1"),
+          ("prospects", "proof", "TEXT DEFAULT ''"), ("prospects", "former", "TEXT DEFAULT ''"), ("prospects", "gone", "INTEGER DEFAULT 0"))
 
 
 class MailStore:

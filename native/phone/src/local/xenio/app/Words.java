@@ -1,6 +1,7 @@
 package local.xenio.app;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -10,7 +11,16 @@ final class Words {
     private static final Pattern SECRET = Pattern.compile("\\b(otp|code|passcode|password|pin|cvv)\\b", Pattern.CASE_INSENSITIVE), DIGITS = Pattern.compile("\\d[\\d -]{2,}\\d");
     private static final Pattern LINK = Pattern.compile("https?://\\S+"), PICTURES = Pattern.compile("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]");
 
+    private static final Pattern CODE = Pattern.compile("\\b(otp|one[- ]?time (?:password|passcode|pin|code)|(?:verification|security|log-?in|sign-?in|access|confirmation|auth(?:entication)?|2fa) code|passcode|code is|(?:code|pin|password)(?= ?[:=-] ?\\w?-?\\d)|is your (?:[\\w-]+ ){0,3}(?:code|pin|password))\\b", Pattern.CASE_INSENSITIVE),
+            SIX = Pattern.compile("\\b(?:\\d{4,8}|\\d{3}[ -]\\d{3})\\b"), PAID = Pattern.compile("\\b(debited|credited|spent|withdrawn)\\b", Pattern.CASE_INSENSITIVE);
+
     private Words() { }
+
+    /** A code for signing in or paying: that stays on this phone. (Your bank writes "never share your OTP" under a payment, too: that is no code.) */
+    static boolean secret(String text) { return CODE.matcher(text).find() && SIX.matcher(text).find() && !PAID.matcher(text).find(); }
+
+    /** The name of a chat without what is counted behind it: "Family (3 messages)". */
+    static String chat(String title) { return title.replaceAll("\\s*\\(\\d+ (?:new )?(?:messages?|chats?)\\)\\s*$", "").trim(); }
 
     /** What XENIO worded for your ears; the note itself when it did not, or when that would say a code out loud. */
     static String aloud(String say, String title, String body) {
@@ -75,25 +85,41 @@ final class Words {
         return out;
     }
 
-    /** When have you finished speaking? From how loud it is, about twelve times a second. A noisy street raises the mark, a quiet room lowers it. */
+    /** When have you finished speaking? From how loud it is, about twelve times a second. What counts as quiet is the lowest of the last seconds: a street is never as quiet as a room, and nobody speaks
+     *  without a gap. Who has spoken for a while thinks longer between two sentences, so the pause that ends it grows with it. (2026-12-24: a mark that rose while you spoke cut off every long sentence.) */
     static final class Hush {
-        private static final long PAUSE = 1200;
-        private float floor;
-        private int loud;
-        private long last;
+        private static final long PAUSE = 1200, LONG = 2400;
+        /** For an answer that you think about: in an interview. */
+        static final long CALM = 3200;
+        private final int[] lows = new int[5];
+        private int second, loud;
+        private float peak;
+        private long first, last, calm;
         private boolean spoke;
 
-        void begin() { floor = 0; loud = 0; last = 0; spoke = false; }
+        void begin() { begin(0); }
+
+        /** ``calm``: at least so many milliseconds of silence, 0 for the usual. */
+        void begin(long calm) { this.calm = calm; second = -1; loud = 0; peak = 0; first = last = 0; spoke = false; Arrays.fill(lows, Integer.MAX_VALUE); }
+
+        /** From now on it waits longer. */
+        void calm() { calm = CALM; }
 
         boolean spoke() { return spoke; }
 
         /** ``now``: 0 to 32767; ``at``: milliseconds since it began. */
         boolean over(int now, long at) {
-            if (now <= 0) return spoke && at - last > PAUSE;
-            if (floor == 0) floor = Math.min(now, 500);
-            else floor = Math.min(3000, now < floor ? (floor + now) / 2 : floor * (spoke ? 1.003f : 1.02f));
-            if (now > Math.max(550, floor * 3)) { last = at; if (++loud >= 2) spoke = true; } else loud = 0;
-            return spoke && at - last > PAUSE;
+            if (now > 0) {
+                int s = (int) (at / 1000);
+                if (s != second) { second = s; lows[s % lows.length] = now; } else lows[s % lows.length] = Math.min(lows[s % lows.length], now);
+                int low = Integer.MAX_VALUE;
+                for (int x : lows) low = Math.min(low, x);
+                float floor = Math.min(low, at < 2000 ? 500 : 3000);
+                peak = Math.max(now, peak * 0.99f);
+                float mark = Math.max(550, spoke ? Math.min(floor * 3, Math.max(floor * 1.7f, peak * 0.22f)) : floor * 3);
+                if (now > mark) { last = at; if (++loud >= 2 && !spoke) { spoke = true; first = at; } } else loud = 0;
+            }
+            return spoke && at - last > Math.max(calm, Math.min(LONG, PAUSE + Math.max(0, last - first - 4000) / 5));
         }
     }
 

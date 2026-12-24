@@ -200,9 +200,16 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 - **Missed it? Call back.** All missed calls stand in one notification with a *Call back* button: XENIO tells you what you missed and what needs you. Busy? *Later*, or "call me back in half an hour".
 - **"Hey XENIO" works there too.** Say it while the app is open and go straight on: "Hey XENIO, call me in ten minutes". The phone recognises the name by itself; nothing leaves it before you said it. If you switch it on, it works everywhere: in other apps, with the screen off and on the locked phone.
 - **It speaks.** XENIO's notifications are read to you in the same voice as on your Mac, also while the phone is locked. Your briefing comes by itself every morning at nine.
+- **The evening call.** At half past nine XENIO calls once more: what got done, what is first tomorrow, what still needs you. If tomorrow begins early, it offers to wake you.
+- **Your other notifications, sorted.** If you allow it, XENIO goes through WhatsApp, your bank and your college for you, tells you only what matters, and has the answer ready for your yes. Codes for signing in never leave the phone.
 - **Answer from the notification.** A reply that XENIO wrote shows up with *Send it* and *Change it*.
 - **One XENIO on both.** Chats, reminders and tasks stay in sync between the phone and the Mac.
 - **Your Mac from your phone.** While the Mac is on you can also open XENIO there: give it commands, answer approvals, and watch the screen live.
+
+<img src="docs/media/xenio-assistant.webp" alt="Five screens of XENIO Mobile: an interview with four kinds of practice, an answer with a mark and how it could sound, the plan until the interview, the Messages page with a ready answer to Priya, and the settings with the evening call" width="100%">
+<sub>Interview practice, the review of an answer, the plan until then, Messages, and the evening call. Real screens with invented people.</sub>
+
+**Interviews.** XENIO finds them in your mail and calendar, reads up on the company and makes a plan for the days until then. Then it calls you and plays the interviewer: your project, the work itself, the basics, a problem out loud, a design, how you work with others. It asks further into what you say, lets you think, and afterwards goes through every answer with you.
 
 **XENIO Cloud** is the part that stays awake: mail, reminders, the briefing and talking run on a small Ubuntu server of yours (it was built on a free Azure for Students machine). Only your own devices reach it, over your Tailscale network. How to set it up, build the app, and what each part does: **[docs/XENIO_CLOUD.md](docs/XENIO_CLOUD.md)**.
 
@@ -228,9 +235,11 @@ Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Googl
 <sub>A running campaign, with invented companies.</sub>
 
 - **A letter for each company,** written for the role and the company from your resume, GitHub, LinkedIn and portfolio. XENIO looks companies up first and finds a shared address on their website when you have none.
-- **At a human pace:** weekdays in working hours, ten letters on the first day and then up to 15 a day, two follow-ups, and never the same address twice.
+- **It checks each address first.** One that surely does not work is replaced from the company's website, or left out. A letter that came back gets one second try, and you can delete such companies from the list.
+- **At a human pace:** weekdays in working hours, never on a public holiday, ten letters on the first day and then up to 15 a day, two follow-ups, and never the same address twice.
 - **It reads the answers.** What it can surely answer, it answers by itself after a pause in which you can stop it. For what only you know, it writes the reply and asks you. Interviews go into your Google Calendar.
 - **It tells you:** who answered, what waits for you and what goes out next, in the briefing, in the app, and whenever you ask.
+- **It learns what works.** Which letters get answers, for which roles and from whom: XENIO counts it, writes more of those, and tells you only what the numbers really show. On Sunday you get the week.
 - **Cheap:** it runs on small models with a monthly limit that you set.
 
 ## Everything else XENIO does
@@ -368,8 +377,9 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Figma | The plugin and its bridge are built and tested against a stand-in for Figma; a full design inside the Figma app is not yet proven |
 | DSA coach: lessons, judge, interviews, contests, streaks | Used daily. The judge runs Python, C++ and JavaScript on the Mac against each problem's tests |
 | On-device voice (Kokoro) | Used daily for English replies; other languages use the remote voice |
-| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: the one call for everything and calling back, calls that end by themselves, calls about interested companies, and recording with the phone's own recorder, "Hey XENIO" in the app and everywhere, and calls that open themselves on a locked phone |
+| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: going through your other notifications, the evening call, the interviews, the one call for everything and calling back, calls that end by themselves, calls about interested companies, and recording with the phone's own recorder, "Hey XENIO" in the app and everywhere, and calls that open themselves on a locked phone |
 | Mail and outreach | Tested end to end against a stand-in for Gmail, with real models, and connected to a real inbox and sheet. The first real campaign is only just starting, so there are no real reply numbers yet |
+| The XENIO charm, a small astronaut that talks | A plan, a drawing, a parts list and its face, tested on a computer ([docs/CHARM.md](docs/CHARM.md)). No hardware yet |
 | Meetings | Capture and live transcription verified on a real Google Meet in Safari; the later phases (minutes, room, whiteboard, briefings) are built and tested, with fewer real meetings behind them |
 | Phantom Mode | Reading WhatsApp chats verified live; sending as you in a real chat is not yet proven |
 | Canva | Not built |

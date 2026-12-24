@@ -88,7 +88,7 @@ export function Tell({ act, onAct, onDone, focus = false }: { act: boolean; onAc
       <button type="button" className="ph-tell__act" aria-pressed={act} onPointerDown={(e) => e.preventDefault()} onClick={() => { feel(act ? 6 : [6, 40, 12]); onAct(); }}
         aria-label={act ? "Reflex is on: XENIO acts on your Mac's screen at once" : "Switch Reflex on: XENIO acts on your Mac's screen at once"}><Zap size={18} aria-hidden="true" /></button>
       <input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={act ? "Do this on my Mac" : "Ask, or tell your Mac"} aria-label="Tell XENIO"
-        enterKeyHint="send" autoComplete="off" maxLength={4000} />
+        enterKeyHint="send" autoComplete="off" maxLength={32000} />
       {busy && !text.trim() ? <button type="button" className="ph-tell__send ph-tell__send--stop" aria-label="Stop XENIO" onClick={() => { feel(); void app.cancel(); }}><Square size={13} aria-hidden="true" /></button>
         : <button type="submit" className="ph-tell__send" aria-label="Send" disabled={sending || !text.trim()} onPointerDown={(e) => e.preventDefault()}><ArrowUp size={18} aria-hidden="true" /></button>}
     </form>

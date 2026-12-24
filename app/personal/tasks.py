@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app.integrations.base import IntegrationError, clip
 from app.personal.store import PersonalStore, now_iso
@@ -111,6 +111,10 @@ class TaskList:
             f"SELECT * FROM tasks {where} ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, "
             "due IS NULL, due, id LIMIT ?", (*params, max(1, min(int(limit or 50), 200))))
         return [Task(**r) for r in rows]
+
+    def done_on(self, day: date) -> list[str]:
+        """What was finished on that day, the last one first."""
+        return [r["title"] for r in self.store.query("SELECT title FROM tasks WHERE status='done' AND updated>=? AND updated<? ORDER BY updated DESC LIMIT 20", (day.isoformat(), (day + timedelta(days=1)).isoformat()))]
 
     def update(self, task_id: int, **changes) -> Task:
         task = self._row(task_id)

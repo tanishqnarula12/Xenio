@@ -241,6 +241,9 @@ def speech_threshold(wake_peak: float, noise_floor: float) -> float:
     return min(threshold, MAX_SPEECH_THRESHOLD)
 
 
+LONG_TURN = 12.0  # seconds
+
+
 class UtteranceRecorder:
     """Endpointing: speech starts with the first speech frame and ends after ``silence_seconds``
     without speech (or at ``max_seconds``).
@@ -285,7 +288,7 @@ class UtteranceRecorder:
         self._speech_frames = 0
         self._quiet_run = 0
         self._waited = 0
-        self._peak = 0.0
+        self._peak = self._voice = 0.0
         self.started = False
         self.done = False
 
@@ -299,6 +302,11 @@ class UtteranceRecorder:
     def quiet_seconds(self) -> float:
         """How long the user has been silent since they last spoke (0 while speaking)."""
         return self._quiet_run * self._frame_s if self.started else 0.0
+
+    @property
+    def talked(self) -> float:
+        """Seconds from the first word to the last one so far."""
+        return self._last_speech * self._frame_s if self.started else 0.0
 
     @property
     def speech_mark(self) -> int:
@@ -329,6 +337,9 @@ class UtteranceRecorder:
         self._peak = max(self._peak, level)
         if self._vad is not None:
             loud = self._vad.is_speech(frame) and level >= 2.0  # 2.0: digital silence is never speech
+            self._voice = max(level if loud else 0.0, self._voice * 0.995)
+            if loud and len(self._frames) * self._frame_s > LONG_TURN and level < self._voice * 0.15:
+                loud = False  # somebody far away, or a television, does not keep a long turn open
         else:
             loud = level > self.threshold
         self._waited += 1  # total frames seen; the start timeout only applies before real speech

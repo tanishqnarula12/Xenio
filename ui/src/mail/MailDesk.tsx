@@ -7,6 +7,7 @@ import { inGmail, iso, rupees } from "./bits";
 import { LetterCard } from "./LetterCard";
 import { Day, Needs } from "./Needs";
 import { Outreach } from "./Outreach";
+import { Interviews } from "./Prep";
 import type { InMail, Letter, MailAct, MailRule, MailState } from "./types";
 
 function Write({ act, onDone }: { act: MailAct; onDone: () => void }) {
@@ -134,7 +135,7 @@ function Settings({ mail, act }: { mail: MailState; act: MailAct }) {
 
 /** ``open``: the letter or the campaign that a link asked for. ``listed``: the page shows what needs you already. */
 export function MailDesk({ mail, act, extra, open = null, listed = false }: { mail: MailState; act: MailAct; extra?: ReactNode; open?: { id: string } | null; listed?: boolean }) {
-  const [outreach, setOutreach] = useState(false);
+  const [at, show] = useState<"inbox" | "outreach" | "interviews">("inbox"), outreach = at === "outreach", interviews = at === "interviews" && !listed;
   const [campaign, setCampaign] = useState<string | null>(null);
   const [wanted, setWanted] = useState<{ id: string } | null>(null);
   const desk = useRef<HTMLDivElement>(null);
@@ -148,7 +149,7 @@ export function MailDesk({ mail, act, extra, open = null, listed = false }: { ma
   useEffect(() => {
     if (!wanted) return;
     const is_campaign = wanted.id.startsWith("K");
-    setOutreach(is_campaign);
+    show(is_campaign ? "outreach" : "inbox");
     if (is_campaign) { setCampaign(wanted.id); return; }
     const id = window.setTimeout(() => { // once the inbox stands there
       const card = [...(desk.current?.querySelectorAll<HTMLElement>("li[id]") ?? [])].find((x) => x.id === wanted.id);
@@ -176,10 +177,12 @@ export function MailDesk({ mail, act, extra, open = null, listed = false }: { ma
   const needs = (mail.campaigns ?? []).reduce((sum, c) => sum + (c.state === "done" ? 0 : c.numbers.needs), 0) + mine.filter((l) => l.prospect).length;
   const tabs = (
     <div className="segmented ml-tabs" role="tablist" aria-label="Mail">
-      <button type="button" role="tab" aria-selected={!outreach} className={outreach ? "" : "is-on"} onClick={() => setOutreach(false)}>Inbox{outreach && mine.length ? <b>{mine.length}</b> : null}</button>
-      <button type="button" role="tab" aria-selected={outreach} className={outreach ? "is-on" : ""} onClick={() => setOutreach(true)}>Outreach{needs ? <b>{needs}</b> : null}</button>
+      <button type="button" role="tab" aria-selected={!outreach && !interviews} className={outreach || interviews ? "" : "is-on"} onClick={() => show("inbox")}>Inbox{(outreach || interviews) && mine.length ? <b>{mine.length}</b> : null}</button>
+      <button type="button" role="tab" aria-selected={outreach} className={outreach ? "is-on" : ""} onClick={() => show("outreach")}>Outreach{needs ? <b>{needs}</b> : null}</button>
+      {!listed && <button type="button" role="tab" aria-selected={interviews} className={interviews ? "is-on" : ""} onClick={() => show("interviews")}>Interviews</button>}
     </div>
   );
+  if (interviews) return <div className="ml">{tabs}<Interviews mail={mail} act={act} /></div>;
   if (outreach) return <div className="ml">{tabs}{extra}<Outreach mail={mail} act={act} open={campaign} onOpen={setCampaign} /></div>;
   const letters = (list: Letter[]) => <ul className="ml-letters">{list.map((l) => <LetterCard key={l.id} letter={l} mail={mail} act={act} lit={l.id === wanted?.id} />)}</ul>;
   const todo = listed ? [] : (mail.digest?.needs ?? []).filter((x) => x.do !== "letter" && !(x.kind === "allow" && extra)); // the letters stand right below

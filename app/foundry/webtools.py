@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import ipaddress
+import json
 import re
 import socket
 import threading
@@ -285,6 +286,17 @@ class WebTools:
                 self._robots[origin] = None
         parser = self._robots[origin]
         return parser is None or parser.can_fetch(BOT_NAME, url)
+
+    def takes_mail(self, domain: str) -> bool | None:
+        """False when this domain surely gets no email: it does not exist, or says so itself. None when nobody answered."""
+        try:
+            said = json.loads(self._fetch(f"https://dns.google/resolve?type=MX&name={urllib.parse.quote(domain)}")[1])
+            hosts = [str(a.get("data") or "").split()[-1:] for a in said.get("Answer") or [] if a.get("type") == 15]
+        except (WebError, ValueError, AttributeError):
+            return None
+        if said.get("Status") == 3 or hosts == [["."]]:
+            return False
+        return True if hosts else None  # without one, the web server may still take it
 
     def markup(self, url: str, workflow: str = "") -> str:
         """A page as its site wrote it, under the same rules as ``read``. For XENIO's own code (the mailroom looks for a company's published address), never for an agent."""

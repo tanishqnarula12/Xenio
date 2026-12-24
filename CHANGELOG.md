@@ -18,9 +18,21 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - **Phone access to the Mac** over Tailscale, with approvals and the screen live.
 - **A figure for XENIO on Home**, made of particles, with its own look for each activity and for music.
 - **Notifications read out loud** on the Mac, for the apps you choose.
+- **The evening call:** what got done, what is first tomorrow and what still waits, once a day at your time, with an offer to wake you.
+- **Your other notifications** on the phone (WhatsApp, bank, college), if you allow it: only what matters is told, and an answer
+  goes out only after your yes.
+- **Interviews:** a page and a plan for each one, and practice calls like the real thing, with a review of every answer.
+- **Wrong addresses in outreach:** each address is checked before a letter goes, one that surely does not work is replaced from the
+  company's website or left out, a letter that came back gets one second try, and companies can be deleted from the list.
+- **Updating the server** goes on by itself when the internet drops for a moment.
+- **Outreach that learns** which letters get answers, leaves out public holidays, and reports on Sunday.
+- **DeepSeek V4.1 Flash** in the model picker, and as the first to step in when the chosen model does not answer.
+- **The XENIO charm:** a plan, a drawing and a face for a small astronaut that talks ([docs/CHARM.md](docs/CHARM.md)).
 - **Mark and ask** in lessons, and solutions in the language you are coding in.
 
 ### Fixed
+- Listening no longer stops in the middle of a sentence, and long answers and messages are not cut.
+- Backups to Google Drive work again.
 - Reflex no longer keeps running after XENIO is closed.
 - XENIO closes its databases after each use. After long War Room jobs too many files stayed open, and reading windows could fail.
 - The daily brief shows its mails and appointments again, and a DSA re-solve counts for the streak.

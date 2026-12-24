@@ -240,3 +240,18 @@ html.phone :is(button, [role="button"], .ph-tab, .ph-chip) { user-select: none; 
 .ph-page--mac .dsa-roadmap__row { grid-template-columns: minmax(0, 1fr) 48px 32px; }
 .ph-main:has(.px-ws) { -webkit-mask-image: none; mask-image: none; } .ph-page--mac .rm-classics li { grid-template-columns: 18px minmax(0, 1fr) auto auto; padding-inline: 0; } .ph-page--mac .rm-classics li > .meta { display: none; }
 .ph-page--mac :is(.dsa-sheet, .dsa-sheets) > .btn { max-width: 100%; height: auto; padding-block: 8px; white-space: normal; text-align: left; }
+.ph-rows a b.is-calm { background: rgb(255 255 255 / 0.12); color: var(--ink); } /* how many there are, nothing that waits */
+
+/* ---- the other notifications on your phone (src/cloud/Messages.tsx) ---- */
+.hd-list { display: grid; gap: var(--s-3); }
+.hd-chat { display: grid; gap: var(--s-3); padding: var(--s-4); border-radius: 22px; background: var(--surface-1); }
+.hd-chat > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-2); } .hd-chat > header strong { overflow-wrap: anywhere; } .hd-chat > header svg { align-self: center; color: var(--ink-3); } .hd-chat > header .meta { margin-left: auto; }
+.hd-chat > p { overflow-wrap: anywhere; }
+.hd-said { display: grid; justify-items: start; gap: 6px; }
+.hd-said li { max-width: 88%; padding: 7px 12px; border-radius: 14px 14px 14px 5px; background: var(--surface-3); color: var(--ink-2); font-size: var(--t-meta); line-height: 1.45; overflow-wrap: anywhere; }
+.hd-said li.is-you { justify-self: end; border-radius: 14px 14px 5px; color: var(--ink); } .hd-said b { font-weight: 600; color: var(--ink); }
+.hd-chat form { display: grid; gap: var(--s-3); } .hd-chat textarea { width: 100%; min-height: 60px; font-size: 1rem; resize: vertical; } .hd-chat .btn { min-height: 44px; }
+.hd-sent:empty { position: absolute; }
+.hd-money { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: 18px; background: var(--surface-1); color: var(--ink-2); } .hd-money svg { flex: none; }
+.hd-rest li > span:nth-of-type(1) { flex: 1; min-width: 0; } .hd-rest li > span .meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ph-rows.hd-rest li > span.meta { flex: none; }
+.ph-rows .ca-row.hd-app { padding-left: 34px; min-height: 44px; }

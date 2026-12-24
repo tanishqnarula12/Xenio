@@ -29,6 +29,9 @@ _TALK = re.compile(r"\b(?:when|what time|which day|what day)\b.{0,12}\b(?:is|are
 _NO_TALK = re.compile(r"\b(mock|practi[cs]e|dsa|coding|prepar\w*|prep|questions?|tips|answers?|start|speed|drill|simulat\w*|replay|report|result|score)\b", re.IGNORECASE)
 _NEEDS = re.compile(r"\b(?:outreach|campaigns?|cold|mails?|e-?mails?|inbox)\b.{0,30}\b(?:needs? (?:me|my|from me)|waiting for me|wait for me|important|urgent)\b|"
                     r"\b(?:important|urgent|needs? (?:me|my \w+)|waiting for me)\b.{0,30}\b(?:outreach|campaigns?|mails?|e-?mails?|inbox)\b", re.IGNORECASE)
+_WORKS = re.compile(r"\bwhat (?:works|is working|worked)\b|\bwh(?:ich|at) (?:kind of |sort of |type of )?(?:cold )?(?:e-?mails?|mails?|letters?|subjects?|roles?|openings?)\b.{0,30}\b(?:work|works|worked|repl\w+|answer\w*|respon\w+|best|better)\b|"
+                    r"\bwh(?:o|ich (?:companies|people|hrs?))\b.{0,12}\b(?:answers?|repl(?:y|ies)|responds?) (?:the )?most\b|\bwhat (?:did|have) you learn(?:ed|t)?\b", re.IGNORECASE)
+_WEEK = re.compile(r"\b(?:this|the|last|past|my) week(?:ly|'s)?\b|\bweekly\b", re.IGNORECASE)
 _THIS_ONE = re.compile(r"\b(?:this|that|the|a|an) (?:e-?mail|mail|message|letter)\b", re.IGNORECASE)
 _TO_SOMEBODY = re.compile(r"^.*\b(?:e-?mail|mail|letter|follow[- ]?up|message|reply|answer|one)\b.{0,10}\bto ", re.IGNORECASE)  # "the follow-up to Acme"
 
@@ -225,13 +228,19 @@ def reply(text: str, get) -> str:
     count = bool(_SENT.search(text)) and not elsewhere
     talk = bool(_TALK.search(text)) and not _NO_TALK.search(text)
     need = bool(_NEEDS.search(text)) and not elsewhere and not _THIS_ONE.search(text)
-    if len(text) > 160 or _DOES.match(text) or not (one or general or back or count or talk or need):
+    works = bool(_WORKS.search(text)) and not elsewhere and (general or bool(re.search(r"\b(mails?|e-?mails?|letters?|subjects?|roles?|openings?|compan(?:y|ies)|hrs?|people|outreach|campaigns?)\b", text, re.IGNORECASE)))
+    week = bool(_WEEK.search(text)) and (general or back or count) and not elsewhere
+    if len(text) > 160 or _DOES.match(text) or not (one or general or back or count or talk or need or works):
         return ""
     k = get()
     if need and k.digest:
         return k.digest["say"]
     if not k.campaigns:
         return talks(k.digest, k.now) if talk and k.digest.get("coming") else overview([], [], set()) if general else ""
+    if works and k.digest.get("works"):
+        return k.digest["works"]
+    if week and k.digest.get("week"):
+        return k.digest["week"]
     if one and not elsewhere and (said := company(one[2], k.people, k.waiting, k.now)):
         return said
     if count and any(p["step"] for p in k.people):

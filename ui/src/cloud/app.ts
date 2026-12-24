@@ -7,12 +7,12 @@ import { go, home, PLACES, type Door } from "./places";
 interface Native {
   ready(): void; voices(): string; say(id: string, text: string, lang: string, rate: number, volume: number): void; hush(): void;
   info(): string; set(key: string, yes: boolean): void; ask(what: string): void; test(what: string): void; join(): void; tune?(on: boolean): void; pin?(which: string): void;
-  /** not in an older app */ listen?(id: string, nobody: number): void; enough?(id: string): void; deaf?(id: string): void; wake?(on: boolean): void; every?(how: Every): void; call?(): void;
+  /** not in an older app */ listen?(id: string, nobody: number, calm?: boolean): void; enough?(id: string): void; deaf?(id: string): void; wake?(on: boolean): void; every?(how: Every): void; call?(): void; see?(which: string, yes: boolean): void;
 }
 export type Every = "off" | "charging" | "always";
 export interface AppInfo { version: string; id: string; loud: boolean; earphones: boolean; night: boolean; calls: boolean; /** not in an older app */ louder?: boolean; /** Android lets it show notifications, and a call over the whole screen */ notes: boolean; full: boolean; battery: boolean; joined: boolean; why: string;
   /** Not in an older app. "Hey XENIO": wanted, possible on this phone, and it may use the microphone */ wake?: boolean; wakes?: boolean; hears?: boolean; /** also when the app is not open */ every?: Every;
-  /** you talk in a call without unlocking the phone */ unlocked?: boolean; /** how the last call reached the locked phone, and whether it may open over other apps */ ring?: "" | "came" | "quiet" | "hidden"; over?: boolean }
+  /** you talk in a call without unlocking the phone */ unlocked?: boolean; /** it may see the other apps' notifications, does so, and in which apps */ sees?: boolean; others?: boolean; apps?: { id: string; name: string; on: boolean }[]; /** how the last call reached the locked phone, and whether it may open over other apps */ ring?: "" | "came" | "quiet" | "hidden"; over?: boolean }
 type Said = { t: "say"; id: string; is: "start" | "word" | "end" | "error"; at?: number } | { t: "go"; place: string } | { t: "info" } | { t: "back" } | { t: "music"; on: boolean } | { t: "wake" } | Ear;
 type Ear = { t: "ear"; id: string; is: "on" | "level" | "done" | "silent" | "denied" | "failed"; at?: number; sound?: string };
 
@@ -33,16 +33,17 @@ export const useAppInfo = (): AppInfo | null => useSyncExternalStore((w) => { wa
 let music = false;
 export const useMusic = (): boolean => useSyncExternalStore((w) => { watchers.add(w); return () => { watchers.delete(w); }; }, () => music, () => false);
 export const app = {
-  set: (key: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked", yes: boolean) => native()?.set(key, yes),
+  set: (key: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked" | "others", yes: boolean) => native()?.set(key, yes),
   /** Not in an older app. */
   pins: (): boolean => native()?.pin !== undefined,
   pin: (which: string) => native()?.pin?.(which),
-  ask: (what: "notes" | "full" | "battery" | "voice" | "over" | "quiet" | "ears") => native()?.ask(what),
+  ask: (what: "notes" | "full" | "battery" | "voice" | "over" | "quiet" | "ears" | "others" | "about") => native()?.ask(what),
   test: (what: "call" | "note") => native()?.test(what),
   join: () => native()?.join(),
   ready: () => native()?.ready(),
   /** XENIO has nothing to do: the phone listens for its name, if you want that. */
   wake: (on: boolean) => native()?.wake?.(on),
+  see: (which: string, yes: boolean) => native()?.see?.(which, yes),
   every: (how: Every) => native()?.every?.(how),
   /** One call about everything that needs you. Not in an older app. */
   calls: (): boolean => native()?.call !== undefined,
@@ -72,7 +73,9 @@ export function appRecorder(): ((options?: RecordOptions) => Promise<Recording>)
       else if (said.is === "level") level = said.at ?? 0;
       else { over(); if (said.is === "done") done(file(said.sound ?? "")); else { broke(WHY[said.is]()); failed(WHY[said.is]()); } }
     });
-    native()!.listen!(id, (options.noSpeechSeconds ?? 9) * 1000);
+    const wait = (options.noSpeechSeconds ?? 9) * 1000;
+    if ((options.silenceSeconds ?? 0) > 2) { try { native()!.listen!(id, wait, true); return; } catch { /* an older app: it waits as always */ } }
+    native()!.listen!(id, wait);
   });
 }
 

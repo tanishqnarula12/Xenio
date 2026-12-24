@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The XENIO charm: how it will look</title>
+<!-- The astronaut, drawn by the graphics chip from plain shapes measured in centimetres. Drag to turn it. The face is a port of face.hpp. Open the file in any browser. -->
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0b0d; overflow: hidden; font: 500 15px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; color: #f4efe3; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; } canvas:active { cursor: grabbing; }
+  nav { position: fixed; inset: auto 0 max(24px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 0 16px; }
+  button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .09); color: inherit; font: inherit; cursor: pointer; }
+  button:hover { background: rgb(255 255 255 / .16); } button:focus-visible { outline: 2px solid #ff4a3d; outline-offset: 2px; } button[aria-pressed="true"] { background: #f4efe3; color: #111; }
+  body.bare nav { display: none; }
+</style>
+<canvas aria-label="A small white astronaut with a round face of dots in its helmet"></canvas>
+<nav aria-label="Moods"></nav>
+<script type="x-shader" id="look">#version 300 es
+precision highp float;
+uniform vec2 size; uniform vec2 turn; uniform float t, glow, far, aa; uniform vec3 lamp; uniform sampler2D face;
+out vec4 color;
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+float ball(vec3 p, vec3 r) { float k = length(p / r); return k * (k - 1.) / length(p / (r * r)); }
+float box(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b + r; return length(max(q, 0.)) + min(max(q.x, max(q.y, q.z)), 0.) - r; }
+float rod(vec3 p, vec3 a, vec3 b, float r1, float r2) { vec3 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0., 1.); return length(pa - ba * h) - mix(r1, r2, h); }
+float disc(vec3 p, float r, float h, float e) { vec2 d = vec2(length(p.xy) - r, abs(p.z) - h) + e; return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - e; }
+float ring(vec3 p, float r, float w) { return length(vec2(length(p.xy) - r, p.z)) - w; }
+float hoop(vec3 p, float r, float w) { return length(vec2(length(p.xz) - r, p.y)) - w; }
+float join(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
+float cut(float a, float b, float k) { return -join(-a, b, k); }
+vec2 near(vec2 a, float d, float m) { return d < a.x ? vec2(d, m) : a; }
+const vec3 HEAD = vec3(0, 5.15, 0);
+// 1 suit, 2 dark, 3 screen, 4 metal, 5 red, 6 ground, 7 the light on the antenna, 8 grey joints
+vec2 map(vec3 p) {
+  vec2 d = vec2(p.y + .02, 6.);
+  float s = abs(p.x); vec3 m = vec3(s, p.yz), h = p - HEAD;
+  h.xy *= rot(sin(t * .8) * .03);
+  float bob = sin(t * 1.6) * .03; h.y -= bob;
+  float all_ = length(p - vec3(0, 4, 0)) - 5.6;
+  if (all_ > 1.7) return d.x < all_ ? d : vec2(all_, 1);
+  // helmet, with the round window for the screen
+  float shell = ball(h, vec3(2.72, 2.5, 2.42));
+  shell = join(shell, disc(h - vec3(0, 0, 1.4), 2.13, .5, .1), .3);
+  shell = cut(shell, disc(h - vec3(0, 0, 2.6), 1.98, 1.1, .12), .16);
+  d = near(d, shell, 1.);
+  d = near(d, ring(h - vec3(0, 0, 1.93), 2.02, .15), 4.);
+  d = near(d, disc(h - vec3(0, 0, 1.5), 1.96, .28, .06), 3.);
+  // ears: a cap with a red ring
+  vec3 e = vec3(abs(h.x) - 2.62, h.y, h.z).zyx;
+  d = near(d, disc(e, .98, .34, .16), 1.);
+  d = near(d, disc(e - vec3(0, 0, .3), .66, .12, .06), 2.);
+  d = near(d, ring(e - vec3(0, 0, .37), .67, .055), 5.);
+  // antenna, on the left ear
+  vec3 a = h - vec3(-2.72, .85, 0);
+  d = near(d, rod(a, vec3(0), vec3(-.16, 1.75, 0), .085, .06), 4.);
+  d = near(d, length(a - vec3(-.17, 1.9, 0)) - .2, 7.);
+  // the spot on top that likes to be petted
+  d = near(d, ball(h - vec3(0, 2.42, 0), vec3(.62, .14, .62)), 4.);
+  // body
+  float body = join(ball(p - vec3(0, 1.95, 0), vec3(1.62, 1.5, 1.25)), ball(p - vec3(0, 1.25, 0), vec3(1.5, .95, 1.2)), .5);
+  float leg = rod(m, vec3(.72, 1.1, 0), vec3(.86, .55, .05), .68, .64);
+  d = near(d, join(body, leg, .25), 1.);
+  d = near(d, hoop(p - vec3(0, 2.92, 0), 1.18, .2), 8.);
+  float boot = box(m - vec3(.88, .3, .22), vec3(.72, .32, .92), .3);
+  d = near(d, boot, 1.); d = near(d, box(m - vec3(.88, .07, .22), vec3(.75, .09, .95), .08), 2.);
+  d = near(d, ring((m - vec3(.87, .68, .06)).xzy * vec3(1, .95, 1), .68, .08), 5.);
+  // arms: both down, close to the body, so nothing breaks off in a pocket
+  vec3 sh = m - vec3(1.3, 2.4, 0), elbow = vec3(.56, -.66, .06), hand = vec3(.62, -1.22, .38);
+  d = near(d, join(rod(sh, vec3(-.1, 0, 0), elbow, .48, .47), rod(sh, elbow, hand, .47, .43), .4), 1.);
+  vec3 down = normalize(hand - elbow), cuff = sh - mix(elbow, hand, .8); float along = dot(cuff, down);
+  d = near(d, length(vec2(length(cuff - down * along) - .44, along)) - .075, 5.);
+  vec3 g = sh - hand - normalize(hand - elbow) * .26;
+  d = near(d, join(length(g) - .5, length(g - vec3(-.26, .12, .34)) - .2, .15), 2.);
+  // chest: the speaker, a red button, two lights
+  vec3 c = p - vec3(0, 2.02, 1.27); c.yz *= rot(.06);
+  float plate = box(c, vec3(.88, .56, .2), .14);
+  vec2 q = vec2(c.x + .2, c.y); vec2 id = clamp(floor(q / .19 + .5), vec2(-2, -2), vec2(2, 2));
+  plate = max(plate, -(max(length(q - id * .19) - .055, abs(c.z - .2) - .06)));
+  d = near(d, plate, 8.);
+  d = near(d, disc(c - vec3(.58, .16, .2), .15, .07, .04), 5.);
+  d = near(d, box(c - vec3(.58, -.22, .2), vec3(.15, .055, .03), .03), 4.);
+  // backpack: the board and the battery
+  float pack = box(p - vec3(0, 2.05, -1.35), vec3(1.18, 1.25, .55), .35);
+  d = near(d, pack, 1.); d = near(d, box(p - vec3(0, 2.05, -1.78), vec3(.78, .85, .16), .12), 8.);
+  d = near(d, box(vec3(s - .4, p.y - 2.05, p.z + 1.95), vec3(.07, .6, .04), .04), 5.);
+  d.x *= .92;
+  return d;
+}
+vec3 normal(vec3 p) { vec2 e = vec2(.0015, -.0015); return normalize(e.xyy * map(p + e.xyy).x + e.yyx * map(p + e.yyx).x + e.yxy * map(p + e.yxy).x + e.xxx * map(p + e.xxx).x); }
+vec2 walk(vec3 o, vec3 r, float most, int steps) { float s = 0.; for (int i = 0; i < steps; i++) { vec2 d = map(o + r * s); if (d.x < .0008 * s + .0006) return vec2(s, d.y); s += d.x; if (s > most) break; } return vec2(-1); }
+float shade(vec3 o, vec3 r, float k) { float s = .05, m = 1., was = 1e9; for (int i = 0; i < 60; i++) { float d = map(o + r * s).x; float y = d > 1.4 * was ? 0. : d * d / (2. * was); m = min(m, k * sqrt(max(d * d - y * y, 0.)) / max(s - y, .001)); was = d; if (m < .003 || s > 12.) break; s += clamp(d * .8, .03, .35); } return clamp(m, 0., 1.); }
+float hollow(vec3 p, vec3 n) { float o = 0., w = 1.; for (int i = 1; i < 6; i++) { float h = .11 * float(i * i) * .6 + .03; o += max(h - map(p + n * h).x, 0.) * w; w *= .62; } return clamp(1. - .62 * o, 0., 1.); }
+float soft(vec3 r, vec3 to, float a, float b) { return smoothstep(a, b, dot(r, normalize(to))); }
+vec3 studio(vec3 r) {  // the lamps, as they mirror in glass and metal
+  vec3 c = mix(vec3(.022, .022, .028), vec3(.075, .078, .09), smoothstep(-.3, 1., r.y));
+  c += vec3(1.15, 1.08, .98) * soft(r, vec3(-1.4, 1.5, 1.3), .86, .93);
+  c += vec3(.75, .85, 1.1) * soft(r, vec3(1.8, .7, -1.), .88, .95);
+  c += vec3(.5, .52, .6) * smoothstep(.05, .0, abs(r.x - .72 * r.z - .25)) * smoothstep(-.05, .35, r.y) * step(0., r.z) * .5;
+  return c;
+}
+vec3 dots(vec2 uv) {
+  vec2 g = uv * 31., i = floor(g); if (min(i.x, i.y) < 0. || max(i.x, i.y) > 30.) return vec3(0);
+  vec2 v = texelFetch(face, ivec2(i.x, 30. - i.y), 0).rg; float a = smoothstep(.43, .34, length(g - i - .5));
+  return (vec3(1.5, 1.42, 1.24) * pow(v.r, 1.5) + vec3(1.05, .035, .022) * v.g) * a;
+}
+vec3 paint(vec3 o, vec3 r) {
+  vec3 sum = vec3(0), keep = vec3(1);
+  for (int bounce = 0; bounce < 2; bounce++) {
+    vec2 hit = walk(o, r, 60., 150);
+    vec3 back = mix(vec3(.030, .030, .036), vec3(.012), clamp(length(r.xy) * 1.2, 0., 1.));
+    if (hit.x < 0.) { sum += keep * (bounce == 0 ? back : studio(r)); break; }
+    vec3 p = o + r * hit.x, n = normal(p); float m = hit.y, shine = .0, gloss = 28.; vec3 base = vec3(.80, .785, .75), own = vec3(0);
+    if (m == 2.) { base = vec3(.045, .046, .052); shine = .05; gloss = 40.; }
+    else if (m == 3.) { base = vec3(.004); shine = .075; gloss = 300.; vec3 h = p - HEAD; h.xy *= rot(sin(t * .8) * .03); h.y -= sin(t * 1.6) * .03; own = dots(h.xy / 3.3 + .5); }
+    else if (m == 4.) { base = vec3(.30, .30, .31); shine = .42; gloss = 90.; }
+    else if (m == 5.) { base = vec3(.86, .055, .03); shine = .03; gloss = 60.; }
+    else if (m == 6.) { base = vec3(.050, .050, .057); shine = .05; gloss = 20.; }
+    else if (m == 7.) { base = vec3(.8, .05, .03); own = vec3(1., .03, .018) * (.15 + glow); }
+    else if (m == 8.) { base = vec3(.21, .213, .225); shine = .03; }
+    else { shine = .018; }
+    float ao = hollow(p, n), fres = pow(1. - max(dot(n, -r), 0.), 5.);
+    vec3 key = normalize(vec3(-1.4, 1.75, 1.6)), rim = normalize(vec3(1.7, .9, -1.35)), c = own;
+    float k = max(dot(n, key), 0.); if (k > 0.) k *= shade(p + n * .012, key, 7.);
+    float kr = max(dot(n, rim), 0.); if (kr > 0. && m != 6.) kr *= shade(p + n * .012, rim, 9.);
+    c += base * (vec3(1.42, 1.34, 1.22) * k + vec3(.62, .74, 1.05) * kr + vec3(.21, .215, .24) * ao * (.55 + .45 * n.y) + vec3(.05) * ao);
+    vec3 half_ = normalize(key - r); c += vec3(1.1, 1.05, 1.) * pow(max(dot(n, half_), 0.), gloss) * (shine * 2.2 + .02) * step(.001, k);
+    if (m != 3.) { vec3 l = HEAD + vec3(0, 0, 2.7) - p; float q = dot(l, l); c += base * lamp * max(dot(n, normalize(l)), 0.) * ao * 2.2 / (1. + q); }  // the face lights what is near it
+    if (m == 6.) { float far_ = length(p.xz); c = mix(c, back, smoothstep(5., 17., far_)); shine *= smoothstep(12., 3., far_); fres *= smoothstep(16., 6., far_); }
+    sum += keep * c;
+    float mir = m == 1. || m == 5. || m == 8. ? 0. : clamp(shine + (1. - shine) * fres * (m == 6. ? .35 : .55), 0., 1.);
+    if (mir < .012 || bounce == 1) { if (bounce == 0 && fres > .02) sum += keep * studio(reflect(r, n)) * fres * .25 * ao; break; }
+    keep *= mir; o = p + n * .01; r = reflect(r, n);
+  }
+  return sum;
+}
+void main() {
+  vec3 sum = vec3(0); vec3 at = vec3(0, 3.75, 0), eye = vec3(0, 0, far); eye.yz *= rot(-turn.y); eye.xz *= rot(turn.x); eye += at; eye.y = max(eye.y, .4);
+  vec3 f = normalize(at - eye), x = normalize(cross(f, vec3(0, 1, 0))), y = cross(x, f);
+  for (float i = 0.; i < aa; i++) for (float j = 0.; j < aa; j++) {
+    vec2 uv = (gl_FragCoord.xy + (vec2(i, j) + .5) / aa - .5 - size * .5) / min(size.y, size.x * 1.15);
+    vec3 c = paint(eye, normalize(f * 3.1 + x * uv.x * 2. + y * uv.y * 2.)); sum += c / (1. + max(c.r, max(c.g, c.b)) * .12);
+  }
+  vec3 c = sum / (aa * aa); c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
+  color = vec4(pow(clamp(c, 0., 1.), vec3(1. / 2.2)) + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255., 1);
+}
+</script>
+<script>
+"use strict";
+const MOODS = ["Resting", "Listening", "Thinking", "Speaking", "Calling you", "Done", "Music", "Asleep"], N = 31;
+const lim = (v, a, b) => Math.min(b, Math.max(a, v)), edge = (x) => lim(x + 0.5, 0, 1), beat = (t, e) => 0.5 + 0.5 * Math.sin(t * 6.2831853 / e);
+function blink(t) { const at = t % 9.7; for (const a of [2.1, 6.3, 6.65]) { const d = Math.abs(at - a); if (d < 0.11) return 1 - d / 0.11; } return 0; }
+const away = (x) => Math.sign(x) * Math.floor(Math.abs(x) + 0.5);  // rounds as C++ does
+function glance(t, every, far) { const n = Math.floor(t / every), k = lim((t / every - n) * every / 0.25, 0, 1), s = k * k * (3 - 2 * k), spot = (q) => far * away(Math.sin(q * 12.9898 + 1.3) * 1.4) / 1.4; return spot(n - 1) * (1 - s) + spot(n) * s; }
+function eye(x, y, w, h) { const r = Math.min(w, h, 2.2), dx = Math.max(Math.abs(x) - (w - r), 0), dy = Math.max(Math.abs(y) - (h - r), 0); return edge(r - Math.hypot(dx, dy)); }
+/** The same frame as face.hpp: [brightness, red] for each dot. */
+function face(m, t, level, needs, out) {
+  level = lim(level, 0, 1);
+  const mid = (N - 1) / 2, rimAt = mid + 0.35; let w = 2.6, h = 4.2 * (1 - 0.88 * blink(t)), gx = glance(t, 3.1, 2), gy = glance(t + 40, 4.3, 1), shake = 0, dim = 1;
+  if (m === 1) { h = 5 - 0.6 * level; w = 2.9; gx = gy = 0; }
+  if (m === 2) { gx = 2.4 * Math.sin(t * 1.7); gy = -2.4; h = 3.4; }
+  if (m === 3) { gx *= 0.4; gy = 0; h = Math.max(0.6, h * (0.86 + 0.2 * level)); }
+  if (m === 4) { h = 4.8; gx = gy = 0; shake = t % 1.6 < 0.8 ? 0.9 * Math.sin(t * 38) : 0; }
+  if (m === 6) { gx = 1.6 * Math.sin(t * 3.4); gy = 1.4 * level; }
+  if (m === 7) { gx = 0; gy = 1.5 + 0.5 * Math.sin(t * 0.9); dim = 0.3 + 0.12 * beat(t, 7); }
+  for (let row = 0; row < N; row++) for (let col = 0; col < N; col++) {
+    const x = col - mid, y = row - mid, r = Math.hypot(x, y), at = (row * N + col) * 2; out[at] = out[at + 1] = 0;
+    if (r > rimAt) continue;
+    const ex = Math.abs(x - gx - shake) - 5, ey = y - gy + 0.6; let eyes;
+    if (m === 5 || m === 6) eyes = ey > 1.6 ? 0 : edge(0.75 - Math.abs(Math.hypot(ex, ey - 1.6) - 2.9));
+    else if (m === 7) eyes = Math.abs(ex) <= 3 ? edge(0.45 - Math.abs(ey - 0.12 * (9 - ex * ex) + 1)) : 0;
+    else eyes = eye(ex, ey, w, h);
+    let glow = 0.05 * edge(rimAt - r), red = 0; const round = Math.atan2(y, x), rim = edge(1 - Math.abs(r - (mid - 0.6)));
+    if (m === 1) glow = Math.max(glow, rim * (0.25 + 0.75 * level) * (0.6 + 0.4 * Math.sin(round * 6 + t * 5)));
+    if (m === 2) glow = Math.max(glow, rim * (((round - t * 3.2 + 62.831853 * 8) % 6.2831853) / 6.2831853) ** 4);
+    if (m === 3) { eyes = Math.max(eyes, eye(x, y - 8, 1.2 + 3.2 * level, 0.35 + 1.7 * level)); glow = Math.max(glow, rim * 0.5 * level); }
+    if (m === 4) red = Math.max(rim * beat(t, 0.8), edge(0.9 - Math.abs(r - (t * 9) % (mid + 6))) * 0.45 * (r / mid));
+    if (m === 6) { const bar = Math.floor((round + 3.14159265) / 6.2831853 * 28); if (bar % 2 === 0) glow = Math.max(glow, 0.8 * edge(r - (mid - (1 + 4 * level * Math.abs(Math.sin(bar * 2.4 + t * 6)))))); }
+    if (needs > 0 && m !== 4 && m !== 3 && row === N - 5) { const n = Math.min(needs, 5), k = col - ((N >> 1) - (n - 1)); if (k >= 0 && k % 2 === 0 && k / 2 < n) red = m === 7 ? 0.5 : 1; }
+    const light = lim(Math.max(eyes, glow) * dim, 0, 1);
+    if (red > light) out[at + 1] = Math.trunc(Math.min(red, 1) * 127) * 2; else out[at] = Math.trunc(light * 127) * 2;
+  }
+}
+
+const canvas = document.querySelector("canvas"), gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true }), nav = document.querySelector("nav"), asked = new URLSearchParams(location.search);
+if (!gl) document.body.textContent = "This browser cannot draw it: it needs WebGL 2.";
+else {
+  const part = (kind, text) => { const s = gl.createShader(kind); gl.shaderSource(s, text.trim()); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram(); gl.attachShader(prog, part(gl.VERTEX_SHADER, "#version 300 es\nvoid main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1.; gl_Position = vec4(p, 0, 1); }"));
+  gl.attachShader(prog, part(gl.FRAGMENT_SHADER, document.getElementById("look").textContent)); gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog)); gl.useProgram(prog);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  const u = (n) => gl.getUniformLocation(prog, n), dots = new Uint8Array(N * N * 2), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let mood = Number(asked.get("mood") ?? 0), needs = Number(asked.get("needs") ?? 3), x = Number(asked.get("x") ?? -0.42), y = Number(asked.get("y") ?? 0.06), scale = 1, slow = 0, last = 0, drag = null, touched = -9;
+  const draw = (t, w, h, aa) => {
+    const voice = 0.45 + 0.35 * Math.sin(t * 7.3) * Math.sin(t * 2.9 + 1) + 0.2 * Math.sin(t * 17), level = asked.has("level") ? Number(asked.get("level")) : [1, 3, 6].includes(mood) ? lim(voice, 0, 1) : 0;
+    face(mood, t, level, needs, dots); let a = 0, b = 0; for (let i = 0; i < dots.length; i += 2) { a += dots[i]; b += dots[i + 1]; }
+    canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, N, N, 0, gl.RG, gl.UNSIGNED_BYTE, dots);
+    gl.uniform2f(u("size"), w, h); gl.uniform2f(u("turn"), x, y); gl.uniform1f(u("t"), t); gl.uniform1f(u("aa"), aa); gl.uniform1f(u("far"), Number(asked.get("far") ?? 21)); gl.uniform1f(u("glow"), mood === 4 ? beat(t, 0.8) : mood === 7 ? 0 : 0.35);
+    gl.uniform3f(u("lamp"), (a + b * 1.7) / 60000, (a * 0.95 + b * 0.05) / 60000, (a * 0.86 + b * 0.03) / 60000); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+  if (asked.has("still")) { document.body.className = "bare"; draw(Number(asked.get("still")), innerWidth * devicePixelRatio, innerHeight * devicePixelRatio, 3); gl.finish(); document.title = "drawn"; }
+  else {
+    MOODS.forEach((name, i) => { const b = document.createElement("button"); b.type = "button"; b.textContent = name; b.setAttribute("aria-pressed", String(i === mood)); b.onclick = () => { mood = i; needs = i === 0 ? 3 : 0; [...nav.children].forEach((c, k) => c.setAttribute("aria-pressed", String(k === i))); }; nav.append(b); });
+    canvas.onpointerdown = (e) => { drag = [e.clientX, e.clientY, x, y]; canvas.setPointerCapture(e.pointerId); };
+    canvas.onpointermove = (e) => { if (drag) { x = drag[2] - (e.clientX - drag[0]) / 160; y = lim(drag[3] + (e.clientY - drag[1]) / 260, -0.05, 0.9); touched = performance.now() / 1000; } };
+    canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
+    const step = (now) => {
+      const t = now / 1000, took = now - last; last = now;
+      if (!drag && !still && t - touched > 4) x += (-0.35 + 0.3 * Math.sin(t * 0.35) - x) * Math.min(1, took / 1500);
+      slow = slow * 0.9 + took * 0.1; if (slow > 26 && scale > 0.45) { scale *= 0.9; slow = 17; } else if (slow < 17.5 && scale < 1) scale = Math.min(1, scale * 1.004);  // as fine as this computer can draw it smoothly
+      const p = Math.min(devicePixelRatio, 1.5) * scale; draw(t, Math.round(innerWidth * p), Math.round(innerHeight * p), 1); requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+}
+</script>
+</html>

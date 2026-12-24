@@ -18,6 +18,8 @@ export interface MailState {
   /** Only the Mac's own window has it. */
   server?: CloudServer;
   campaigns?: Campaign[]; digest?: Digest; me?: Me; /** rupees, this month */ spent?: number;
+  /** your interviews, in short; one whole comes with the op "prep" */
+  preps?: Interview[]; prep?: Prep;
   made?: string; campaign?: CampaignDetail; letters?: SentLetter[]; sheet?: Sheet; me_read?: MeRead; saved?: string;
 }
 
@@ -32,7 +34,7 @@ export interface Need {
 }
 export interface DayCount { sent: number; first: number; follow: number; alone: number; yours: number; answered: number; interested: number; read: number; important: number }
 export interface Matter { id: string; thread: string; sender: string; summary: string; importance: Importance; deadline: string; at: number }
-export interface Digest { needs: Need[]; n: number; say: string; did: string; next: string; matters: Matter[]; coming: Agreed[]; today: DayCount; yesterday: DayCount }
+export interface Digest { needs: Need[]; n: number; say: string; did: string; next: string; matters: Matter[]; coming: Agreed[]; today: DayCount; yesterday: DayCount; /** which letters are answered, counted (app/mail/learn.py) */ works?: string; week?: string }
 /** A time that is agreed, or one that XENIO asks you about first (app/mail/diary.py). */
 export interface Agreed {
   id: string; prospect: string; who: string; person: string; role: string; what: string; about: string; start: number; minutes: number; whole: boolean; place: string; state: "fixed" | "ask"; link: string; why: string; thread: string;
@@ -48,6 +50,20 @@ export interface MeRead { about: string; sources: { what: string; ok: boolean; s
 export type Kind = "company" | "person" | "title" | "address" | "role" | "site" | "note";
 export interface Sheet { name: string; tab: string; columns: { title: string; kind: Kind | "" }[]; rows: string[][]; left_out: number; examples: number; /** the Google Sheet it was read from, and its tab */ url?: string; gid?: string }
 export interface Upload { name: string; data: string }
+
+/** An interview that XENIO gets you ready for (app/mail/prep.py). */
+export interface Interview {
+  id: string; who: string; role: string; what: string; start: number; title: string; when: string; days: number; over: boolean; can_practise: boolean; /** why there is no page yet */ waits: string;
+  ready: boolean; /** of 10, in the last practice; 0 when there was none */ score: number; /** another number: something in it is new */ changed: number;
+}
+export type Part = "you" | "project" | "role" | "basics" | "problem" | "design" | "situation" | "company" | "ask";
+export type Shape = "whole" | "technical" | "hr" | "short";
+export interface PrepAnswer { q: string; a: string; score: number; tip: string; part: Part; /** it was asked because of what you had said */ more?: boolean; /** how you could have said it */ stronger?: string }
+export interface PrepRound { at: number; score: number; shape: Shape; parts: { part: Part; name: string; score: number }[]; good: string[]; better: string[]; say: string; answers: PrepAnswer[] }
+export interface PrepSheet {
+  company: string; know: string[]; you: { point: string; why: string }[]; questions: { q: string; kind: Part; hint: string }[]; ask: string[]; topics: string[]; dsa: string[]; site: string; at: number;
+}
+export interface Prep extends Omit<Interview, "ready" | "score" | "changed"> { minutes: number; person: string; place: string; prospect: string; sheet: PrepSheet | null; rounds: PrepRound[]; felt: string; plan: { day: string; do: string }[] }
 
 /** Campaigns (app/mail/outreach.py): first letters to a list of companies, their follow-ups and what came back. */
 export type Stance = "yes" | "no" | "later" | "question" | "other" | "";
@@ -81,10 +97,14 @@ export interface Prospect {
   waits_for: string;
   /** the next call or interview with them, or the last one */
   date: Agreed | null;
+  /** the address of your list, when XENIO writes to another one from their website */
+  former?: string;
+  /** "site": their website shows this address, "none": it does not, "away": the website did not answer */
+  proof?: "" | "site" | "you" | "none" | "away" | "bad";
 }
 export interface CampaignDetail { id: string; next_at: number | null; people: Prospect[] }
 export interface SentLetter { id: string; kind: Letter["kind"]; state: LetterState; subject: string; body: string; origin: string; sent: number | null }
 
-export type MailOp = "send" | "change" | "rewrite" | "stop" | "drop" | "write" | "look" | "settings" | "allow" | "seen" | "date_in" | "date_out" | "sample" | "sheet" | "me" | "me_read" | "prospect" | "prospect_letters" | "campaign"
+export type MailOp = "send" | "change" | "rewrite" | "stop" | "drop" | "write" | "look" | "settings" | "allow" | "seen" | "date_in" | "date_out" | "sample" | "sheet" | "me" | "me_read" | "prep" | `prep_${"add" | "again" | "felt" | "call"}` | "prospect" | "prospect_letters" | "prospect_delete" | "campaign"
   | `campaign_${"new" | "change" | "add" | "again" | "try" | "start" | "pause" | "end" | "delete" | "sheet"}`;
 export type MailAct = (op: MailOp, extra?: Record<string, unknown>) => Promise<MailState>;

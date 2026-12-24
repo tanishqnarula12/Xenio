@@ -34,8 +34,20 @@ LINE = re.compile(r"XENIO\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(ssh-ed25519\s+[A-Za-z0-
 _LOGIN = re.compile(r"https://login\.tailscale\.com/[\w./?=&%:-]+")
 
 
+AGAIN = (4, 10, 20)  # seconds before each new try, when the line to the server broke
+_NOT_THERE = re.compile(r"banner exchange|kex_exchange|timed out|refused|no route|unreachable|resolve|closed by UNKNOWN", re.IGNORECASE)  # said before any step began
+
+
 class SetupError(Exception):
     """In words fit to show."""
+
+
+class LineError(SetupError):
+    """The line to the server broke. ``before``: nothing had begun on the server yet."""
+
+    def __init__(self, words: str, before: bool = False):
+        super().__init__(words)
+        self.before = before
 
 
 def bundle(page: Path, app: Path | None = None) -> bytes:
@@ -166,7 +178,22 @@ class Setup:
         self._thread = threading.Thread(target=go, name="xenio-cloud-setup", daemon=True)
         self._thread.start()
 
-    def _ssh(self, command: str, data: bytes | None = None, timeout: float = 60, may_fail: bool = False) -> str:
+    def _ssh(self, command: str, data: bytes | None = None, timeout: float = 60, may_fail: bool = False, again: bool = False) -> str:
+        """``again``: this step may run twice, so it is tried again wherever the line breaks. Any other only when the server was not reached at all."""
+        for wait in (*AGAIN, None):
+            try:
+                return self._ssh_once(command, data, timeout, may_fail)
+            except LineError as exc:
+                if wait is None or not (again or exc.before):
+                    raise
+                said, self.step = self.step, "The internet dropped: XENIO tries again"
+                self.changed()
+                self._sleep(wait)
+                self.step = said
+                self.changed()
+        raise AssertionError
+
+    def _ssh_once(self, command: str, data: bytes | None, timeout: float, may_fail: bool) -> str:
         options = ["-i", str(self._key()), "-o", f"UserKnownHostsFile={self.folder / 'cloud_hosts'}", "-o", f"HostKeyAlias={NAME}", "-o", "StrictHostKeyChecking=yes",
                    "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-F", "/dev/null"]
         if self.address == NAME:
@@ -176,19 +203,21 @@ class Setup:
         except subprocess.TimeoutExpired:
             if may_fail:
                 return ""
-            raise SetupError("the server did not answer in time: try again") from None
+            raise LineError("the server did not answer in time: your internet may be weak. Press it again when it is better") from None
         if done.returncode and not may_fail:
             said = done.stderr.decode("utf-8", "replace").strip().splitlines()
             log.warning("The server said: %s", " | ".join(said[-6:]))
             if "Host key verification failed" in done.stderr.decode("utf-8", "replace"):
                 raise SetupError("the server's key is not the one Azure printed: nothing was sent to it")
+            if done.returncode == 255:  # ssh's own: the line, not the step
+                raise LineError("the line to the server broke: your internet may be weak. Press it again when it is better", before=bool(_NOT_THERE.search(" ".join(said[-6:]))))
             raise SetupError(f"the server refused a step: {(said or ['no reason given'])[-1][:200]}")
         return done.stdout.decode("utf-8", "replace") if not done.returncode else ""
 
     def _send_code(self) -> None:
         app = self._app()
         code = bundle(self.page, self.folder / "android" / "XENIO.apk")
-        self._ssh("sudo rm -rf /opt/xenio-cloud.new && sudo mkdir -p /opt/xenio-cloud.new && sudo tar xz -C /opt/xenio-cloud.new", code, 180 + len(code) // 30_000)  # also over a weak line
+        self._ssh("sudo rm -rf /opt/xenio-cloud.new && sudo mkdir -p /opt/xenio-cloud.new && sudo tar xz -C /opt/xenio-cloud.new", code, 180 + len(code) // 30_000, again=True)  # also over a weak line
         self._ssh("sudo bash /opt/xenio-cloud.new/app/cloud/server/install.sh", timeout=900)
         (self.folder / "cloud_app").write_text(app, encoding="utf-8")
 

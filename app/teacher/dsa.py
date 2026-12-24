@@ -34,6 +34,7 @@ import logging
 import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from app.integrations.nabh import NabhError
@@ -639,6 +640,7 @@ class DsaCoach:
         self._step_lock = threading.Lock()
         self._translating = threading.Lock()  # one solution written in another language at a time
         self._writing_steps: dict[tuple, threading.Event] = {}
+        self.next_interview: Callable[[], dict | None] = lambda: None  # the interview that is next, when they write code there: {who, role, when, stages} (the controller asks the mailroom)
         self._free = free  # () -> an OpenAI-style client for the free OpenRouter models, or None (XENIO's own coach; tests: paid only)
         conn = self.store.connect()
         try:
@@ -737,14 +739,31 @@ class DsaCoach:
             stages[-1]["current"] = True
         return stages
 
+    def focus(self) -> dict | None:
+        """The interview that is next, when its page names stages of this coach."""
+        try:
+            soon = self.next_interview()
+        except Exception:  # noqa: BLE001 - the coach works without the mailroom
+            return None
+        keys = [key for key, _, _ in STAGES if soon and key in soon["stages"]]
+        return {**soon, "stages": keys, "names": [name for key, name, _ in STAGES if key in keys]} if soon and keys else None
+
     def _pick(self, avoid: set[str]) -> tuple[str, str, str, str]:
-        """(stage, idea, level, why): a due review first, else the next idea of the current stage."""
+        """(stage, idea, level, why): a due review first, then what the next interview asks for, else the next idea of the current stage."""
         stages = self.roadmap()
         for stage in stages:
             for idea in stage["ideas"]:
                 if idea["is_due"] and idea["name"] not in avoid:
                     return stage["key"], idea["name"], "Medium", "review"
-        current = next(s for s in stages if s["current"])
+        rank = {"needs_practice": 0, "practising": 1, "not_tried": 2, "demonstrated": 3}
+        here = next(i for i, s in enumerate(stages) if s["current"])
+        if (soon := self.focus()) and not self.store.pref("dsa_stage", ""):  # a stage that you chose yourself comes first
+            # what you have begun already before what is new to you: in the last days it is worth more
+            ideas = [(n > here, rank[i["state"]], at, stage["key"], i) for n, stage in enumerate(stages) if stage["key"] in soon["stages"] for at, i in enumerate(stage["ideas"]) if i["name"] not in avoid]
+            if ideas:
+                _, _, _, key, idea = min(ideas, key=lambda x: x[:3])
+                return key, idea["name"], {"not_tried": "Easy", "needs_practice": "Easy"}.get(idea["state"], "Medium"), "interview"
+        current = stages[here]
         order = sorted(current["ideas"], key=lambda i: {"needs_practice": 0, "not_tried": 1, "practising": 2, "demonstrated": 3}[i["state"]])
         idea = next((i for i in order if i["name"] not in avoid), order[0])
         level = {"not_tried": "Easy", "needs_practice": "Easy", "practising": "Medium", "demonstrated": "Hard"}[idea["state"]]
@@ -1890,8 +1909,10 @@ class DsaCoach:
             turns.append({"who": "you", "text": said, "at": self._now()})
             given = sum(1 for t in turns if t.get("nudge"))
             left = max(0, style["nudges"] - given)
+            soon = self.focus()
+            at_theirs = f"They have a real interview at {_text(soon['who'], 60)}{' for ' + _text(soon['role'], 60) if soon['role'] else ''} soon: ask as somebody who works there would. " if soon else ""
             system = (f"You are {style['persona']} This is a {row['level']} problem ({style['name']}, {minutes} minutes), run as a live coding "
-                      "interview out loud. Reply in ONE or TWO short spoken sentences (no lists, no code, no markdown). NEVER give the solution, "
+                      f"interview out loud. {at_theirs}Reply in ONE or TWO short spoken sentences (no lists, no code, no markdown). NEVER give the solution, "
                       "the key idea, an algorithm name the candidate has not said, or any code, even if asked: answer a request for it with a "
                       "question that helps them think. If what they say is wrong, say so plainly and ask them to check it on an input. "
                       f"Phase now: {self.MOCK_PHASES[phase]} "
@@ -3489,7 +3510,7 @@ class DsaCoach:
         for sheet in sheets:
             for it in sheet["items"]:
                 it["ready"] = f"item:{it['id']}" in ready
-        return {"settings": self.settings(), "streak": self.streak(), "heat": heat, "stages": stages, "today": problem, "recent": recent, "xp": self.xp(), "awards": self.awards(),
+        return {"settings": self.settings(), "focus": self.focus(), "streak": self.streak(), "heat": heat, "stages": stages, "today": problem, "recent": recent, "xp": self.xp(), "awards": self.awards(),
                 "sheets": sheets, "bank": self.bank(),
                 "solved": sum(self._solved_by_day().values()), "due_reviews": sum(i["is_due"] for s in stages for i in s["ideas"]), "due_resolves": len(self.resolves()["due"])}
 

@@ -1,7 +1,7 @@
 // Outreach: you say what you want and give a sheet or a list; XENIO finds where to write, writes each one its own letter, follows up, tells you who
 // answered and has your reply ready. Nothing goes before you pressed Start, and the page says exactly what Start does. The same on the Mac, the phone
 // and XENIO Cloud.
-import { ArrowLeft, Check, ChevronDown, ExternalLink, FileSpreadsheet, FileText, Loader2, Pause, Play, Plus, Send, Sparkles, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ExternalLink, FileSpreadsheet, FileText, Loader2, Pause, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Button, Section, Status, Time, type Tone } from "../components/ui";
 import { count, inGmail, iso, rupees, soon, upload } from "./bits";
@@ -22,7 +22,7 @@ const wait = (s: Pick<MailSettings, "hold_minutes">) => Math.max(10, s.hold_minu
 /** What Start does, in full: pressing it is your yes to all of this. */
 export function promise(c: Campaign, s: Pick<MailSettings, "alone" | "hold_minutes">): string {
   const n = c.numbers;
-  return `XENIO writes to ${n.looking ? "up to " : ""}${n.reach}, at most ${c.per_day} a day${c.weekdays ? " on weekdays" : ""} between ${c.from_time} and ${c.to_time}${c.per_day > WARM_UP ? ", and fewer on the first days" : ""}. `
+  return `XENIO writes to ${n.looking ? "up to " : ""}${n.reach}, at most ${c.per_day} a day${c.weekdays ? " on working days" : ""} between ${c.from_time} and ${c.to_time}${c.per_day > WARM_UP ? ", and fewer on the first days" : ""}. `
     + (n.wait ? "At one company it writes to one person first, and to a colleague only if the first stays quiet. " : "")
     + (c.sheet ? `Companies that are added to “${c.sheet.name}” later get their letters the same way. ` : "")
     + (c.attach ? `${c.attach} goes with each first letter. ` : "")
@@ -55,13 +55,16 @@ function words(p: Prospect): [string, Tone | ""] {
   }
 }
 
+/** Nothing more goes to these: they can be taken out of the list. */
+const can_go = (p: Prospect) => p.state === "bounced" || p.state === "skipped";
+
 const GROUPS = [
   { id: "needs", label: "Needs you", has: (p: Prospect, waits: boolean) => p.state === "needs" || p.state === "asked" || waits || (p.date?.state === "ask" && !p.date.over) },
   { id: "talks", label: "Calls and interviews", has: (p: Prospect) => Boolean(p.date && p.date.what !== "Due" && !p.date.over) },
   { id: "answered", label: "Answered", has: (p: Prospect) => p.state === "answered" },
   { id: "written", label: "Written to", has: (p: Prospect) => p.state === "sent" || p.state === "silent" || p.state === "going" },
   { id: "next", label: "Next", has: (p: Prospect) => p.state === "ready" || p.state === "found" || p.state === "new" },
-  { id: "other", label: "Came back or skipped", has: (p: Prospect) => p.state === "bounced" || p.state === "skipped" },
+  { id: "other", label: "Came back or skipped", has: can_go },
 ] as const;
 
 function Bar({ n }: { n: CampaignNumbers }) {
@@ -140,7 +143,7 @@ function Wishes({ given, mail, act, onSubmit, submit, list, onCancel }: {
             <label><span>From</span><input type="time" value={w.from_time} onChange={(e) => e.target.value && set("from_time", e.target.value)} /></label>
             <label><span>Until</span><input type="time" value={w.to_time} onChange={(e) => e.target.value && set("to_time", e.target.value)} /></label>
           </div>
-          <label className="choice"><input type="checkbox" checked={w.weekdays} onChange={(e) => set("weekdays", e.target.checked)} /> Only on weekdays</label>
+          <label className="choice"><input type="checkbox" checked={w.weekdays} onChange={(e) => set("weekdays", e.target.checked)} /> Only on working days, not on weekends and public holidays</label>
           <label className="choice"><input type="checkbox" checked={w.each_first} onChange={(e) => set("each_first", e.target.checked)} /> Ask me before every single letter</label>
           <label className="choice"><input type="checkbox" checked={w.alone && alone} disabled={!alone} aria-describedby={`${id}-alone`} onChange={(e) => set("alone", e.target.checked)} /> Answer companies by itself when it surely knows the answer</label>
           <p className="meta or-form__hint" id={`${id}-alone`}>{alone ? `From your facts, your resume and your free calendar, with ${wait(mail.settings)} minutes to stop each one. Money, offers, promises and what it does not know always wait for you.` : "Answering by itself is off in Mail settings, for all your mail."}</p>
@@ -173,7 +176,7 @@ function Details({ p, busy, save }: { p: Prospect; busy: boolean; save: (change:
 }
 
 /** One person at one company: the letter while it can still be changed, what came back with your reply ready, and what went out. */
-function Person({ p, letter, mail, run, open: first, act }: { p: Prospect; letter: Letter | undefined; mail: MailState; run: Do; open: boolean; act: MailAct }) {
+function Person({ p, letter, mail, run, open: first, act, onDelete }: { p: Prospect; letter: Letter | undefined; mail: MailState; run: Do; open: boolean; act: MailAct; onDelete: ((p: Prospect) => void) | null }) {
   const [open, setOpen] = useState(first);
   const [subject, setSubject] = useState(p.subject), [body, setBody] = useState(p.body), [address, setAddress] = useState("");
   const [sent, setSent] = useState<SentLetter[] | null>(null);
@@ -202,13 +205,16 @@ function Person({ p, letter, mail, run, open: first, act }: { p: Prospect; lette
   return (
     <li className={`or-one ${open ? "is-open" : ""}`}>
       <button type="button" className="or-one__row" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="or-one__who"><strong>{p.company}</strong><span className="meta">{[p.person, p.role].filter(Boolean).join(", ") || p.address || p.site || p.why}</span></span>
+        <span className="or-one__who"><strong>{p.company}</strong><span className="meta">{(can_go(p) && p.why.charAt(0).toUpperCase() + p.why.slice(1)) || [p.person, p.role].filter(Boolean).join(", ") || p.address || p.site || p.why}</span></span>
         <span className={`or-one__state ${tone ? `or-one__state--${tone}` : ""}`}>{said}{by_itself ? <span>Answers {soon(by_itself)}</span> : reply ? <span className="or-one__state--attention">Reply ready</span> : ahead ? <span>{ahead.what} {ahead.when}</span> : at ? <Time iso={iso(at)} /> : null}</span>
         <ChevronDown size={15} aria-hidden="true" className="ml-gone__open" />
       </button>
+      {onDelete && can_go(p) && <button type="button" className="or-one__delete" aria-label={`Delete ${p.company}`} title="Delete" onClick={() => onDelete(p)}><Trash2 size={16} aria-hidden="true" /></button>}
       {open && (
         <div className="or-one__more">
           {(p.address || p.title) && <p className="meta">{[p.title, p.address].filter(Boolean).join(" · ")}</p>}
+          {p.former && <p className="meta">Your list said {p.former}. XENIO uses this one instead: it is on their website.</p>}
+          {p.proof === "none" && early && <p className="meta">Their website does not show this address, so XENIO writes to them last.</p>}
           {p.answer && <p className="or-one__answer">{p.answer}</p>}
           {p.why && p.state !== "sent" && <p>{p.why.charAt(0).toUpperCase() + p.why.slice(1)}.</p>}
           {todo.length > 0 && <Needs items={todo.map((x) => ({ ...x, letter: "" }))} account={mail.account} act={act} onOpen={() => undefined} />}
@@ -268,6 +274,7 @@ function Follows({ x, busy, run, act, mail }: { x: Followed; busy: string | null
 function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; act: MailAct; back: () => void }) {
   const [detail, setDetail] = useState<CampaignDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [near, setNear] = useState(false); // about one of the companies: said at the list, where you pressed
   const [busy, setBusy] = useState<string | null>(null);
   const [group, setGroup] = useState<string | null>(null);
   const [how, setHow] = useState(c.how);
@@ -276,6 +283,8 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
   const [ending, setEnding] = useState(false);
   const [tried, setTried] = useState(false);
   const [signed, setSigned] = useState("");
+  const [clearing, setClearing] = useState(false);
+  const [deleted, setDeleted] = useState<Prospect[]>([]);
   useEffect(() => { setHow(c.how); }, [c.how]);
   useEffect(() => {
     let on = true;
@@ -284,6 +293,7 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
   }, [c.id, mail.version, act]);
   const run: Do = async (op, extra) => {
     setBusy(op);
+    setNear(op.startsWith("prospect"));
     setError(null);
     try {
       const next = await act(op, { id: c.id, ...extra });
@@ -296,6 +306,11 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
     setError(null);
     try { await act("settings", { name: signed.trim() }); } catch (e) { setError((e as Error).message); } finally { setBusy(null); }
   };
+  const remove = async (who: Prospect[]) => {
+    setClearing(false);
+    if (await run("prospect_delete", { ids: who.map((p) => p.id) })) setDeleted(who);
+  };
+  const undo = async () => { if (await run("prospect_delete", { ids: deleted.map((p) => p.id), back: true })) setDeleted([]); };
   const n = c.numbers, people = detail?.people ?? [], draft = c.state === "draft";
   const letters = new Map(mail.waiting.filter((l) => l.prospect).map((l) => [l.prospect, l]));
   const asked = new Set((mail.digest?.needs ?? []).filter((x) => x.do === "seen").map((x) => x.thread));
@@ -318,7 +333,7 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
       <p className="or-outlook" aria-live="polite">{draft && n.looking > 0 && <Loader2 size={15} className="spin-when-motion" aria-hidden="true" />} {c.outlook}</p>
       {!draft && <Bar n={n} />}
       {c.today && <p className="or-today"><strong>Today</strong> {c.today}</p>}
-      {error && <p className="error-text" role="alert"><Words>{error}</Words></p>}
+      {error && !near && <p className="error-text" role="alert"><Words>{error}</Words></p>}
       {c.sheet && <Follows x={c.sheet} busy={busy} run={run} act={act} mail={mail} />}
       {draft && !mail.settings.name && (
         <div className="or-start">
@@ -351,12 +366,18 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
         )}
         {people.length > 0 && groups.length > 1 && (
           <div className="chips or-chips" role="group" aria-label="Which companies">
-            {groups.map((g) => <button key={g.id} type="button" className={`chip ${shown?.id === g.id ? "chip--on" : ""}`} aria-pressed={shown?.id === g.id} onClick={() => setGroup(g.id)}>{g.label} {g.people.length}</button>)}
+            {groups.map((g) => <button key={g.id} type="button" className={`chip ${shown?.id === g.id ? "chip--on" : ""}`} aria-pressed={shown?.id === g.id} onClick={() => { setGroup(g.id); setClearing(false); }}>{g.label} {g.people.length}</button>)}
             <button type="button" className={`chip ${shown ? "" : "chip--on"}`} aria-pressed={!shown} onClick={() => setGroup("all")}>All {people.length}</button>
           </div>
         )}
+        {error && near && <p className="error-text" role="alert"><Words>{error}</Words></p>}
+        <p className="or-gone" role="status">{deleted.length > 0 && <>{deleted.length === 1 ? `${deleted[0]!.company} is deleted.` : `${deleted.length} companies are deleted.`} <button type="button" className="link-button" disabled={busy !== null} onClick={() => void undo()}>Undo</button></>}</p>
+        {shown?.id === "other" && list.length > 1 && (clearing ? (
+          <div className="or-clear"><p>Delete all {list.length} from this list? Your sheet stays as it is, and XENIO does not take them from it again.</p>
+            <Button variant="danger" disabled={busy !== null} onClick={() => void remove(list)}>Delete {list.length}</Button><Button variant="quiet" onClick={() => setClearing(false)}>Keep them</Button></div>
+        ) : <div className="or-clear"><Button variant="quiet" disabled={busy !== null} onClick={() => setClearing(true)}><Trash2 size={15} aria-hidden="true" /> Delete all {list.length}</Button></div>)}
         {!detail ? !error && <p className="ml-none"><Loader2 size={16} className="spin-when-motion" aria-hidden="true" /> One moment</p>
-          : <ul className="or-people">{list.map((p) => <Person key={p.id} p={p} letter={letters.get(p.id)} mail={mail} run={run} act={act} open={at_once.has(p.id)} />)}</ul>}
+          : <ul className="or-people">{list.map((p) => <Person key={p.id} p={p} letter={letters.get(p.id)} mail={mail} run={run} act={act} open={at_once.has(p.id)} onDelete={busy === null ? (x) => void remove([x]) : null} />)}</ul>}
       </Section>
       {changing ? <Wishes given={c} mail={mail} act={act} list={false} submit="Keep it" onCancel={() => setChanging(false)} onSubmit={async (w) => { const next = await act("campaign_change", { id: c.id, ...w }); if (next.campaign) setDetail(next.campaign); setChanging(false); }} />
         : ending ? (
@@ -413,7 +434,14 @@ export function Outreach({ mail, act, open, onOpen }: { mail: MailState; act: Ma
           {(c.state === "running" || c.state === "paused") && <Bar n={c.numbers} />}
         </button></li>
       ))}</ul>
-      <p className="meta or-ask">Ask XENIO any time, typed or spoken: “Who replied?”, “When is my interview?”, “How many mails did you send today?”, “What needs my attention?”</p>
+      {mail.digest?.works && (
+        <section className="or-works" aria-labelledby="or-works">
+          <h3 id="or-works">What works</h3>
+          <p>{mail.digest.works}</p>
+          <p className="meta">XENIO counts which letters are answered and writes more of those. Every Sunday you get the week in a few lines.</p>
+        </section>
+      )}
+      <p className="meta or-ask">Ask XENIO any time, typed or spoken: “Who replied?”, “When is my interview?”, “How many mails did you send today?”, “What works best in my outreach?”, “What needs my attention?”</p>
     </div>
   );
 }

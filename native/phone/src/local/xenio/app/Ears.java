@@ -20,7 +20,7 @@ final class Ears {
         void done(File sound);
     }
 
-    private static final int STEP = 80, LONGEST = 60_000;
+    private static final int STEP = 80, LONGEST = 300_000;
     static final int NOBODY = 9000;
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -40,10 +40,8 @@ final class Ears {
         return hold;
     }
 
-    boolean listen(Heard to) { return listen(NOBODY, to); }
-
-    /** False when the microphone cannot be had. ``nobody``: milliseconds without a word after which it gives up. Music waits meanwhile: a singer's words are not yours. */
-    boolean listen(int nobody, Heard to) {
+    /** False when the microphone cannot be had. ``nobody``: milliseconds without a word after which it gives up. ``calm``: you think about this answer, so it waits longer when you pause. Music waits meanwhile: a singer's words are not yours. */
+    boolean listen(int nobody, boolean calm, Heard to) {
         stop();
         file = new File(app.getCacheDir(), "heard.m4a");
         hold = quiet(app);
@@ -64,7 +62,7 @@ final class Ears {
             return false;
         }
         this.to = to;
-        hush.begin();
+        hush.begin(calm ? Words.Hush.CALM : 0);
         long from = SystemClock.elapsedRealtime();
         main.postDelayed(new Runnable() {
             @Override public void run() {

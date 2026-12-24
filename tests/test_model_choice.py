@@ -60,7 +60,8 @@ def test_a_model_refused_for_good_is_noticed_once_and_a_passing_hiccup_is_not(tm
                 "The paid version is available now - use this slug instead: particle-ai/particle-1'}}\n")
     assert c.refused_since_last_look(current) == "OpenRouter says it is no longer free"
     assert c.refused_since_last_look(current) == ""  # only once
-    assert c.next_after(current) == "custom:nabh:deepseek-v4-pro"  # what does not expire, first
+    assert c.next_after(current) == "custom:nabh:deepseek-v4-1-flash"  # what does not expire, the cheapest good one first
+    assert c.next_after("custom:nabh:deepseek-v4-1-flash") == "custom:nabh:deepseek-v4-pro"
 
 
 def test_ids_name_their_provider():

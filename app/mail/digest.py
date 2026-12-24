@@ -22,13 +22,13 @@ _NUMBER = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
 def digest(room, campaigns: list[dict]) -> dict:
     """``campaigns``: Outreach.state(). In "needs" the ``do`` of an item is what one press does about it; "letter" and "campaign" open it."""
     if not room.store.settings()["on"]:
-        return {"needs": [], "n": 0, "say": "", "did": "", "next": "", "matters": [], "coming": [], "today": counted(room, 0), "yesterday": counted(room, 1)}
-    found, now, going = needs(room, campaigns), room.now(), room.outreach.going()
+        return {"needs": [], "n": 0, "say": "", "did": "", "next": "", "matters": [], "coming": [], "today": counted(room, 0), "yesterday": counted(room, 1), "works": "", "week": ""}
+    found, now, next_ = needs(room, campaigns), room.now(), _next(**room.outreach.going()) or room.outreach.rests()
     recap, also = room.outreach.recap(room.outreach.midnight(1 if now.hour < 12 else 0)), matters(room, {x["mail"] for x in found})
     did = f"{'Since yesterday' if now.hour < 12 else 'Today'}: {recap}" if recap else ""
     important = "Also important: " + " ".join(f"{m['sender']}: {say.full(clip(m['summary'], 120))}" for m in also[:2]) if also else ""
-    return {"needs": found[:LISTED], "n": len(found), "did": did, "next": _next(**going), "matters": also, "coming": room.diary.coming(), "today": counted(room, 0), "yesterday": counted(room, 1),
-            "say": " ".join(x for x in (said(found) or "Nothing in your mail needs you.", important, did, _next(**going)) if x)}
+    return {"needs": found[:LISTED], "n": len(found), "did": did, "next": next_, "matters": also, "coming": room.diary.coming(), "today": counted(room, 0), "yesterday": counted(room, 1), "works": room.outreach.learned()["say"], "week": room.outreach.week(),
+            "say": " ".join(x for x in (said(found) or "Nothing in your mail needs you.", important, did, next_) if x)}
 
 
 def said(found: list[dict], told: int = TOLD) -> str:

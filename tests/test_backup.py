@@ -61,6 +61,8 @@ class FakeDrive:
         self.n = 0
         self.calls = []
         self.fail: int | None = None
+        self.drops: list[str] = []  # for the next pieces: "lost" (never arrived), "half" (cut off), "deaf" (arrived, no answer)
+        self.spans: list[str] = []
 
     def __call__(self, req, timeout=0):
         url, method = req.full_url, req.get_method()
@@ -85,12 +87,24 @@ class FakeDrive:
         if method == "POST" and url.startswith(B.UPLOAD):
             meta = json.loads(req.data)
             assert meta["parents"] and meta["appProperties"] == {"xenio": "backup"}
-            self.pending = meta
+            self.pending, self.arrived = meta, b""
             return FakeResp(b"", {"Location": "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=abc"})
         if method == "PUT":
+            span = req.headers["Content-range"]
+            self.spans.append(span)
+            total = int(span.rsplit("/", 1)[1])
+            how = self.drops.pop(0) if self.drops else ""
+            if "*" not in span:
+                first, last = (int(x) for x in span[6:].split("/")[0].split("-"))
+                assert first == len(self.arrived) and last - first + 1 == len(req.data) and (last + 1 == total or len(req.data) % (256 * 1024) == 0)
+                self.arrived += b"" if how == "lost" else req.data[:len(req.data) // 2] if how == "half" else req.data
+            if how:
+                raise TimeoutError("The write operation timed out")
+            if len(self.arrived) < total:
+                raise urllib.error.HTTPError(url, 308, "Resume Incomplete", {"Range": f"bytes=0-{len(self.arrived) - 1}"} if self.arrived else {}, io.BytesIO(b""))  # pyrefly: ignore
             self.n += 1
             fid = f"file{self.n}"
-            self.files[fid] = {"name": self.pending["name"], "size": str(len(req.data)), "blob": req.data,
+            self.files[fid] = {"name": self.pending["name"], "size": str(total), "blob": self.arrived,
                                "createdTime": f"2026-12-{self.n:02d}T00:00:00Z"}
             return FakeResp(json.dumps({"id": fid}).encode())
         if method == "DELETE":
@@ -189,6 +203,61 @@ def test_a_backup_goes_sealed_into_xenios_own_folder(data, drive):
     assert PASS not in json.dumps(out)
     s.run()
     assert sum(1 for f in drive.files.values() if f.get("folder")) == 1  # the folder is made once
+
+
+@pytest.mark.parametrize("drops", [[], ["lost"], ["", "half", "lost", "lost"], ["", "", "", "deaf"], ["lost", "lost", "lost", "lost", "", "", "half"]])
+def test_a_dropped_connection_goes_on_where_it_stopped(drive, monkeypatch, drops):
+    waited: list[float] = []
+    monkeypatch.setattr(B, "SLEEP", waited.append)
+    monkeypatch.setattr(B, "PIECE", 256 * 1024)
+    blob = bytes(range(256)) * 4 * 900  # 3.5 pieces
+    drive.drops = list(drops)
+    made = B.Drive(FakeAuth()).upload("folder1", "x.xenio", blob)
+    assert drive.files[made["id"]]["blob"] == blob and len([f for f in drive.files.values() if "blob" in f]) == 1
+    assert len(waited) == len([d for d in drops if d])
+
+
+def test_a_connection_that_stays_away_ends_with_words(drive, monkeypatch):
+    waited: list[float] = []
+    monkeypatch.setattr(B, "SLEEP", waited.append)
+    drive.drops = ["lost"] * 50
+    with pytest.raises(B.BackupError, match="could not reach Google Drive"):
+        B.Drive(FakeAuth()).upload("folder1", "x.xenio", b"x" * 100)
+    assert waited == list(B.WAITS)
+
+
+def test_the_real_urllib_lets_go_on_through(monkeypatch):
+    """308 is also a redirect to urllib: over a real connection the upload must still see it."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    got = []
+
+    class Google(BaseHTTPRequestHandler):
+        def do_PUT(self):
+            got.append(self.rfile.read(int(self.headers["Content-Length"])))
+            whole = sum(map(len, got))
+            done = whole == int(self.headers["Content-Range"].rsplit("/", 1)[1])
+            self.send_response(200 if done else 308)
+            if not done:
+                self.send_header("Range", f"bytes=0-{whole - 1}")
+            body = b'{"id": "f1"}' if done else b""
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Google)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(B, "PIECE", 256 * 1024)
+    try:
+        assert B.Drive(FakeAuth())._send(f"http://127.0.0.1:{server.server_port}/up?upload_id=a", b"y" * 600_000) == {"id": "f1"}
+        assert [len(g) for g in got] == [262144, 262144, 75712]
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_only_the_newest_14_are_kept(data, drive):

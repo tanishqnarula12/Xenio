@@ -55,7 +55,7 @@ public final class CallActivity extends Activity {
     private CallOrb orb;
     private TextView state, words;
     private LinearLayout keys;
-    private boolean picked, over, leaves, named;
+    private boolean picked, over, leaves, named, calm;
     private long born;
     private JSONObject ask;
     private Sound voice;
@@ -215,7 +215,7 @@ public final class CallActivity extends Activity {
 
     private void answer() {
         if (picked) return;
-        if (note.optInt("n") != 0 && (note.optString("tag").equals("roundup") || note.optString("tag").equals("mail-waits"))) { round(note.optInt("n")); return; }
+        if (note.optInt("n") != 0 && Missed.round(note.optString("tag"))) { round(note.optInt("n")); return; }
         picked = true;
         Calls.quiet(this);
         setVolumeControlStream(Sound.how(getSystemService(AudioManager.class), true).getVolumeControlStream());  // the keys at the side change what you hear
@@ -246,6 +246,7 @@ public final class CallActivity extends Activity {
     private void hear(JSONObject said, boolean bye) {
         ask = said.optJSONObject("ask");
         leaves = bye;
+        calm = said.optBoolean("long");
         missed = 0;
         speak(said.optString("text"));
     }
@@ -316,7 +317,7 @@ public final class CallActivity extends Activity {
             @Override public void level(float how) { if (mine == turn) orb.level(how); }
             @Override public void done(File sound) { if (mine != turn || over) return; orb.level(0); if (sound != null) think(sound); else if (first) finish(); else quiet(); }  // another word that sounds like the name: gone again
         };
-        boolean on = EarService.take(6_000, to) || ears.listen(first ? 6_000 : Ears.NOBODY, to);
+        boolean on = EarService.take(6_000, calm, to) || ears.listen(first ? 6_000 : calm ? 20_000 : Ears.NOBODY, calm, to);
         if (!on) { waits("The microphone is busy"); return; }
         state.setText("Listening");
         orb.state(Shape.LISTENING);

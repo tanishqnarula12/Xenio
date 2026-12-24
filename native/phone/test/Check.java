@@ -22,11 +22,13 @@ final class Check {
                 case "aloud": out = Words.aloud(text(a[1]), text(a[2]), text(a[3])); break;
                 case "pieces": out = String.join("|", Words.pieces(text(a[1]))); break;
                 case "together": out = Words.together(java.util.Arrays.asList(text(a[1]).split("\\|"))); break;
+                case "secret": out = "" + Words.secret(text(a[1])); break;
+                case "chat": out = Words.chat(text(a[1])); break;
                 case "hindi": out = "" + Words.hindi(text(a[1])); break;
                 case "home": out = "" + Words.home(text(a[1]), text(a[2])); break;
                 case "hush": {  // how loud it was, every 80 ms: when it is over, and whether anybody spoke
                     Words.Hush h = new Words.Hush();
-                    h.begin();
+                    h.begin(a.length > 2 ? Words.Hush.CALM : 0);
                     out = "never " + false;
                     String[] all = text(a[1]).split(",");
                     for (int i = 0; i < all.length; i++) if (h.over(Integer.parseInt(all[i]), (i + 1) * 80L)) { out = "" + (i + 1) * 80; break; }

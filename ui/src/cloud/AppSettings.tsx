@@ -1,10 +1,12 @@
 // The app's own settings: how XENIO tells you things on this phone, and what Android still has to allow.
-import { AudioLines, BatteryCharging, BellRing, Building2, Flame, Ear, Headphones, Layers, LayoutDashboard, LockOpen, Maximize, Mic, Moon, PhoneCall, PhoneIncoming, Smartphone, Timer, Volume1, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BatteryCharging, BellRing, Building2, Flame, Ear, Headphones, Layers, LayoutDashboard, LockOpen, Maximize, Mic, Moon, PhoneCall, PhoneIncoming, Smartphone, Sunset, Timer, Volume1, Volume2, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { feel } from "../phone/door";
 import { app, useAppInfo, type AppInfo, type Every } from "./app";
 import { ask } from "./link";
+import { OtherApps } from "./Messages";
 
+interface Evening { on: boolean; at: string }
 interface Phones { apps: { id: string; name: string }[]; others: number; alone: boolean }
 
 function Switch({ name, icon: Icon, label, what, info, off = false }: { name: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked"; icon: LucideIcon; label: string; what: string; info: AppInfo; off?: boolean }) {
@@ -27,6 +29,26 @@ function Everywhere({ info }: { info: AppInfo }) {
         <span className="meta">In other apps, with the screen off and while locked. Say the name, wait a moment, then talk. Android shows a note and the microphone's dot all the time, and “Always” costs battery</span>
         <span className="ca-pick">{EVERY.map(([how, label]) => <label key={how}><input type="radio" name="every" value={how} checked={info.every === how} onChange={() => { feel(5); app.every(how); }} /><span>{label}</span></label>)}</span>
       </fieldset></li>
+  );
+}
+
+/** Once a day XENIO calls about the day (app/cloud/evening.py). */
+function EveningCall({ off }: { off: boolean }) {
+  const [now, setNow] = useState<Evening | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { ask<Evening>("/api/evening", {}).then(setNow, () => undefined); }, []);
+  if (!now?.at) return null;
+  const change = async (to: Partial<Evening>) => {
+    const before = now;
+    setError(null);
+    setNow({ ...now, ...to });
+    try { setNow(await ask<Evening>("/api/evening", to)); } catch (e) { setNow(before); setError((e as Error).message); }
+  };
+  return (
+    <li className={`ca-evening ${off ? "is-off" : ""}`}><label className="ca-row"><Sunset size={18} aria-hidden="true" /><span><strong>Evening call</strong><span className="meta">What got done, what is first tomorrow, what still needs you. I can wake you, too</span></span>
+      <input type="checkbox" role="switch" checked={now.on} disabled={off} onChange={(e) => { feel(5); void change({ on: e.target.checked }); }} /></label>
+      {now.on && !off && <label className="ca-when"><span>Comes at</span><input type="time" min="17:00" max="23:30" value={now.at} onChange={(e) => { if (e.target.value) void change({ at: e.target.value }); }} /></label>}
+      {error && <p className="error-text" role="alert">{error}</p>}</li>
   );
 }
 
@@ -69,11 +91,13 @@ export function AppSettings() {
           <Switch name="earphones" icon={Headphones} label="Only with earphones in" what="So that nobody else hears it" info={info} off={!info.loud} />
           <Switch name="night" icon={Moon} label="Quiet at night" what="From 11 pm to 7 am only your reminders speak" info={info} off={!info.loud} />
           <Switch name="calls" icon={PhoneIncoming} label="Call me" what="Before your reminders and your calendar, for urgent mail, and when a company is interested" info={info} />
+          <EveningCall off={!info.calls} />
           {info.unlocked !== undefined && <Switch name="unlocked" icon={LockOpen} label="Talk without unlocking" what="Pick up and talk, as in any call. Whoever holds your phone then can talk to me too, and say yes for you" info={info} off={!info.calls} />}
           {info.wakes && <Switch name="wake" icon={Ear} label="Hey XENIO" what="Say it while this app is open, and I listen. Your phone knows the name by itself: nothing leaves it before that" info={info} />}
           {info.wakes && info.every !== undefined && <Everywhere info={info} />}
         </ul>
       </section>
+      <OtherApps />
       <section aria-labelledby="ca-try"><h2 className="ca-h" id="ca-try">Try it</h2>
         <div className="ca-try"><button type="button" className="btn btn--secondary" disabled={trying !== null} onClick={() => test("note")}><BellRing size={16} aria-hidden="true" /> A notification</button>
           <button type="button" className="btn btn--secondary" disabled={trying !== null} onClick={() => test("call")}><PhoneCall size={16} aria-hidden="true" /> A call</button></div>

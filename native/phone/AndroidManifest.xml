@@ -40,6 +40,10 @@
         <service android:name=".TalkTile" android:exported="true" android:label="Talk to XENIO" android:icon="@drawable/x" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
+        <!-- the other apps' notifications: only when you switch it on in Android's settings -->
+        <service android:name=".Others" android:exported="true" android:label="XENIO Mobile" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
         <service android:name=".EarService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".EarService$Again" android:exported="false">
             <intent-filter>

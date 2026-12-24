@@ -4,8 +4,8 @@ It finds each company's own published address, writes each letter for that compa
 you the first ones. Nothing goes before you press Start; that is your yes to the whole campaign. Then letters go one at a time in working hours,
 a few more each day, and to one person in a company at a time. Who does not answer is followed up; who answers is never followed up again: you
 are told, and XENIO answers what it surely can by itself (``why_not_alone``), with ten minutes for you to stop it. Everything else waits in the queue for
-your yes. "Write again in March" is done in March. A company that says no, or whose address is wrong, is not written to again. Each
-evening you get a few lines about the day.
+your yes. Public holidays are left out (holidays.py), and what companies answer decides how and to whom it writes next (learn.py). "Write again in March" is done in March. A company that says no, or whose address is wrong, is not written to again. Each
+evening you get a few lines about the day, and on Sunday about the week.
 
 The limits are in this file and in the mailroom, in code, not in anything a model says: they protect your own address (a mailbox that sends
 too much, too fast or to wrong addresses gets blocked) and the people you write to."""
@@ -22,8 +22,10 @@ import threading
 from collections.abc import Callable
 from datetime import date, datetime, time as clock_time, timedelta
 
+from app.foundry.webtools import WebError
 from app.integrations.base import IntegrationError, clip
-from app.mail import digest, freetime, link, lookup, me, reader, rules, say, sheet
+from app.mail import digest, freetime, learn, link, lookup, me, reader, rules, say, sheet
+from app.mail.holidays import Holidays
 from app.mail.meter import OverBudget
 from app.mail.rules import MailError
 from app.mail.store import CAMPAIGN
@@ -51,6 +53,9 @@ ANSWERS = 0.2  # how many write back, at most, for the estimate
 WROTE_BEFORE = "you have written to this address before, so a first letter may be wrong"
 ASK = 2  # in ``anyway``: written to although a colleague was, and only with your yes
 NO_NAME = "say what name goes under your letters first: on the campaign's page, or in Mail settings"
+UNPROVEN = 2  # so many addresses that their websites do not show came back: the others of that kind are not worth the risk
+NO_PROOF = ("none", "away")  # what ``proof`` says when no website shows the address; "site": it does, "you": you gave it yourself, "bad": left out, "": not looked at yet
+NO_ONE = "this address does not exist (any more)"
 TO_DO = ("new", "found", "ready", "asked", "going")
 DEFAULTS = {"goal": "", "about": "", "how": "", "per_day": 15, "follow": 2, "weekdays": 1, "from_time": "09:30", "to_time": "17:30", "each_first": 0, "attach": "", "alone": 1}
 _DUE = "state='sent' AND (step<=? OR stance='later')"  # one more letter comes: a follow-up, or the one that they asked for
@@ -77,6 +82,8 @@ class Outreach:
         self._guessed: set[str] = set()
         self._next = 0.0
         self._no_model = 0.0  # no model answered: nothing is written until then
+        self.holidays = Holidays(self.store, self.room.now)
+        self._learned: tuple[str, int, list[dict], list[dict]] = ("", 0, [], [])
         self.idle: Callable[[], bool] = lambda: False  # true where the post is not (moved to the other side)
         self.open_sheet: Callable[..., dict] = lambda *a: link.read(getattr(room.gmail, "client", None), *a)
 
@@ -90,8 +97,9 @@ class Outreach:
         return [c for c in rows if not states or c["state"] in states]
 
     def _prospects(self, campaign_id: str, *states: str, limit: int = 1000) -> list[dict]:
+        """Those in the list: whom you deleted is still known (``gone``), so that no sheet brings them back."""
         marks = ",".join("?" * len(states))
-        return self.store._all(f"SELECT * FROM prospects WHERE campaign=?{f' AND state IN ({marks})' if states else ''} ORDER BY n LIMIT ?", campaign_id, *states, limit)
+        return self.store._all(f"SELECT * FROM prospects WHERE campaign=? AND gone=0{f' AND state IN ({marks})' if states else ''} ORDER BY n LIMIT ?", campaign_id, *states, limit)
 
     def _need(self, campaign_id: object) -> dict:
         found = self.store.one("campaigns", str(campaign_id or ""))
@@ -115,7 +123,11 @@ class Outreach:
         return min(int(c["per_day"]), WARM_UP + WARMER * days)
 
     def _is_open(self, c: dict, now: datetime) -> bool:
-        return clock_time.fromisoformat(c["from_time"]) <= now.time() < clock_time.fromisoformat(c["to_time"]) and not (c["weekdays"] and now.weekday() >= 5)
+        return clock_time.fromisoformat(c["from_time"]) <= now.time() < clock_time.fromisoformat(c["to_time"]) and not self._closed(c, now.date())
+
+    def _closed(self, c: dict, day: date) -> bool:
+        """A weekend or a public holiday, for a campaign that only writes on working days."""
+        return bool(c["weekdays"]) and (day.weekday() >= 5 or bool(self.holidays.name(day)))
 
     @staticmethod
     def _pause_between(c: dict, letters: int) -> float:
@@ -166,6 +178,7 @@ class Outreach:
             return
         self.sign_again()
         self._come_back()
+        self._week()
         if not self.store._all("SELECT 1 FROM campaigns WHERE state IN ('draft','running') LIMIT 1"):
             return
         try:
@@ -185,6 +198,7 @@ class Outreach:
 
     def _work(self) -> None:
         try:
+            self.holidays.look()
             for _ in range(500):
                 if self.idle() or not self.store.settings()["on"] or not self._one_job():
                     return
@@ -200,6 +214,14 @@ class Outreach:
                 self._look_in(c)
                 return True
         can_write = now >= self._no_model
+        for c in self._campaigns("running", "draft"):
+            unsure = next((p for p in self._prospects(c["id"], "ready", "found") if not p["proof"]), None)
+            if unsure:
+                self._prove(c, unsure)
+                return True
+            if c["state"] == "running" and (back := self._came_back(c)):
+                self._second_try(c, back[0])
+                return True
         for c in reversed(self._campaigns("running", "draft")):
             running = c["state"] == "running"
             if running and can_write:
@@ -209,7 +231,7 @@ class Outreach:
                     return True
             ahead, waits = max(SAMPLES, self._allowed(c)) if running else SAMPLES, self._in_line(c["id"])
             written = sum(p["id"] not in waits for p in self._prospects(c["id"], "ready", "asked"))
-            found = next((p for p in self._prospects(c["id"], "found") if p["id"] not in waits), None)
+            found = min((p for p in self._prospects(c["id"], "found") if p["id"] not in waits), key=self._rank(), default=None)
             if can_write and written < ahead and found:
                 self._write_first(c, found)
                 return True
@@ -309,14 +331,14 @@ class Outreach:
                     self.store.change("prospects", x["id"], "new", site=sites[x["company"]], sure=0)
             p = self.store.one("prospects", p["id"]) or p
         address = p["address"]
-        if address and (why := self._stop_for(address, p)):
+        if address and address not in self._wrong() and (why := self._stop_for(address, p)):
             self.store.change("prospects", p["id"], "new", state="needs", why=why)
             return
         domain = address.partition("@")[2]
         site, sure = (p["site"], bool(p["sure"])) if p["site"] else (domain, True) if domain and domain not in lookup.FREE else ("", False)
         posting = sheet.posting(p["note"])
         if address and not site and not posting and p["company"] in (p["person"], address):  # someone, but no company: there is nothing to look up
-            self.store.change("prospects", p["id"], "new", state="found", why="", tries=0, next_at=None)
+            self.store.change("prospects", p["id"], "new", state="found", why="", tries=0, next_at=None, proof="you")
             return
         try:
             self._tools = self._tools or self._web()
@@ -331,7 +353,69 @@ class Outreach:
                 got = {"site": "", "address": "", "facts": "", "why": f"XENIO could not look it up ({clip(exc, 80)})"}
         address = address or got["address"]
         why = got["why"] if not address else "" if p["address"] else self._stop_for(address, p)
-        self.store.change("prospects", p["id"], "new", state="found" if address and not why else "needs", address=address, site=got["site"] or p["site"], facts=got["facts"], why=why, tries=0, next_at=None)
+        change = {"state": "found" if address and not why else "needs", "address": address, "site": got["site"] or p["site"], "facts": got["facts"], "why": why, "tries": 0, "next_at": None}
+        self.store.change("prospects", p["id"], "new", **change, **({"proof": "site"} if address and not p["address"] else {}))
+        if p["address"] and not why:
+            self._prove(c, {**p, **change}, got.get("pages") or [])
+
+    # ---- is the address right? ----
+
+    def _wrong(self) -> set[str]:
+        """Addresses that sent a letter back, in any campaign."""
+        return {*self.store.get("wrong", []), *(r["address"] for r in self.store._all("SELECT address FROM prospects WHERE state='bounced' AND why=?", NO_ONE))}
+
+    def _site(self, p: dict) -> str:
+        domain = p["address"].partition("@")[2]
+        return p["site"] or (domain if domain not in lookup.FREE else "")
+
+    def _their_pages(self, p: dict) -> list[str] | None:
+        """What the company's website shows. None when it did not answer."""
+        try:
+            self._tools = self._tools or self._web()
+            return lookup.pages(self._tools, self._site(p), f"{p['id']}-address")
+        except WebError:
+            return None
+
+    def _prove(self, c: dict, p: dict, pages: list[str] | None = None) -> None:
+        """Whether the address from your list can be right. A wrong one is replaced by what the company's website shows, else the company is left out. Nobody can ask
+        a mailbox whether it is there, so an address that is only not on the website stays, and is written to last."""
+        address, domain = p["address"], p["address"].partition("@")[2]
+        if p["anyway"] or (domain in lookup.FREE and address not in self._wrong()):
+            self.store.change("prospects", p["id"], p["state"], proof="you")
+            return
+        if pages is None and self._site(p):
+            pages = self._their_pages(p)
+        wrong = self._wrong()
+        dead = "a letter to it came back before" if address in wrong else f"{domain} does not take email" if getattr(self._tools, "takes_mail", lambda _d: None)(domain) is False else ""
+        if not dead and address in lookup.shown(pages or []):
+            self.store.change("prospects", p["id"], p["state"], proof="site")
+            return
+        job = bool(p["role"]) or lookup.wants_a_job(c["goal"])
+        other = lookup.instead(pages or [], self._site(p), job, {address, *wrong})
+        if other and (dead or lookup.is_shared(address) and (lookup.for_jobs(other) or not job)):
+            if not self._stop_for(other, p):
+                self.store.change("prospects", p["id"], p["state"], address=other, former=address, proof="site")
+                return
+        if dead:
+            self.store.change("prospects", p["id"], p["state"], state="skipped", proof="bad", why=f"the address {address} is wrong: {dead}", body="", next_at=None)
+        else:
+            self.store.change("prospects", p["id"], p["state"], proof="none" if pages else "away")
+
+    def _came_back(self, c: dict) -> list[dict]:
+        """Whose first letter came back this week, and for whom no other address was looked for yet."""
+        return self.store._all("SELECT * FROM prospects WHERE campaign=? AND state='bounced' AND step=1 AND gone=0 AND former='' AND proof!='bad' AND why=? AND changed>? LIMIT 1", c["id"], NO_ONE, self.clock() - 7 * 86400)
+
+    def _second_try(self, c: dict, p: dict) -> None:
+        """The first letter came back, so nobody has read it: it goes once more to another address on their website, when there is one."""
+        pages = (self._their_pages(p) if self._site(p) else None) or []
+        other = lookup.instead(pages, self._site(p), bool(p["role"]) or lookup.wants_a_job(c["goal"]), {p["address"], *self._wrong()})
+        if not other or self._stop_for(other, p):
+            self.store.change("prospects", p["id"], "bounced", proof="bad")
+            return
+        letter = self.store.letter(p["letter"] or "") or {}
+        self.store.put("wrong", list(dict.fromkeys([*self.store.get("wrong", []), p["address"]]))[-500:])
+        self.store.change("prospects", p["id"], "bounced", state="ready" if letter.get("body") else "found", address=other, former=p["address"], proof="site", subject=letter.get("subject") or "", body=letter.get("body") or "",
+                          step=0, thread="", letter="", why="", tries=0, sent=None, next_at=None)
 
     def _stop_for(self, address: str, p: dict) -> str:
         """A reason to ask you before writing there, or ""."""
@@ -343,7 +427,7 @@ class Outreach:
         before = self.store._all("SELECT c.name FROM prospects p JOIN campaigns c ON c.id=p.campaign WHERE p.address=? AND p.campaign!=? AND p.sent>? LIMIT 1", address, campaign_id, self.clock() - AGAIN_AFTER)
         if before:
             return f"you wrote to them for “{before[0]['name']}” not long ago"
-        if self.store._all("SELECT 1 FROM prospects WHERE address=? AND campaign=? AND id!=? AND state NOT IN ('new','needs','skipped') LIMIT 1", address, campaign_id, p["id"]):
+        if self.store._all("SELECT 1 FROM prospects WHERE address=? AND campaign=? AND id!=? AND gone=0 AND state NOT IN ('new','needs','skipped') LIMIT 1", address, campaign_id, p["id"]):
             return "another company of this list has the same address"
         try:
             return WROTE_BEFORE if self.room.gmail.ids(f"in:sent to:{address}", 1) else ""
@@ -397,10 +481,11 @@ class Outreach:
 
     def _write_first(self, c: dict, p: dict) -> None:
         c, settings = {**c, "about": self._about(c)}, self.store.settings()
-        made = self._write(c, p, True, lambda problem: reader.first_letter(self.room.model(c["id"]), c, p, settings, problem))
+        way = learn.choose(self._letters()[0], self._dice)
+        made = self._write(c, p, True, lambda problem: reader.first_letter(self.room.model(c["id"]), c, p, settings, problem, learn.way(way)))
         if made and settings["name"] == self.store.settings()["name"]:  # you may have said meanwhile what your name is
             body = reader.with_links(made["body"], me.signature(self.me()["links"]))
-            self.store.change("prospects", p["id"], "found", state="ready", subject=made["subject"], body=body, why="", tries=0, next_at=None, own=0)
+            self.store.change("prospects", p["id"], "found", state="ready", subject=made["subject"], body=body, why="", tries=0, next_at=None, own=0, way=way)
 
     def _write_next(self, c: dict, p: dict) -> None:
         c, back = {**c, "about": self._about(c)}, p["stance"] == "later"
@@ -431,7 +516,7 @@ class Outreach:
             due = self.store._all(f"SELECT * FROM prospects WHERE campaign=? AND {_DUE} AND body!='' AND next_at<=? ORDER BY next_at LIMIT 5", c["id"], c["follow"], now)
             follow = next((p for p in due if self._still_quiet(p)), None)
             waits = {} if follow else self._in_line(c["id"])
-            p = follow or next((p for p in [p for p in self._prospects(c["id"], "ready") if p["id"] not in waits][:5] if self._still_new(p)), None)
+            p = follow or next((p for p in sorted((p for p in self._prospects(c["id"], "ready") if p["id"] not in waits and p["proof"]), key=self._rank())[:5] if self._still_new(p)), None)
             if p is None:
                 continue
             self._send(c, p)
@@ -457,7 +542,7 @@ class Outreach:
             self.store.change("prospects", p["id"], next_at=self.clock() + 3600)
             return False
         if any(m["mine"] and m["id"] not in ours and (not back or m["at"] > self.clock() - 7 * 86400) for m in talk):
-            self.store.change("prospects", p["id"], state="answered", stance="other", answer="You wrote to them yourself.", answered=self.clock(), body="", next_at=None)
+            self.store.change("prospects", p["id"], state="answered", stance="other", answer=learn.YOURSELF, answered=self.clock(), body="", next_at=None)
             return False
         p["message_id"] = talk[-1]["message_id"] if talk else ""
         return True
@@ -529,7 +614,7 @@ class Outreach:
             for p in self.store._all("SELECT * FROM prospects WHERE campaign=? AND state='sent' AND step>? AND stance!='later' AND next_at<=? LIMIT 5", c["id"], c["follow"], now):
                 if self._still_quiet(p):
                     self.store.change("prospects", p["id"], state="silent")
-            if not self._prospects(c["id"], *TO_DO, "sent", limit=1) and not self._follows(c["id"]) and not self._goes_on(c["id"]):
+            if not self._prospects(c["id"], *TO_DO, "sent", limit=1) and not self._follows(c["id"]) and not self._goes_on(c["id"]) and not self._came_back(c):
                 self.store.change("campaigns", c["id"], state="done", why="")
                 n = self._numbers(c["id"])
                 self._tell(f"“{c['name']}” is finished", f"I wrote to {n['written']} compan{'y' if n['written'] == 1 else 'ies'} and {n['answered']} answered." + (f" {n['needs']} still need something from you." if n["needs"] else ""))
@@ -589,13 +674,28 @@ class Outreach:
         if _DELAY.search(mail["subject"]):
             return True  # still trying: nothing to do
         gone = _NO_SUCH.search(mail["body"])
-        self.store.change("prospects", p["id"], state="bounced", why="this address does not exist (any more)" if gone else "their mail server sent the letter back", body="", next_at=None)
+        self.store.change("prospects", p["id"], state="bounced", why=NO_ONE if gone else "their mail server sent the letter back", body="", next_at=None)
         c = self.store.one("campaigns", p["campaign"])
-        recent = self.store._all("SELECT state FROM prospects WHERE campaign=? AND step>0 ORDER BY sent DESC LIMIT 20", p["campaign"])
-        wrong = sum(r["state"] == "bounced" for r in recent)
+        back = {**self.store.get("came_back", {}), p["letter"]: p["proof"]}  # also when the company gets a second letter, to another address
+        self.store.put("came_back", dict(list(back.items())[-300:]))
+        recent = self.store._all("SELECT l.id, p.state, p.letter FROM letters l JOIN prospects p ON p.id=l.prospect WHERE p.campaign=? AND l.kind='cold' AND l.state='sent' ORDER BY l.sent DESC LIMIT 20", p["campaign"])
+        wrong = sum(r["id"] in back or (r["state"] == "bounced" and r["letter"] == r["id"]) for r in recent)
+        if c and p["proof"] == "none":
+            self._no_more_guesses(c, back)
         if c and c["state"] == "running" and wrong >= 3 and wrong * 5 >= len(recent):
             self._pause(c, f"{wrong} of the last {len(recent)} letters came back. With more of those, Gmail stops trusting your address. Check the list, then press Continue")
         return True
+
+    def _no_more_guesses(self, c: dict, back: dict[str, str]) -> None:
+        """Addresses that no website shows turn out to be wrong: the others of that kind are left out, before Gmail trusts you less."""
+        ours = {r["id"] for r in self.store._all("SELECT l.id FROM letters l JOIN prospects p ON p.id=l.prospect WHERE p.campaign=?", c["id"])}
+        if sum(proof == "none" for letter, proof in back.items() if letter in ours) < UNPROVEN:
+            return
+        out = [x for x in self._prospects(c["id"], "found", "ready") if x["proof"] == "none" and not x["own"] and x["step"] == 0]
+        for x in out:
+            self.store.change("prospects", x["id"], x["state"], state="skipped", proof="bad", why="their website does not show this address, and others like it came back", body="", next_at=None)
+        if out:
+            self._tell(f"I left out {len(out)} compan{'y' if len(out) == 1 else 'ies'}", f"{UNPROVEN} addresses in “{c['name']}” that no website shows came back, so I do not write to the others of that kind. You can put them back, or delete them.")
 
     def threads(self) -> set[str]:
         """The conversations in which a company may still answer you."""
@@ -658,7 +758,7 @@ class Outreach:
     def _opens(self, campaign_id: str, day: date) -> float:
         """When that day's letters may go, or those of the next working day."""
         c = self.store.one("campaigns", campaign_id) or DEFAULTS
-        while c["weekdays"] and day.weekday() >= 5:
+        while self._closed(c, day):
             day += timedelta(days=1)
         return datetime.combine(day, clock_time.fromisoformat(c["from_time"]), self.room.now().tzinfo).timestamp()
 
@@ -717,7 +817,7 @@ class Outreach:
         """What happened since then, in plain sentences. "" when nothing did."""
         mine = lambda rows: [r for r in rows if not campaign_id or r["campaign"] == campaign_id]  # noqa: E731
         sent = mine(self.store._all("SELECT l.kind, l.origin, p.campaign FROM letters l JOIN prospects p ON p.id=l.prospect WHERE l.state='sent' AND l.kind!='try' AND l.sent>=?", since))
-        rows = mine(self.store._all("SELECT * FROM prospects WHERE answered>=? OR (state='bounced' AND changed>=?)", since, since))
+        rows = mine(self.store._all("SELECT * FROM prospects WHERE gone=0 AND (answered>=? OR (state='bounced' OR proof='bad' OR former!='') AND changed>=?)", since, since))
         first, follow = sum(x["kind"] == "cold" for x in sent), sum(x["kind"] == "follow" for x in sent)
         alone, answered = sum(x["origin"] == "auto" for x in sent), len(sent) - first - follow
         did = [f"wrote to {first} compan{'y' if first == 1 else 'ies'}" if first else "", f"followed up with {follow}" if follow else "",
@@ -734,6 +834,8 @@ class Outreach:
             parts.append(f"Agreed: {say.and_([f'{say.small(self.room.diary.title(d))} {self.room.diary.when(d)}' for d in agreed])}.")
         if wrong := [r["company"] for r in rows if r["state"] == "bounced"]:
             parts.append(f"{'The address' if len(wrong) == 1 else 'The addresses'} of {say.and_(wrong[:3])} {'is' if len(wrong) == 1 else 'are'} wrong.")
+        if out := sum(r["state"] == "skipped" and r["proof"] == "bad" for r in rows):
+            parts.append(f"I left out {out} with a wrong address.")
         return " ".join(parts)
 
     def outlook(self, c: dict, told: str = "") -> str:
@@ -758,7 +860,7 @@ class Outreach:
         if (follows := self._follows(c["id"])) and not ready:
             text += f" I look into “{follows['name']}” every 10 minutes for new companies."
         talk = next((d for d in self.room.diary.coming(60) if d["state"] == "fixed" and d["what"] != "Due" and (self.store.one("prospects", d["prospect"]) or {}).get("campaign") == c["id"]), None)
-        return " ".join(x for x in (text, f"{talk['title']} {talk['when']}." if talk and f"{say.small(talk['title'])} {talk['when']}" not in told else "", self._again_later(c["id"])) if x)
+        return " ".join(x for x in (text, self._day_off(c, ready), f"{talk['title']} {talk['when']}." if talk and f"{say.small(talk['title'])} {talk['when']}" not in told else "", self._again_later(c["id"])) if x)
 
     def going(self) -> dict:
         """What still goes out today by itself: {"first": …, "follow": …}."""
@@ -768,7 +870,7 @@ class Outreach:
             begins, ends = (datetime.combine(now.date(), clock_time.fromisoformat(c[k]), now.tzinfo) for k in ("from_time", "to_time"))
             allowed = self._allowed(c)
             seconds = (ends - max(now, begins)).total_seconds()
-            if c["each_first"] or (c["weekdays"] and now.weekday() >= 5) or seconds <= 0:
+            if c["each_first"] or self._closed(c, now.date()) or seconds <= 0:
                 continue
             left = min(allowed - sum(x["campaign"] == c["id"] for x in today) - len(self._prospects(c["id"], "asked")), 1 + int(seconds / self._pause_between(c, allowed)))
             due = self.store._all(f"SELECT COUNT(*) n FROM prospects WHERE campaign=? AND {_DUE} AND next_at<?", c["id"], c["follow"], midnight)[0]["n"]
@@ -777,6 +879,76 @@ class Outreach:
             follow, first = follow + chased, first + max(0, min(n["to_go"] - n["asked"], left - chased))
         over = max(0, len(today) + follow + first - A_DAY)
         return {"first": max(0, first - over), "follow": follow}
+
+    def _day_off(self, c: dict, ready: int) -> str:
+        """"No letters tomorrow: it is Christmas." Only when some would have gone."""
+        now = self.room.now()
+        if not ready and not self.store._all(f"SELECT 1 FROM prospects WHERE campaign=? AND {_DUE} AND next_at<? LIMIT 1", c["id"], c["follow"], self.midnight(-2)):
+            return ""
+        for away, name in enumerate(("today", "tomorrow")):
+            day = now.date() + timedelta(days=away)
+            if c["weekdays"] and day.weekday() < 5 and (holiday := self.holidays.name(day)):
+                return f"No letters {name}: it is {holiday}. The next ones go {say.day(self._opens(c['id'], day), now)}."
+        return ""
+
+    def rests(self) -> str:
+        """Why nothing goes today although there would be something: a public holiday."""
+        name = self.holidays.name(self.room.now().date())
+        waits = [c for c in self._campaigns("running") if c["weekdays"] and self.room.now().weekday() < 5] if name else []
+        return next((said for c in waits if (said := self._day_off(c, self._numbers(c["id"])["to_go"]))), "")
+
+    # ---- what works ----
+
+    def _letters(self) -> tuple[list[dict], list[dict]]:
+        """The first letters that can be judged by now, and what is clearly better. Counted once more only when something changed, or an hour later."""
+        key, hour = self.store.version(), int(self.clock() // 3600)
+        if self._learned[:2] != (key, hour):
+            rows = self.store._all("SELECT p.*, l.sent went, l.body wrote FROM prospects p JOIN letters l ON l.prospect=p.id AND l.kind='cold' AND l.state='sent' AND l.to_address=p.address WHERE p.step>0")
+            letters = learn.judged(({**p, "hour": self.room.at(p["went"]).hour} for p in rows if p["went"]), self.clock())
+            self._learned = (key, hour, letters, learn.findings(letters))
+        return self._learned[2], self._learned[3]
+
+    def _rank(self) -> Callable[[dict], tuple[bool, int]]:
+        """Who is written to first: whose address stands on their website, then what works best."""
+        best = learn.first_ones(self._letters()[1])
+        return lambda p: (p["proof"] in NO_PROOF, best(p))
+
+    def learned(self) -> dict:
+        """What works, for the pages and for "what works best?"."""
+        letters, found = self._letters()
+        written = bool(letters or self.store._all("SELECT 1 FROM prospects WHERE step>0 LIMIT 1"))
+        return {"say": learn.summary(letters, found) if written else "", "letters": len(letters), "found": [{k: x[k] for k in ("what", "best", "good", "of", "rest_good", "rest_of", "text")} for x in found]}
+
+    def _seven(self, since: float, until: float) -> dict:
+        sent = self.store._all("SELECT kind FROM letters WHERE state='sent' AND kind IN ('cold','follow') AND sent>=? AND sent<?", since, until)
+        back = self.store._all("SELECT stance, step FROM prospects WHERE state='answered' AND answer!=? AND answered>=? AND answered<?", learn.YOURSELF, since, until)
+        return {"first": sum(x["kind"] == "cold" for x in sent), "follow": sum(x["kind"] == "follow" for x in sent), "answered": len(back), "good": sum(x["stance"] in ("yes", "question") for x in back),
+                "late": sum(x["step"] > 1 for x in back)}
+
+    def week(self) -> str:
+        """The last seven days, what works, and what comes next. "" when there was nothing."""
+        now, this, before = self.room.now(), self._seven(self.midnight(6), self.clock() + 1), self._seven(self.midnight(13), self.midnight(6))
+        if not any((this["first"], this["follow"], this["answered"])):
+            return ""
+        running = self._campaigns("running")
+        to_go = sum(self._numbers(c["id"])["to_go"] for c in running)
+        off = [(d, name) for i in range(1, 8) if (d := now.date() + timedelta(days=i)).weekday() < 5 and (name := self.holidays.name(d))] if any(c["weekdays"] for c in running) else []
+        ahead = f"{say._many(to_go, 'first letter is', 'first letters are')} still to go." if to_go else ""
+        if off and running:
+            ahead += f" No letters on {say.and_([f'{d:%A} ({name})' for d, name in off])}."
+        return learn.week(this, before, this["late"], self.learned()["say"], ahead.strip())
+
+    def _week(self) -> None:
+        """On Sunday, or on Monday when XENIO was off then."""
+        now = self.room.now()
+        if now.weekday() not in (6, 0) or not 10 <= now.hour < 21:
+            return
+        sunday = (now.date() - timedelta(days=now.weekday() == 0)).isoformat()
+        if self.store.get("week_told") == sunday:
+            return
+        self.store.put("week_told", sunday)
+        if said := self.week():
+            self._tell("Your outreach this week", said)
 
     def _again_later(self, campaign_id: str) -> str:
         """"I write to Acme again on 1 March, as they asked." """
@@ -829,16 +1001,16 @@ class Outreach:
         replies, dates = {}, self.room.diary.with_each()
         for x in self.store._all("SELECT prospect, state, origin, sent, send_at FROM letters WHERE prospect!='' AND kind IN ('reply','nudge') AND state IN ('sent','holding') ORDER BY changed"):
             replies[x["prospect"]] = {"at": x["sent"] or x["send_at"], "alone": x["origin"] == "auto", "went": x["state"] == "sent"}
-        shown = ("id", "campaign", "campaign_name", "campaign_state", "follow", "company", "person", "role", "address", "state", "step", "stance", "answer", "why", "sent", "answered", "next_at", "changed")
-        rows = self.store._all("SELECT p.*, c.name campaign_name, c.state campaign_state, c.follow follow FROM prospects p JOIN campaigns c ON c.id=p.campaign WHERE p.changed>? OR c.changed>? "
-                               "OR EXISTS (SELECT 1 FROM letters l WHERE l.prospect=p.id AND l.changed>?) OR EXISTS (SELECT 1 FROM dates d WHERE d.prospect=p.id AND d.changed>?) ORDER BY c.made DESC, p.n", since, since, since, since)
+        shown = ("id", "campaign", "campaign_name", "campaign_state", "follow", "company", "person", "role", "address", "state", "step", "stance", "answer", "why", "sent", "answered", "next_at", "changed", "gone")
+        rows = self.store._all("SELECT p.*, c.name campaign_name, c.state campaign_state, c.follow follow FROM prospects p JOIN campaigns c ON c.id=p.campaign WHERE (p.gone=0 OR ?>0) AND (p.changed>? OR c.changed>? "
+                               "OR EXISTS (SELECT 1 FROM letters l WHERE l.prospect=p.id AND l.changed>?) OR EXISTS (SELECT 1 FROM dates d WHERE d.prospect=p.id AND d.changed>?)) ORDER BY c.made DESC, p.n", since, since, since, since, since)
         talk = ("what", "start", "minutes", "whole", "state", "kept")
         return [{**{k: p[k] for k in shown}, "sent_at": went.get(p["id"], []), "reply": replies.get(p["id"]), "date": {k: dates[p["id"]][k] for k in talk} if p["id"] in dates else None} for p in rows]
 
     def detail(self, campaign_id: str) -> dict:
         self._need(campaign_id)
         next_at, waits, dates = max(self._next, self.store.get("outreach_next", 0)), self._in_line(campaign_id), self.room.diary.with_each()
-        shown = ("id", "company", "person", "title", "role", "address", "site", "note", "state", "step", "next_at", "subject", "why", "stance", "answer", "sent", "answered", "thread")
+        shown = ("id", "company", "person", "title", "role", "address", "site", "note", "state", "step", "next_at", "subject", "why", "stance", "answer", "sent", "answered", "thread", "former", "proof")
         return {"id": campaign_id, "next_at": next_at if next_at > self.clock() else None,
                 "people": [{**{k: p[k] for k in shown}, "date": dates.get(p["id"]), "waits_for": (waits[p["id"]]["person"] or waits[p["id"]]["address"] or "a colleague") if p["id"] in waits else "", "body": p["body"] if p["state"] in ("ready", "needs") or p["state"] == "sent" and p["body"] else ""} for p in self._prospects(campaign_id)]}
 
@@ -946,6 +1118,8 @@ class Outreach:
         if op == "campaign_new":
             c = self._make(p)
             return {"campaign": self.detail(c["id"])}
+        if op == "prospect_delete":
+            return self._delete(p)
         if op in ("prospect", "prospect_letters"):
             one = self.store.one("prospects", str(p.get("id") or ""))
             if one is None:
@@ -962,7 +1136,7 @@ class Outreach:
             given = _given(p)
             if p.get("link"):
                 self._follow(c["id"], p["link"], given)
-            if not self._add(c["id"], given) and not p.get("link"):
+            if not self._add(c["id"], given, by_you=True) and not p.get("link"):
                 raise MailError("XENIO found no new company in that")
             if c["state"] == "done":
                 self.store.change("campaigns", c["id"], state="running")
@@ -995,6 +1169,17 @@ class Outreach:
             return {}
         elif op != "campaign":
             raise MailError("the mailroom does not know that")
+        return {"campaign": self.detail(c["id"])}
+
+    def _delete(self, p: dict) -> dict:
+        """Companies whose letter came back, or who are not written to, out of the list. ``back``: you pressed Undo."""
+        c, ids = self._need(p.get("id")), p.get("ids")
+        rows = [x for i in (ids if isinstance(ids, list) else [])[:sheet.MAX_ROWS] if (x := self.store.one("prospects", str(i))) and x["campaign"] == c["id"]]
+        rows = [x for x in rows if x["state"] in ("bounced", "skipped")]
+        if not rows:
+            raise MailError("only companies that were skipped, or whose letter came back, can be deleted")
+        for x in rows:
+            self.store.change("prospects", x["id"], x["state"], gone=int(p.get("back") is not True))
         return {"campaign": self.detail(c["id"])}
 
     def _clean(self, p: dict, now: dict) -> dict:
@@ -1072,19 +1257,25 @@ class Outreach:
                                         "subject": "", "body": "", "facts": "", "thread": "", "letter": "", "why": "", "stance": "", "answer": "", "tries": 0, "sent": None, "answered": None, "changed": self.clock(),
                                         "anyway": 0, "own": 0, **more})
 
-    def _add(self, campaign_id: str, given: list[dict]) -> int:
-        have = self._prospects(campaign_id)
+    def _add(self, campaign_id: str, given: list[dict], by_you: bool = False) -> int:
+        """How many are new. Whom you deleted stays out, unless you add them again yourself (``by_you``) and their address did work."""
+        have = self.store._all("SELECT * FROM prospects WHERE campaign=? ORDER BY n", campaign_id)
+        if by_you:
+            again = {(x["address"] or x["company"].lower()) for x in given}
+            for x in [x for x in have if x["gone"] and x["state"] == "skipped" and (x["address"] or x["company"].lower()) in again]:
+                self.store._do("DELETE FROM prospects WHERE id=?", x["id"])
+                have.remove(x)
         addresses = {p["address"] for p in have if p["address"]}
         named = {k for p in have for k in (p["site"], p["company"].lower()) if k}
-        n = len(have)
-        for x in given[:max(0, sheet.MAX_ROWS - n)]:
+        n = top = max((p["n"] for p in have), default=0)
+        for x in given[:max(0, sheet.MAX_ROWS - sum(not p["gone"] for p in have))]:
             if x["address"] in addresses if x["address"] else {x["site"], x["company"].lower()} & named:
                 continue
             n += 1
             addresses.add(x["address"])
             named |= {k for k in (x["site"], x["company"].lower()) if k}
             self._insert(campaign_id, n, x)
-        return n - len(have)
+        return n - top
 
     def _start(self, c: dict) -> None:
         settings = self.store.settings()
@@ -1138,7 +1329,7 @@ class Outreach:
                 raise MailError("that is not an email address")
             if address in self._never():
                 raise MailError("they asked not to be written to, and that is respected")
-            change |= {"address": address, "why": "", "tries": 0, "step": 0, "thread": "", "state": "ready" if one["body"] and one["state"] == "ready" else "found"}
+            change |= {"address": address, "proof": "you", "former": "", "why": "", "tries": 0, "step": 0, "thread": "", "state": "ready" if one["body"] and one["state"] == "ready" else "found"}
         if "company" in p and str(p["company"]).strip():
             change["company"] = clip(p["company"], 120)
         for key in ("person", "title", "role", "note"):
@@ -1158,9 +1349,9 @@ class Outreach:
         if p.get("anyway") is True and one["address"]:  # you know them, and want it to go all the same
             if one["address"] in self._never():
                 raise MailError("they asked not to be written to, and that is respected")
-            change |= {"state": "ready" if one["body"] and one["state"] == "ready" else "found", "why": "", "tries": 0, "anyway": 1}
+            change |= {"state": "ready" if one["body"] and one["state"] == "ready" else "found", "why": "", "tries": 0, "anyway": 1, "proof": "you"}
         if one["state"] == "skipped" and not change and p.get("back") is True:
-            change = {"state": "found" if one["address"] else "new", "why": "", "tries": 0, "anyway": int(bool(one["address"]) and "there answered" in one["why"])}
+            change = {"state": "found" if one["address"] else "new", "why": "", "tries": 0, "anyway": int(bool(one["address"]) and "there answered" in one["why"]), "proof": "you" if one["address"] else ""}
         if change:
             self.store.change("prospects", one["id"], **change, **({} if one["state"] == "sent" else {"next_at": None}))
             c = self.store.one("campaigns", one["campaign"])

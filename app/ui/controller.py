@@ -3172,7 +3172,14 @@ class UiController:
     def _dsa(self):
         from app.teacher.dsa import coach
 
-        return coach()
+        dsa = coach()
+        dsa.next_interview = self._next_interview
+        return dsa
+
+    def _next_interview(self) -> dict | None:
+        """The interview of the next two weeks for which you write code (app/mail/prep.py): the coach gets you ready for it."""
+        x = next((x for x in self.post.office.state().get("preps") or [] if not x["over"] and x["days"] <= 14 and x.get("dsa")), None)
+        return {"who": x["who"], "role": x["role"], "when": x["when"], "stages": x["dsa"]} if x else None
 
     def dsa_status(self) -> dict:
         return self._dsa().status()

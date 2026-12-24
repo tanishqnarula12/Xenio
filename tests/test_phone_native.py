@@ -98,6 +98,18 @@ def test_it_knows_when_you_have_finished_speaking(java):
     assert int(java("hush", ",".join(["0", *["90"] * 10, *soft, *["100"] * 30]))) < 80 * 41 + 1700  # quietly, at night
 
 
+def test_a_long_answer_is_not_cut_in_the_middle(java):
+    """2026-12-24: it stopped listening in the middle of a sentence. The mark for "quiet" rose while you spoke, a minute was the most, and 1.2 s of thinking ended it."""
+    talk, tail = ["6000", "9000", "3000", "300", "7000"], ["200"] * 60
+    assert int(java("hush", ",".join(talk * 60 + ["200"] * 24 + talk * 60 + tail))) > 80 * 624  # 24 s, almost two seconds to think, and on
+    fading = [str(max(250, int(int(x) * (1 - i / 600 * 0.75)))) for i, x in enumerate(talk * 120)]
+    assert 80 * 600 + 1200 <= int(java("hush", ",".join(fading + tail))) <= 80 * 600 + 2800  # your voice drops towards the end
+    street = [str(max(1200, int(x))) for x in talk * 90]
+    assert 80 * 450 <= int(java("hush", ",".join(street + ["1200", "1350", "1100"] * 30))) <= 80 * 450 + 2900  # with traffic all the time
+    assert int(java("hush", ",".join(talk * 4 + tail))) <= 80 * 20 + 1400  # and a short order goes at once
+    assert int(java("hush", ",".join(talk * 4 + tail), "calm")) >= 80 * 20 + 3200  # in an interview you may think
+
+
 def looks(java, sound, seconds, each=0.02, n=1024, rate=44100):
     """What the phone would hand over of this sound, and what is felt in it: [(when, beat, bass, the strongest band)]."""
     took = b"".join(bytes(max(0, min(255, round(128 + 127 * sound(k * each + i / rate)))) for i in range(n)) for k in range(int(seconds / each)))
@@ -206,9 +218,9 @@ def test_hindi_has_its_own_voice_and_the_night_is_quiet(java):
 def test_only_xenio_s_own_doors_are_open():
     root = ElementTree.parse(APP / "AndroidManifest.xml").getroot()
     asked = {p.get(ANDROID + "name") for p in root.iter("uses-permission")}
-    assert not any(re.search(r"NOTIFICATION_LISTENER|READ_(SMS|CONTACTS|CALL_LOG)|ACCESSIBILITY|LOCATION|CAMERA|STORAGE", p or "") for p in asked)  # never what other apps tell you
+    assert not any(re.search(r"READ_(SMS|CONTACTS|CALL_LOG)|ACCESSIBILITY|LOCATION|CAMERA|STORAGE", p or "") for p in asked)
     doors = {x.get(ANDROID + "name"): x.get(ANDROID + "permission") for tag in ("activity", "service", "receiver") for x in root.iter(tag) if x.get(ANDROID + "exported") == "true"}
-    assert doors == {".MainActivity": None, ".TalkTile": "android.permission.BIND_QUICK_SETTINGS_TILE", ".PushReceiver": "com.google.android.c2dm.permission.SEND", **{f".Glance${w}": None for w in ("Day", "Next", "Letters", "Streak", "Talk")}}
+    assert doors == {".MainActivity": None, ".TalkTile": "android.permission.BIND_QUICK_SETTINGS_TILE", ".PushReceiver": "com.google.android.c2dm.permission.SEND", ".Others": "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE", **{f".Glance${w}": None for w in ("Day", "Next", "Letters", "Streak", "Talk")}}
     assert root.find("application").get(ANDROID + "usesCleartextTraffic") == "false" and root.find("application").get(ANDROID + "allowBackup") == "false"
 
 
@@ -278,3 +290,16 @@ def test_the_battery_is_saved_while_the_room_is_quiet(java):
     assert looked == 10 + 10 + 14 and shut == 1  # what came just before, the words, a second after them; then it rests again
     hum = int(java("gate", "900x400").split(" ")[0])
     assert hum < 200  # a fan is not somebody who speaks
+
+
+@pytest.mark.parametrize("text, stays", [
+    ("482913 is your OTP for login. Do not share it.", True), ("Your WhatsApp code: 123-456", True), ("PIN - 4821 for your parcel", True), ("the zip code: B7", False), ("Your verification code is 5512", True), ("G-482913 is your Google verification code", True),
+    ("One-time password 9921 for your card ending 4412", True), ("Use 771 204 as your login code", True),
+    ("Rs 1,250.00 debited from a/c XX4412 on 24-12. Never share your OTP with anyone.", False), ("Meet me at 7, the exam is in room 2041", False), ("Can you review my code before 2026?", False),
+])
+def test_codes_for_signing_in_never_leave_the_phone(java, text, stays):
+    assert java("secret", text) == str(stays).lower()
+
+
+def test_a_chat_keeps_its_name_when_whatsapp_counts(java):
+    assert [java("chat", t) for t in ("Family (3 messages)", "Priya (1 message)", "Batch 2027 (CSE)", "Work (12 new messages) ")] == ["Family", "Priya", "Batch 2027 (CSE)", "Work"]

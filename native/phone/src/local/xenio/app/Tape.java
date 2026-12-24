@@ -25,6 +25,9 @@ final class Tape {
 
     void begin() { after = 0; level = 0; hush.begin(); }
 
+    /** You think about this answer: it waits longer (Words.Hush). */
+    void calm() { hush.calm(); }
+
     /** True when you have said something and stopped. */
     boolean more(short[] now, int count) {
         add(now, count);

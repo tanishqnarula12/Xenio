@@ -2,6 +2,7 @@ package local.xenio.app;
 
 import android.Manifest;
 import android.app.NotificationManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -30,7 +31,10 @@ final class Bridge {
 
     // ---- your voice: the phone's own recorder loses nothing while the page is busy drawing, and holds no speaker open ----
 
-    @JavascriptInterface public void listen(String id, int nobody) {
+    @JavascriptInterface public void listen(String id, int nobody) { listen(id, nobody, false); }
+
+    /** ``calm``: you think about this answer. */
+    @JavascriptInterface public void listen(String id, int nobody, boolean calm) {
         app.runOnUiThread(() -> app.microphone(yes -> {
             hears = id;
             if (!yes) { app.tell("ear", "id", id, "is", "denied"); return; }
@@ -44,8 +48,8 @@ final class Bridge {
                     });
                 }
             };
-            boolean on = wake.take(patience, to);
-            if (!on) { wake.aside(); on = ears.listen(patience, to); }
+            boolean on = wake.take(patience, calm, to);
+            if (!on) { wake.aside(); on = ears.listen(patience, calm, to); }
             app.tell("ear", "id", id, "is", on ? "on" : "failed");
         }));
     }
@@ -103,25 +107,29 @@ final class Bridge {
         NotificationManager all = app.getSystemService(NotificationManager.class);
         JSONObject out = new JSONObject();
         try {
-            for (String key : new String[]{Keep.LOUD, Keep.EARPHONES, Keep.NIGHT, Keep.CALLS, Keep.LOUDER, Keep.UNLOCKED, Keep.WAKE}) out.put(key, Keep.is(app, key));
+            for (String key : new String[]{Keep.LOUD, Keep.EARPHONES, Keep.NIGHT, Keep.CALLS, Keep.LOUDER, Keep.UNLOCKED, Keep.WAKE, Keep.OTHERS}) out.put(key, Keep.is(app, key));
             out.put("version", app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName).put("id", Keep.id(app));
             out.put("notes", all.areNotificationsEnabled()).put("full", Build.VERSION.SDK_INT < 34 || all.canUseFullScreenIntent());
             out.put("battery", app.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(app.getPackageName()));
             out.put("joined", !Keep.text(app, "push_key").isEmpty()).put("why", Keep.text(app, "push_why"));
             out.put("ring", Calls.last(app)).put("over", Settings.canDrawOverlays(app));
+            out.put("sees", Others.allowed(app)).put("apps", Others.apps(app));
             out.put("wakes", Wake.can()).put("every", EarService.how(app)).put("hears", app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
         } catch (JSONException | PackageManager.NameNotFoundException e) { /* said without it */ }
         return out.toString();
     }
 
     @JavascriptInterface public void set(String key, boolean yes) {
-        if (Arrays.asList(Keep.LOUD, Keep.EARPHONES, Keep.NIGHT, Keep.CALLS, Keep.LOUDER, Keep.UNLOCKED, Keep.WAKE).contains(key)) Keep.at(app).edit().putBoolean(key, yes).apply();
+        if (Arrays.asList(Keep.LOUD, Keep.EARPHONES, Keep.NIGHT, Keep.CALLS, Keep.LOUDER, Keep.UNLOCKED, Keep.WAKE, Keep.OTHERS).contains(key)) Keep.at(app).edit().putBoolean(key, yes).apply();
         app.tell("info");
         app.runOnUiThread(() -> EarService.look(app));
     }
 
     /** "Hey XENIO" also when this app is not open: "off", "charging" or "always". */
     @JavascriptInterface public void every(String how) { app.runOnUiThread(() -> { EarService.set(app, how); app.tell("info"); }); }
+
+    /** May XENIO look at the notifications of this app? */
+    @JavascriptInterface public void see(String which, boolean yes) { Others.set(app, which, yes); app.tell("info"); }
 
     /** Opens the phone's own page for something that only you can allow. */
     @JavascriptInterface public void ask(String what) {
@@ -140,6 +148,9 @@ final class Bridge {
         if (what.equals("over")) page = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me);
         if (what.equals("quiet")) page = new Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS);
         if (what.equals("battery")) page = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, me);
+        if (what.equals("others")) page = Build.VERSION.SDK_INT >= 30 ? new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, new ComponentName(app, Others.class).flattenToString())
+                : new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+        if (what.equals("about")) page = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me);
         if (what.equals("voice")) page = new Intent("com.android.settings.TTS_SETTINGS");
         app.leave(page);
     }

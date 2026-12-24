@@ -1,5 +1,5 @@
 // Where you are on XENIO Cloud's page: XENIO itself, or one of the places behind its menu. Going back on the phone goes back here too.
-export const PLACES = ["menu", "today", "reminders", "mail", "said", "chats", "app"] as const;
+export const PLACES = ["menu", "today", "reminders", "messages", "mail", "interviews", "said", "chats", "app"] as const;
 export type Place = "" | "chat" | (typeof PLACES)[number];
 
 const told = () => window.dispatchEvent(new Event("xenio:place"));

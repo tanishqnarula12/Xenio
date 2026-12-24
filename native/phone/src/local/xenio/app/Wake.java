@@ -32,7 +32,7 @@ import java.util.function.BooleanSupplier;
  * Then the same microphone goes on, so what you say in one breath with the name is there too. Everything here is asked for on the main thread.
  */
 final class Wake {
-    private static final int STEP = Tape.RATE * 80 / 1000, LONGEST = 60_000;
+    private static final int STEP = Tape.RATE * 80 / 1000, LONGEST = 300_000;
     private static final long CLAIMED = 4_000;
     private static final Object ONE = new Object();  // the engine is there once, and only one may use it
     private static final Names[] NAMES = new Names[2];
@@ -45,7 +45,7 @@ final class Wake {
     private Thread at;
     private boolean want;
     private int nobody;
-    private volatile boolean stopped, holds, enough;
+    private volatile boolean stopped, holds, enough, calm;
     private volatile Ears.Heard to;
 
     /** ``may``: is it the turn of this one? ``strict``: it listens all day, and would rather miss a call than wake for nothing. */
@@ -62,7 +62,7 @@ final class Wake {
 
     void go() {
         if (at != null || !want || !can() || !may.getAsBoolean() || !Keep.is(app, Keep.WAKE) || app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
-        stopped = holds = enough = false;
+        stopped = holds = enough = calm = false;
         to = null;
         at = new Thread(() -> {
             boolean good = false;
@@ -78,9 +78,10 @@ final class Wake {
     }
 
     /** It heard its name, and what you say is on its tape already. False: it did not, and the usual recorder does it. */
-    boolean take(int nobody, Ears.Heard to) {
+    boolean take(int nobody, boolean calm, Ears.Heard to) {
         if (!holds || stopped || this.to != null) return false;
         this.nobody = nobody;
+        this.calm = calm;
         this.to = to;
         return true;
     }
@@ -134,6 +135,7 @@ final class Wake {
             while (!stopped) {
                 int n = mic.read(now, 0, STEP);
                 if (n <= 0) break;
+                if (calm) tape.calm();
                 over = over || tape.more(now, n);
                 h = to;
                 if (h == null) { if (tape.ms() > CLAIMED) return; else continue; }

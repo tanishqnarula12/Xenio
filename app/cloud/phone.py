@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from app.cloud.messages import Messages
 from app.integrations.base import clip
 from app.mail import aloud, rules
 from app.ui import push
@@ -20,6 +21,9 @@ MISSED_AFTER = 3600.0  # a call that is picked up later than this is about somet
 ASKED_FOR = "ring-"  # the tag of a reminder that you wanted as a call
 AHEAD = "ring-soon-"  # minutes before one of your reminders: only a call, never a note on your Mac
 INTERVIEW = "interview-"
+PRACTICE, OFFER = "practice-", "offer-"  # a practice interview, and "shall we practise?" (app/cloud/practice.py)
+HEARD = "heard-"  # another app's notification that matters (app/cloud/messages.py)
+EVENING = "evening"  # once a day, at your time (app/cloud/evening.py)
 ROUND = "roundup"  # one call about everything (app/cloud/agenda.py)
 _ABOUT_MAIL = re.compile(r"L\w+|mail-(?!trouble)\w+")
 _MY_ANSWER = re.compile(r"\s*(?:I answer [^“]{0,60}unless you stop it: “[^”…]*(?:[”…]|$)|My answer (?:waits for your yes|is ready)[^.]*(?:\.|$)|An answer is ready\.)")  # said in better words on the phone
@@ -40,6 +44,7 @@ class Phones:
     def __init__(self, config: dict, write, store, room, watch, clock):
         """``config``: the server's own (cloud.json), changed in place and kept with ``write()``."""
         self.config, self._write, self.store, self.room, self.watch, self.clock = config, write, store, room, watch, clock
+        self.heard: Messages | None = None
 
     def apps(self) -> list[dict]:
         return [a for a in self.config.get("apps") or [] if isinstance(a, dict)]
@@ -85,12 +90,12 @@ class Phones:
         """Is this worth a call? What you asked to be called for always is. ``call``: not urgent, but you want to hear it at once."""
         if not self.apps():
             return False
-        if tag == ROUND or tag.startswith((ASKED_FOR, INTERVIEW)) or urgent and tag == "calendar":
+        if tag == ROUND or tag.startswith((ASKED_FOR, INTERVIEW, PRACTICE, OFFER)) or urgent and tag in ("calendar", EVENING):
             return True
         s, now = self.store.settings(), self.clock()
         if rules.is_quiet(self.room.now(), s["quiet_from"], s["quiet_to"]):
             return False
-        if not (urgent or call) or not _ABOUT_MAIL.fullmatch(tag) or now - self.store.get("called", 0) < BETWEEN_CALLS:
+        if not (urgent or call) or not (_ABOUT_MAIL.fullmatch(tag) or tag.startswith(HEARD)) or now - self.store.get("called", 0) < BETWEEN_CALLS:
             return False
         self.store.put("called", now)
         return True
@@ -102,6 +107,9 @@ class Phones:
         letter = self.store.letter(tag) if tag else None
         mail = self.store.one("mail", (letter["mail"] or "") if letter else tag.removeprefix("mail-") if tag.startswith("mail-") else "")
         them = self.store.one("prospects", (mail or {}).get("prospect") or "")
+        if letter and not mail and rules.gaps(letter["body"]) and (after := re.fullmatch(r"after your (.+)", letter["why"] or "")):
+            firm = self.store.one("prospects", letter["prospect"] or "")
+            return f"{hello} How did the {after[1]}{' with ' + firm['company'] if firm else ''} go? Tell me what you talked about, and I put it into your thank-you.", letter["id"]
         if letter or them:
             who, about = title.removesuffix(": your yes?").removesuffix(" answered"), bare(body)
             start = f"{hello} {f'Good news: {who} is interested' if them and them['stance'] == 'yes' else f'{who} answered' if them else f'{who} wrote to you'}. {about}".rstrip()
@@ -116,6 +124,8 @@ class Phones:
             return start + (" I have answered them already." if state == "sent" else ""), ""
         if tag.startswith(AHEAD):
             return f"{hello} {title}: {body}", ""
+        if tag.startswith(HEARD) and (c := self.heard and self.heard.one(tag.removeprefix(HEARD))):
+            return f"{hello} {body} " + (f"I would answer: “{c['reply']}” Shall I send it?" if c["reply"] else "Tell me what to answer, and I send it." if c["asks"] and c["can"] else ""), ""
         if tag.startswith(ASKED_FOR):
             return f"{hello} You asked me to call: {body}", ""
         title = aloud.said(title)
@@ -136,6 +146,9 @@ class Phones:
             draft = whole if len(whole) <= most else whole[:most - 1].rstrip() + "…"  # its lines stay as they are written
             change = {"label": "Change it", "op": "rewrite", "id": letter["id"], "ask": "What should be different?"}
             return {"draft": draft, "acts": [{"label": "Send it", "op": "send", "id": letter["id"]} if letter["state"] == "waiting" else {"label": "Stop it", "op": "stop", "id": letter["id"]}, change]}
+        if tag.startswith(HEARD) and (c := self.heard and self.heard.one(tag.removeprefix(HEARD))) and c["asks"] and c["can"]:
+            say_it = {"label": "Say something else" if c["reply"] else "Answer", "op": "heard", "id": c["id"], "ask": f"To {clip(c['who'], 40)}"}
+            return {"draft": c["reply"], "acts": [{"label": "Send it", "op": "heard", "id": c["id"], "text": c["reply"]}, say_it]} if c["reply"] else {"acts": [say_it]}
         thread = tag.removeprefix("date-") if tag.startswith("date-") else ""
         if tag.startswith("mail-") and (mail := self.store.one("mail", tag.removeprefix("mail-"))):
             thread = mail["thread"]

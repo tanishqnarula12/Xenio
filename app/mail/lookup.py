@@ -9,11 +9,13 @@ from __future__ import annotations
 import html
 import re
 import urllib.parse
+from collections.abc import Set
 from concurrent.futures import ThreadPoolExecutor
 
 from app.foundry.webtools import WebError, WebTools, page_text
 
 ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
+_CODED = re.compile(r'(?:data-cfemail="|/cdn-cgi/l/email-protection#)([0-9a-fA-F]{8,400})')
 SITE = re.compile(r"^(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,24})(/\S*)?$", re.IGNORECASE)
 FREE = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "icloud.com", "me.com", "proton.me", "protonmail.com",
         "rediffmail.com", "aol.com", "zoho.com", "zohomail.in", "gmx.com", "mail.com", "yandex.com"}
@@ -61,15 +63,41 @@ def _same_house(domain: str, site: str) -> bool:
     return strip(domain) == strip(site)
 
 
-def pick_address(markups: list[str], site: str, job: bool) -> str:
-    """The best shared address the company publishes, or "" when there is none (or only people's own)."""
-    found = {}
+def shown(markups: list[str]) -> set[str]:
+    """Every address on these pages, also those that Cloudflare writes as a code for people's browsers to turn back."""
+    out = set()
     for markup in markups:
-        for match in ADDRESS.findall(html.unescape(urllib.parse.unquote(markup))):
-            address = match.lower().strip(".'-")
-            domain = address.partition("@")[2]
-            if _same_house(domain, site):
-                found[address] = _role_of(address)
+        out |= {match.lower().strip(".'-") for match in ADDRESS.findall(html.unescape(urllib.parse.unquote(markup)))}
+        for code in _CODED.findall(markup):
+            key, *letters = bytes.fromhex(code[:len(code) // 2 * 2])
+            out |= {match.lower() for match in ADDRESS.findall("".join(chr(x ^ key) for x in letters))}
+    return out
+
+
+def is_shared(address: str) -> bool:
+    """careers@ or hello@, not a person's own."""
+    return _role_of(address) in (*JOBS, *OPEN, *TRADE)
+
+
+def instead(markups: list[str], site: str, job: bool, wrong: Set[str]) -> str:
+    """Another address that the company publishes for this, or ""."""
+    address = pick_address(markups, site, job, wrong)
+    return "" if job and _role_of(address) in TRADE else address
+
+
+def for_jobs(address: str) -> bool:
+    return _role_of(address) in JOBS
+
+
+def pages(web: WebTools, site: str, key: str) -> list[str]:
+    """The front page and the ones where addresses stand. Raises WebError when the site does not answer."""
+    url, markup = _home(web, site, key)
+    return [markup, *(m for m in _pages(web, _links(markup, url, site), key) if m)]
+
+
+def pick_address(markups: list[str], site: str, job: bool, wrong: Set[str] = frozenset()) -> str:
+    """The best shared address the company publishes, or "" when there is none (or only people's own). ``wrong``: known not to work."""
+    found = {address: _role_of(address) for address in shown(markups) - wrong if _same_house(address.partition("@")[2], site)}
     order = (*JOBS, *OPEN, *TRADE) if job else (*OPEN, *TRADE, *JOBS)
     ranked = [(order.index(role), len(address), address) for address, role in found.items() if role in order]
     return min(ranked)[2] if ranked else ""
@@ -136,7 +164,7 @@ def _pages(web: WebTools, urls: list[str], key: str) -> list[str]:
 
 
 def company(web: WebTools, name: str, site: str, sure: bool, job: bool, key: str, need_address: bool = True, role: str = "", posting: str = "") -> dict:
-    """{"site", "address", "facts", "why"}: the company's own site, where to write, and what it says about itself. ``sure``: you gave the site yourself.
+    """{"site", "address", "facts", "why", "pages"}: the company's own site, where to write, what it says about itself, and the pages that were read. ``sure``: you gave the site yourself.
     ``role``: what is said about it goes first. ``posting``: the address of the job's own page."""
     page = None
     unreachable = False
@@ -168,12 +196,13 @@ def company(web: WebTools, name: str, site: str, sure: bool, job: bool, key: str
             title, text = page_text(markup)
             page = domain, url, markup, title, text
             break
-    job_page = page_text(_pages(web, [posting], key)[0])[1][:1500] if posting else ""
+    posted = _pages(web, [posting], key)[0] if posting else ""
+    job_page = page_text(posted)[1][:1500]
     first = [f"The job posting says:\n{job_page}"] if job_page else []
     if page is None:
         if sure and unreachable and not job_page:
             raise Later("its website did not answer")
-        return {"site": site if sure else "", "address": "", "facts": "".join(first), "why": "XENIO did not find its own website"}
+        return {"site": site if sure else "", "address": "", "facts": "".join(first), "why": "XENIO did not find its own website", "pages": [posted] if posted else []}
     domain, url, markup, title, text = page
     more = [m for m in _pages(web, _links(markup, url, domain), key) if m]
     texts = [page_text(m)[1] for m in more]
@@ -189,4 +218,5 @@ def company(web: WebTools, name: str, site: str, sure: bool, job: bool, key: str
         except WebError:
             pass
         address = "" if job and _role_of(address) in TRADE else address
-    return {"site": domain, "address": address, "facts": "\n\n".join(facts)[:3800], "why": "" if address or not need_address else "its website shows no shared address"}
+    return {"site": domain, "address": address, "facts": "\n\n".join(facts)[:3800], "why": "" if address or not need_address else "its website shows no shared address",
+            "pages": [markup, *more, *([posted] if posted else [])]}

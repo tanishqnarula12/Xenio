@@ -227,7 +227,7 @@ describe("a Google Sheet", () => {
 describe("a campaign", () => {
   it("says exactly what Start does", () => {
     const by_itself = { alone: true, hold_minutes: 3 };
-    expect(promise(campaign(), by_itself)).toBe("XENIO writes to 3 companies, at most 15 a day on weekdays between 09:30 and 17:30, and fewer on the first days. Who stays quiet gets up to 2 follow-ups. These letters do not ask you again. "
+    expect(promise(campaign(), by_itself)).toBe("XENIO writes to 3 companies, at most 15 a day on working days between 09:30 and 17:30, and fewer on the first days. Who stays quiet gets up to 2 follow-ups. These letters do not ask you again. "
       + "When a company answers, XENIO replies by itself if it surely knows the answer, and you have 10 minutes to stop it. Money, offers, promises and what it does not know wait for you.");
     expect(promise(campaign(), { alone: true, hold_minutes: 30 })).toContain("30 minutes to stop it");
     for (const said of [promise(campaign({ alone: false }), by_itself), promise(campaign(), { ...by_itself, alone: false })]) expect(said).toMatch(/When a company answers, the reply waits for your yes\.$/);
@@ -401,5 +401,59 @@ describe("a campaign", () => {
     fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "Mine" } });
     open("Send");
     await waitFor(() => expect(act).toHaveBeenCalledWith("send", expect.objectContaining({ id: "L1", subject: "Mine" })));
+  });
+});
+
+describe("what works", () => {
+  it("says which letters are answered, and nothing before a letter has gone", () => {
+    desk([campaign({ state: "running" })], [], { digest: digest({ works: "Short letters are answered most: 8 of 40, against 1 of 40 for the others, so most of my letters are like that now." }) });
+    expect(within(screen.getByRole("region", { name: "What works" })).getByText(/8 of 40, against 1 of 40/)).toBeInTheDocument();
+  });
+  it("is not there without letters", () => {
+    desk([campaign()], [], { digest: digest({ works: "" }) });
+    expect(screen.queryByRole("region", { name: "What works" })).toBeNull();
+  });
+});
+
+describe("taking companies out of the list", () => {
+  const people = [one({ id: "P1", company: "Acme", state: "bounced", step: 1, why: "this address does not exist (any more)" }), one({ id: "P2", company: "Bolt", state: "skipped" }), one({ id: "P3", company: "Cedar" })];
+  const go = () => {
+    const act = desk([campaign({ state: "running", started: 900 })], people);
+    open(/Internships/);
+    return act;
+  };
+
+  it("deletes one at a press, and undo brings it back", async () => {
+    const act = go();
+    fireEvent.click(await screen.findByRole("button", { name: /Came back or skipped 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Acme" }));
+    await waitFor(() => expect(act).toHaveBeenCalledWith("prospect_delete", { id: "K1", ids: ["P1"] }));
+    expect(await screen.findByText(/Acme is deleted/)).toBeInTheDocument();
+    open("Undo");
+    await waitFor(() => expect(act).toHaveBeenCalledWith("prospect_delete", { id: "K1", ids: ["P1"], back: true }));
+    await waitFor(() => expect(screen.queryByText(/is deleted/)).toBeNull());
+  });
+
+  it("says at the list when it did not work", async () => {
+    desk([campaign({ state: "running", started: 900 })], people, {}, { prospect_delete: new Error("the server cannot be reached") });
+    open(/Internships/);
+    fireEvent.click(await screen.findByRole("button", { name: /Came back or skipped 2/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Acme" }));
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent(/cannot be reached/);
+    expect(screen.getByRole("group", { name: "Which companies" }).compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/is deleted/)).toBeNull();
+  });
+
+  it("asks before it deletes all of them, and never offers it for one that still gets a letter", async () => {
+    const act = go();
+    fireEvent.click(await screen.findByRole("button", { name: /^All 3/ }));
+    expect(screen.queryByRole("button", { name: "Delete Cedar" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Came back or skipped 2/ }));
+    open("Delete all 2");
+    expect(act).not.toHaveBeenCalledWith("prospect_delete", expect.anything());
+    open("Delete 2");
+    await waitFor(() => expect(act).toHaveBeenCalledWith("prospect_delete", { id: "K1", ids: ["P1", "P2"] }));
+    expect(await screen.findByText(/2 companies are deleted/)).toBeInTheDocument();
   });
 });

@@ -85,7 +85,7 @@ export interface Recording {
 
 export interface RecordOptions {
   maxSeconds?: number;
-  silenceSeconds?: number; // after speech, this much quiet ends the recording
+  silenceSeconds?: number; // after speech, at least this much quiet ends the recording; after a long sentence it takes more (see enough)
   noSpeechSeconds?: number; // nothing heard at all: give up
   /** ten times smaller where the browser can (WebM), for a phone whose words travel over its own connection; else a WAV */
   small?: boolean;
@@ -154,15 +154,41 @@ export async function openMic(processing: MediaTrackConstraints = { echoCancella
   };
 }
 
+/** Nobody talks longer in one go; it only ends a microphone that somebody forgot. */
+export const LONGEST = 300;
+
+/** When have you finished speaking? What counts as quiet is the lowest level of the last seconds: a street is never as quiet as a desk, and nobody speaks without a gap. Who has spoken for a while thinks longer
+ *  between two sentences, so the pause that ends it grows with it. The app has the same (native/phone, Words.Hush). Levels are 0..1, times are milliseconds since it began. */
+export class Hush {
+  private lows: number[] = [];
+  private second = -1;
+  private peak = 0;
+  private last = 0;
+  constructor(private readonly least = 1300) {}
+
+  loud(level: number, at: number, spoke: boolean): boolean {
+    const second = Math.floor(at / 1000);
+    if (second !== this.second) { this.second = second; this.lows = [...this.lows.slice(-4), level]; } else this.lows.push(Math.min(level, this.lows.pop() ?? level));
+    const floor = Math.min(...this.lows, at < 2000 ? 0.05 : 0.3);
+    this.peak = Math.max(level, this.peak * 0.99);
+    const loud = level > (spoke ? Math.max(0.04, Math.min(floor * 3, Math.max(floor * 1.7, this.peak * 0.15))) : Math.max(0.05, Math.min(0.3, floor * 2.2)));
+    if (loud) this.last = at;
+    return loud;
+  }
+
+  over(first: number, at: number): boolean {
+    return at - this.last > Math.max(this.least, Math.min(2500, 1300 + Math.max(0, this.last - first - 4000) * 0.2));
+  }
+}
+
 export async function startRecording(options: RecordOptions = {}): Promise<Recording> {
-  const { maxSeconds = 30, silenceSeconds = 1.3, noSpeechSeconds = 8, before = [], small = false } = options;
+  const { maxSeconds = LONGEST, silenceSeconds = 1.3, noSpeechSeconds = 8, before = [], small = false } = options;
   const mic = options.mic ?? await openMic();
   const chunks: Float32Array[] = [...before];
   let finished = false;
   let heardAt = 0;
-  let quietSince = 0;
   let loudFor = 0; // after "Hey XENIO", the last of its own sound is not yet your request
-  let floor = 1, peak = 0; // the room's own noise, and your voice over it: a phone in a street is never as quiet as a desk
+  const ends = new Hush(silenceSeconds * 1000);
   const started = performance.now();
   let resolve!: (blob: Blob | null) => void;
   let reject!: (error: VoiceError) => void;
@@ -182,16 +208,11 @@ export async function startRecording(options: RecordOptions = {}): Promise<Recor
   mic.hear((samples) => {
     chunks.push(samples);
     const now = performance.now();
-    const level = mic.level();
-    floor = Math.min(level, floor * 1.02 + 0.0004);
-    peak = Math.max(level, peak * 0.985);
-    const loud = level > Math.max(0.05, Math.min(0.3, floor * 2.2), heardAt ? peak * 0.2 : 0);
-    if (loud) {
+    if (ends.loud(mic.level(), now - started, heardAt > 0)) {
       loudFor += samples.length / mic.rate;
       if (!before.length || loudFor > 0.25) heardAt ||= now;
-      quietSince = 0;
-    } else if (heardAt) { quietSince ||= now; }
-    if (heardAt && quietSince && now - quietSince > silenceSeconds * 1000) finish(true);
+    }
+    if (heardAt && ends.over(heardAt - started, now - started)) finish(true);
     else if (!heardAt && now - started > noSpeechSeconds * 1000) {
       finish(false, new VoiceError("silent", "Nothing was heard. Check the microphone, or type your request."));
     } else if (now - started > maxSeconds * 1000) finish(true);

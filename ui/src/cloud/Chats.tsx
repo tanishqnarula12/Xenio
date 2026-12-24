@@ -2,7 +2,7 @@
 import { ArrowUp, ChevronRight, History, Loader2, Mic, Pin, Search, SquarePen, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type FormEvent } from "react";
 import { feel } from "../phone/door";
-import { ask, type Said } from "./link";
+import { ask, type Said, WORDS } from "./link";
 import { openChat } from "./places";
 import type { Talker } from "./talker";
 
@@ -142,7 +142,7 @@ export function ReadChat({ id, talker, onTitle, onGone }: { id: string; talker: 
       {chat && (
         <form className="ph-tell cl-tell cc-on" onSubmit={(e: FormEvent) => { e.preventDefault(); if (text.trim()) void go(text.trim()); }}>
           <History size={18} aria-hidden="true" />
-          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Go on with this chat" aria-label="Go on with this chat" enterKeyHint="send" autoComplete="off" maxLength={2000} disabled={busy} />
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Go on with this chat" aria-label="Go on with this chat" enterKeyHint="send" autoComplete="off" maxLength={WORDS} disabled={busy} />
           {text.trim() ? <button type="submit" className="ph-tell__send" aria-label="Send" disabled={busy}><ArrowUp size={18} aria-hidden="true" /></button>
             : <button type="button" className="ph-tell__send" aria-label="Go on by talking" disabled={busy} onClick={() => void go("")}>{busy ? <Loader2 size={18} className="spin-when-motion" aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}</button>}
         </form>

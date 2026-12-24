@@ -787,6 +787,8 @@ def from_sheet(d, rows=SHEET, start=True, **more):
 
     out = io.StringIO()
     csv.writer(out).writerows(rows)
+    d.web.pages["https://acme.example/careers"] += "<p>priya@acme.example, rahul@acme.example</p>"
+    d.web.company("bolt.example", "Bolt", "hr@bolt.example")
     with pytest.MonkeyPatch.context() as real:  # the made-up companies here end in .example, like the rows of the sample that are left out
         real.setattr(sheet, "EXAMPLES", re.compile("nothing at all"))
         got = d.room.act("sheet", {"name": "list.csv", "data": base64.b64encode(out.getvalue().encode()).decode()})["sheet"]

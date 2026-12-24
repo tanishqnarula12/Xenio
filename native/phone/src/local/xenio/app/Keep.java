@@ -7,7 +7,7 @@ import java.util.UUID;
 
 /** What this app remembers. */
 final class Keep {
-    static final String LOUD = "loud", EARPHONES = "earphones", NIGHT = "night", CALLS = "calls", LOUDER = "louder", UNLOCKED = "unlocked", WAKE = "wake";
+    static final String LOUD = "loud", EARPHONES = "earphones", NIGHT = "night", CALLS = "calls", LOUDER = "louder", UNLOCKED = "unlocked", WAKE = "wake", OTHERS = "others";
 
     private Keep() { }
 

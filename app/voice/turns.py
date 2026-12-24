@@ -192,7 +192,8 @@ class EarlyTranscriber:
                 # 2026-12-16: a pause after the first word ended the turn and only "What?" was heard
                 needed = min(self.patience_seconds, max(self.end_seconds, SHORT_WAIT_SECONDS))
             else:
-                needed = self.end_seconds
+                # who has spoken for a while stops between two sentences to think, and is not finished yet
+                needed = min(self.patience_seconds, self.end_seconds + max(0.0, getattr(recorder, "talked", 0.0) - 4.0) * 0.1)
             if quiet >= needed:
                 self.ended_early = quiet < self.patience_seconds
                 return True

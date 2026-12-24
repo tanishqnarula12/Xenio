@@ -322,7 +322,7 @@ class Office:
         """Who was written to and who answered, for what you ask here (only what changed since last time comes over)."""
         there, ids = self.store.get("people_there") or {}, {c["id"] for c in self._seen.get("campaigns") or []}
         old = there.get("rows", {})
-        rows = {k: p for k, p in {**old, **{p["id"]: p for p in back.get("people") or [] if isinstance(p, dict) and p.get("id")}}.items() if p["campaign"] in ids}
+        rows = {k: p for k, p in {**old, **{p["id"]: p for p in back.get("people") or [] if isinstance(p, dict) and p.get("id")}}.items() if p["campaign"] in ids and not p.get("gone")}
         if rows != old:
             self.store.put("people_there", {"at": back.get("people_at") or 0, "rows": rows})
         ready = sorted({x["prospect"] for x in self._seen.get("waiting") or [] if x.get("prospect") and x.get("from")})
@@ -338,7 +338,7 @@ class Office:
         x = self.store.get(f"sheet_{c['id']}")
         follows = {"link": {**{k: x[k] for k in ("gid", "name", "tab", "kinds", "seen")}, "url": link_to_sheet.address(x["doc"], x["gid"])}} if x else {}
         return {**{k: c[k] for k in keep}, **follows, "weekdays": bool(c["weekdays"]), "each_first": bool(c["each_first"]), "alone": bool(c["alone"]),
-                "companies": sheet.as_list(self.store._all("SELECT * FROM prospects WHERE campaign=? ORDER BY n", c["id"]))}
+                "companies": sheet.as_list(self.store._all("SELECT * FROM prospects WHERE campaign=? AND gone=0 ORDER BY n", c["id"]))}
 
     # ---- what the page asks ----
 

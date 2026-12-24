@@ -34,6 +34,8 @@ LIVE_TTL = 6 * 3600.0
 MEASURED: list[dict] = [
     {"id": "openrouter:nvidia/nemotron-3.5-super-vl:free", "label": "Nemotron 3.5 Super (free)", "provider": "OpenRouter",
      "seconds": 2.5, "free": True, "expires": True, "note": "fastest measured; free models can be withdrawn"},
+    {"id": "custom:nabh:deepseek-v4-1-flash", "label": "DeepSeek V4.1 Flash", "provider": "Nabh", "seconds": 4.7, "free": False, "expires": False,
+     "note": "cheapest good one, about Rs 2 for a small task; does not expire"},  # measured 2026-12-24: the same agent task right in 7.6 s
     {"id": "custom:nabh:deepseek-v4-pro", "label": "DeepSeek V4 Pro", "provider": "Nabh", "seconds": 5.0, "free": False,
      "expires": False, "note": "strong at tools and code; does not expire"},
     {"id": "custom:nabh:glm-5-2", "label": "GLM 5.2", "provider": "Nabh", "seconds": 5.5, "free": False, "expires": False,

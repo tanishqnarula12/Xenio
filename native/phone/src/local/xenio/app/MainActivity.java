@@ -86,7 +86,7 @@ public final class MainActivity extends Activity {
         String to = intent.getStringExtra("place"), mac = intent.getStringExtra("mac");
         place = to == null ? "" : to;
         intent.removeExtra("place");
-        boolean here = place.isEmpty() || java.util.Arrays.asList("talk", "menu", "today", "reminders", "mail", "said", "chats", "app").contains(place);
+        boolean here = place.isEmpty() || java.util.Arrays.asList("talk", "menu", "today", "reminders", "mail", "interviews", "messages", "said", "chats", "app").contains(place);
         if (!here && mac != null && mac.startsWith("https://") && Uri.parse(mac).getHost() != null && Uri.parse(mac).getHost().endsWith(".ts.net")) {
             leave(new Intent(Intent.ACTION_VIEW, Uri.parse(mac + "#/" + Uri.encode(place))));
         }

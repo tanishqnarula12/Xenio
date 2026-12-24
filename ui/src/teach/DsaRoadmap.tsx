@@ -64,6 +64,7 @@ export function DsaRoadmap({ data, busy, change }: { data: DsaStatus; busy: bool
           <span className="meta tabular">{done} of {data.stages.length} stages mastered</span>
           {s.stage && <button type="button" className="btn btn--quiet btn--small" disabled={busy} onClick={() => void change({ action: "dsa_settings", stage: "" })}>Follow the roadmap again</button>}
         </div>
+        {data.focus && !s.stage && <p className="rm-focus"><strong>{data.focus.who}, {data.focus.when}.</strong> Until then your problems come from what they ask for: {data.focus.names.join(", ")}.</p>}
         <ol className="rm-steps">
           {data.stages.map((st, i) => {
             const isOpen = open === st.key;

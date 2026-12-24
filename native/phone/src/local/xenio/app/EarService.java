@@ -51,7 +51,7 @@ public final class EarService extends Service {
 
     // ---- what you say with the name, for the call that it opens ----
 
-    static boolean take(int nobody, Ears.Heard to) { return one != null && one.wake.take(nobody, to); }
+    static boolean take(int nobody, boolean calm, Ears.Heard to) { return one != null && one.wake.take(nobody, calm, to); }
     static void enough() { if (one != null) one.wake.enough(); }
     /** True when it was listening to you. */
     static boolean deaf() { return one != null && one.wake.holds() && one.wake.stop(); }

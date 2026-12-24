@@ -21,7 +21,7 @@ log = logging.getLogger("xenio.mail")
 
 CARRIES_ON = 6 * 3600  # seconds after which what you say to the server is another chat
 SAMPLE_FILE = "xenio-companies.xlsx"  # in ui/public, made by `python -m app.mail.sheet ui/public/xenio-companies.xlsx`
-FROM_A_PHONE = ("send", "change", "rewrite", "stop", "drop", "write", "look", "settings", "seen", "date_in", "date_out", "prospect", "prospect_letters", "sheet", "me", "me_read",
+FROM_A_PHONE = ("send", "change", "rewrite", "stop", "drop", "write", "look", "settings", "seen", "date_in", "date_out", "prep", "prep_add", "prep_again", "prep_felt", "prep_call", "prospect", "prospect_letters", "prospect_delete", "sheet", "me", "me_read",
                 "campaign", *(f"campaign_{op}" for op in ("new", "change", "add", "again", "try", "start", "pause", "end", "delete", "sheet")))
 
 
@@ -114,6 +114,8 @@ class Post:
         part("dsa", self._dsa)
         part("tasks", lambda: [t.title for t in self.ctl._tasks().list(status="open", limit=5)])
         part("todo", lambda: [{"id": str(t.id), "title": self.ctl.redact(t.title), "due": t.due or ""} for t in self.ctl._tasks().list(status="open", limit=40)])
+        part("finished", lambda: [self.ctl.redact(t) for t in self.ctl._tasks().done_on(datetime.now().date())])
+        part("finished_day", lambda: datetime.now().date().isoformat())
         part("about", lambda: self.ctl.redact("\n".join(self.ctl._memory_files().entries("user")))[:1500])
         part("place", _place)
         part("phone", lambda: f"https://{self.ctl.remote.tailnet.host}/" if self.ctl.remote is not None and self.ctl.remote.tailnet.host else "")
@@ -138,7 +140,7 @@ class Post:
         if not coach.settings().get("started"):
             return {}
         s = coach.streak()
-        return {"streak": s["current"], "done": s["done_today"], "goal": s["goal"], "day": datetime.now().date().isoformat()}
+        return {"streak": s["current"], "done": s["done_today"], "goal": s["goal"], "today": s["today"], "day": datetime.now().date().isoformat()}
 
     def rang(self, ids: list[str]) -> None:
         """The server rang these while the Mac was away: not again here."""

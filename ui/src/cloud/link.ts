@@ -10,7 +10,11 @@ export interface Said {
   ask?: { id: string; text: string; yes: string } | null;
   links?: { title: string; url: string }[];
   wrong?: boolean;
+  /** an interview question: you think while you answer, so the microphone waits longer */
+  long?: boolean;
 }
+/** As much as one message takes (app/cloud/talk.py): nobody types that much, and a long text that you put in is not cut. */
+export const WORDS = 12_000;
 export interface TalkState { messages: Said[]; /** the earlier chat that this one carries on */ about?: { id: string; title: string } | null; live: { heard: string; doing: string; tool: string; words: string } | null }
 /** One line of an answer that is being made. */
 export interface Step extends Partial<TalkState> { doing?: string; tool?: string; heard?: string; words?: string; more?: string; over?: boolean; unheard?: string }
@@ -21,6 +25,8 @@ export interface CloudState {
   phone?: string;
   /** the server has XENIO's Android app to hand out */
   app?: boolean;
+  /** the other notifications on your phone (Messages.tsx) */
+  heard?: { on: boolean; n: number };
   reminders: { id: string; text: string; at: number; home: "mac" | "cloud"; once: boolean }[];
   today: { lines: string[]; events: { id?: string; title: string; start: string; end?: string; location?: string }[] };
 }

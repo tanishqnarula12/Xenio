@@ -129,9 +129,10 @@ class Watch:
         self.store.put("mac_seen", self.clock())
         kept = {"reminders": [{k: clip(r.get(k), 300) for k in ("id", "text", "next_run", "schedule")} | {"once": bool(r.get("once"))}
                               for r in list(said.get("reminders") or [])[:MAX_REMINDERS] if isinstance(r, dict)],
-                "dsa": {k: (said.get("dsa") or {}).get(k) for k in ("streak", "done", "goal", "day")}, "tasks": [clip(t, 160) for t in list(said.get("tasks") or [])[:20]],
+                "dsa": {k: (said.get("dsa") or {}).get(k) for k in ("streak", "done", "goal", "day", "today")}, "tasks": [clip(t, 160) for t in list(said.get("tasks") or [])[:20]],
                 "brief_at": clip(said.get("brief_at", BRIEF_AT), 5), "brief_done": clip(said.get("brief_done"), 10), "tz": clip(said.get("tz"), 60),
                 "todo": [{"id": clip(t.get("id"), 12), "title": clip(t.get("title"), 200), "due": clip(t.get("due"), 20)} for t in list(said.get("todo") or [])[:MAX_TASKS] if isinstance(t, dict)],
+                "finished": [clip(t, 160) for t in list(said.get("finished") or [])[:20]], "finished_day": clip(said.get("finished_day"), 10),
                 "about": str(said.get("about") or "")[:1500], "place": _place(said.get("place")), "phone": clip(said.get("phone"), 200)}
         before = self.store.get("mac") or {}
         if kept != before:
@@ -187,6 +188,8 @@ class Watch:
             self.store.put("errands", [e for e in self.store.get("errands", []) if e["id"] != task_id])
         else:
             self.errand("task_done", task=task_id)
+        today = self.now().date().isoformat()
+        self.store.put("finished", [*(x for x in self.store.get("finished", []) if x["day"] == today), {"title": task["title"], "day": today}])
         return task
 
     # ---- reminders ----
@@ -390,6 +393,8 @@ class Watch:
     def _dsa_done(self, dsa: dict) -> bool:
         return bool(dsa.get("done")) and dsa.get("day") == self.now().date().isoformat()
 
+    streak_from: Callable[[], str] = staticmethod(lambda: "20:30")  # later when the evening call says it first
+
     def _daily(self) -> None:
         now, mac = self.now(), self.store.get("mac") or {}
         day, clock = now.date().isoformat(), now.strftime("%H:%M")
@@ -402,7 +407,7 @@ class Watch:
             self.tell(hello + (f": {digest['n']} thing{'s need' if digest['n'] > 1 else ' needs'} you" if digest["n"] else ""), aloud.short(say, 380), urgent=False, tag="brief",
                       say=f"{hello}. It's {now:%A}, {now.day} {now:%B}. {say}")
         dsa = mac.get("dsa") or {}
-        if "20:30" <= clock < "23:30" and dsa.get("streak") and not self._dsa_done(dsa) and not self._once(f"streak:{day}"):
+        if self.streak_from() <= clock < "23:30" and dsa.get("streak") and not self._dsa_done(dsa) and not self._once(f"streak:{day}"):
             self.tell(f"Your {dsa['streak']}-day streak ends tonight", "One problem keeps it. A re-solve counts too.", urgent=True, tag="streak")
 
     def step(self) -> None:

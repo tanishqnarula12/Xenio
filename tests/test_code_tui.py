@@ -162,7 +162,7 @@ def test_an_at_mention_attaches_the_file_and_counts_as_read(tmp_path):
 def test_model_picker_with_arrows_and_a_model_that_cannot_call_tools_is_refused(tmp_path):
     root = project(tmp_path)
     FakeModel.probes["nabh:deepseek-v4-pro"] = 0.4
-    tui, console = make(tmp_path, root, ["/model"], keys=["down", "c-m"])  # row 2 of the measured list: deepseek-v4-pro
+    tui, console = make(tmp_path, root, ["/model"], keys=["down", "down", "c-m"])  # row 3 of the measured list: deepseek-v4-pro
     asyncio.run(tui.run())
     assert tui.agent.session.model == "nabh:deepseek-v4-pro" and "Now using nabh:deepseek-v4-pro" in screen(console)
     FakeModel.probes["nabh:chatty"] = ModelError("nabh:chatty did not call a tool when asked", "refused")

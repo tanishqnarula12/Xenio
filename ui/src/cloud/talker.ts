@@ -99,7 +99,7 @@ export class Talker {
     this.set({ phase: "listening", error: null, ...QUIET });
     let sound: Blob | null = null;
     try {
-      const recording = await this.recorder({ small: true, maxSeconds: 60, ...(answering ? { noSpeechSeconds: 6 } : {}) });
+      const recording = await this.recorder({ small: true, ...(this.now.messages.at(-1)?.long ? { silenceSeconds: 3.2, noSpeechSeconds: 20 } : answering ? { noSpeechSeconds: 6 } : {}) });
       if (mine !== this.turn) { recording.cancel(); return; }
       this.recording = recording;
       sound = await recording.done;

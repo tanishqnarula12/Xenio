@@ -409,7 +409,7 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
         barge_in=r.bool("XENIO_BARGE_IN", True),
         input_device=r.device("XENIO_INPUT_DEVICE"),
         output_device=r.device("XENIO_OUTPUT_DEVICE"),
-        max_record_seconds=r.float("XENIO_MAX_RECORD_SECONDS", 15.0, minimum=2),
+        max_record_seconds=r.float("XENIO_MAX_RECORD_SECONDS", 300.0, minimum=2),
         silence_seconds=r.float("XENIO_SILENCE_SECONDS", 1.0, minimum=0.3),
         start_timeout=r.float("XENIO_LISTEN_TIMEOUT", 6.0, minimum=1),
         speech_threshold=r.float("XENIO_SPEECH_THRESHOLD", 0.0, minimum=0.0) or None,
