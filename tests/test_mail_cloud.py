@@ -111,9 +111,11 @@ class Calendar:
 
 class Model:
     def __init__(self):
-        self.says, self.asked = {}, []
+        self.says, self.asked, self.look = {}, [], {}
 
     def chat_json(self, messages, **_):
+        if messages[0]["content"].startswith("You read an answer over") and not isinstance(self.says, Exception):  # the second reader
+            return {"not_known": "", "not_answered": "", "yes_to": "nothing", **self.look}
         self.asked.append(messages)
         if isinstance(self.says, Exception):
             raise self.says

@@ -26,7 +26,7 @@ CAMPAIGN = ("cold", "follow")  # the kinds of letters that a campaign sends (app
 TABLES = ("mail", "letters", "record", "kept", "campaigns", "prospects", "dates")
 _TABLES = """
 CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, thread TEXT, sender TEXT, address TEXT, subject TEXT, at REAL, importance TEXT,
-  summary TEXT, deadline TEXT, did TEXT, remind REAL, todo TEXT DEFAULT '', seen INTEGER DEFAULT 0, prospect TEXT DEFAULT '', due TEXT DEFAULT '');
+  summary TEXT, deadline TEXT, did TEXT, remind REAL, todo TEXT DEFAULT '', seen INTEGER DEFAULT 0, prospect TEXT DEFAULT '', due TEXT DEFAULT '', good INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS letters (id TEXT PRIMARY KEY, kind TEXT, state TEXT, to_address TEXT, subject TEXT, body TEXT, thread TEXT, reply_to TEXT,
   refs TEXT, mail TEXT, origin TEXT, why TEXT, send_at REAL, made REAL, changed REAL, sent REAL, gmail TEXT, error TEXT, about TEXT, looked REAL, prospect TEXT, attach TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS campaigns (id TEXT PRIMARY KEY, name TEXT, state TEXT, goal TEXT, about TEXT, how TEXT, per_day INTEGER, follow INTEGER, weekdays INTEGER, from_time TEXT,
@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS letters_state ON letters (state);
 """
 # columns that a mail.db from before does not have
 _LATER = (("prospects", "role", "TEXT DEFAULT ''"), ("prospects", "title", "TEXT DEFAULT ''"), ("prospects", "own", "INTEGER DEFAULT 0"), ("prospects", "way", "TEXT DEFAULT ''"), ("letters", "attach", "TEXT DEFAULT ''"), ("mail", "todo", "TEXT DEFAULT ''"),
-          ("mail", "seen", "INTEGER DEFAULT 0"), ("mail", "prospect", "TEXT DEFAULT ''"), ("mail", "due", "TEXT DEFAULT ''"), ("campaigns", "alone", "INTEGER DEFAULT 1"),
+          ("mail", "seen", "INTEGER DEFAULT 0"), ("mail", "prospect", "TEXT DEFAULT ''"), ("mail", "due", "TEXT DEFAULT ''"), ("mail", "good", "INTEGER DEFAULT 0"), ("campaigns", "alone", "INTEGER DEFAULT 1"),
           ("prospects", "proof", "TEXT DEFAULT ''"), ("prospects", "former", "TEXT DEFAULT ''"), ("prospects", "gone", "INTEGER DEFAULT 0"))
 
 
@@ -119,7 +119,7 @@ class MailStore:
 
     def add_mail(self, m: dict) -> None:
         words = ("id", "thread", "sender", "address", "subject", "importance", "summary", "deadline", "did", "todo", "prospect", "due")
-        self._do(f"INSERT OR REPLACE INTO mail ({','.join(words)},at,remind) VALUES ({','.join('?' * len(words))},?,?)", *(m.get(k) or "" for k in words), m.get("at") or self.clock(), m.get("remind"))
+        self._do(f"INSERT OR REPLACE INTO mail ({','.join(words)},at,remind,good) VALUES ({','.join('?' * len(words))},?,?,?)", *(m.get(k) or "" for k in words), m.get("at") or self.clock(), m.get("remind"), int(bool(m.get("good"))))
 
     def mail(self, limit: int = 40) -> list[dict]:
         return self._all("SELECT * FROM mail WHERE did != 'before' ORDER BY at DESC LIMIT ?", limit)

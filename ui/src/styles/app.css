@@ -3879,6 +3879,12 @@ button.cp-heat__day:focus-visible, button.cp-heat__day.is-picked { outline: none
 .ml-write label { display: grid; gap: var(--s-1); }
 .ml-write :is(input, textarea, select) { width: 100%; }
 .ml-write textarea, .ml-settings textarea { padding: 10px 12px; line-height: 1.5; resize: vertical; }
+.ml-write .ml-write__who { justify-self: start; margin: 0; } .ml-write__who button { display: inline-flex; align-items: center; gap: 6px; }
+.ml-write .ml-write__body { field-sizing: content; min-height: 11em; max-height: 55vh; }
+.ml-write label.choice { display: flex; align-items: center; gap: 8px; } .ml-write label.choice input { width: auto; height: auto; }
+.ml-sent:empty { display: none; }
+.ml-in__side { display: grid; justify-items: end; align-content: start; gap: 2px; } .ml-in__side .btn { min-width: 36px; padding-inline: 8px; }
+.ml-in .ml-in__good { color: var(--ok); }
 .ml-ins, .ml-gones { display: grid; gap: 2px; }
 .ml-in { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: var(--s-2); padding: 11px var(--s-2); border-radius: var(--r-panel); }
 .ml-in__mark { padding-top: 3px; color: var(--attention); }

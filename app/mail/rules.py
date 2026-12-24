@@ -13,7 +13,9 @@ ADDRESS = re.compile(r"[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*
 _NO_REPLY = re.compile(r"(^|[._+-])(no|do[._-]?not|dont)[._-]?reply|mailer[._-]?daemon|postmaster|^bounce|^notifications?@|^alerts?@|^newsletter|^updates?@", re.IGNORECASE)
 BLANK = re.compile(r"\[[^\]\n]{2,80}\]")  # [the time that suits you]: the writer did not know, you do
 ALONE_KINDS = ("thanks", "received", "greeting")  # all XENIO may answer in its own words without asking
+ALONE_FRIENDLY = (*ALONE_KINDS, "personal")  # and to a real person who wrote something kind, a few plain words back
 ALONE_A_DAY = 10
+STRANGERS_A_DAY = 3  # of those, to people you never wrote to: an answer tells a spammer that somebody lives here
 ALONE_LENGTH = 420
 # a letter in XENIO's own words that has any of this in it is one you should see first: links, addresses, numbers, money, dates, promises, secrets
 _NEEDS_EYES = re.compile(
@@ -57,14 +59,27 @@ def is_bulk(headers: dict[str, str], address: str) -> bool:
     return not address or bool(_NO_REPLY.search(address))
 
 
+# placements, tests, interviews: such a mail is always read, whoever sent it to however many (a college office writes to a whole batch, over a list)
+CAREER = re.compile(r"\b(?:placements?|campus (?:drive|recruitment|hiring|connect)|(?:recruitment|hiring|pool|off[- ]campus|on[- ]campus) drive|training (?:and|&) placement|t ?& ?p cell|tpo|pre[- ]placement|shortlist(?:ed|ing)?|offer letter|joining (?:letter|date)|"
+                    r"(?:online|aptitude|coding|technical|written|assessment) (?:test|assessment|round)|assessment link|hacker(?:rank|earth)|amcat|cocubes|(?:technical|hr|final|virtual|telephonic) (?:interview|round)|interview (?:schedule|call|slot|round|link|process|invitation)|"
+                    r"internship (?:drive|offer|opportunit(?:y|ies)|programme?)|eligible (?:students|candidates|branches)|your application)\b", re.IGNORECASE)
+
+
+def came_from_there(results: str) -> bool:
+    """Gmail saw that the sending server may use this address (SPF or DKIM). Weaker than ``is_verified``, for a college without DMARC: enough to ring you, never enough to answer."""
+    head, _, rest = (results or "").partition(";")
+    return head.strip().lower().split(" ")[0] == "mx.google.com" and bool(re.search(r"\b(?:dmarc|dkim|spf)=pass\b", rest, re.IGNORECASE)) and not re.search(r"\bdmarc=fail\b", rest, re.IGNORECASE)
+
+
 def is_verified(results: str) -> bool:
     """Gmail itself checked that this came from who it says (DMARC). Read only from Gmail's own header: a sender can write one too."""
     head, _, rest = (results or "").partition(";")
     return head.strip().lower().split(" ")[0] == "mx.google.com" and bool(re.search(r"\bdmarc=pass\b", rest, re.IGNORECASE))
 
 
-def may_go_alone(*, settings: dict, verdict: dict, body: str, known: bool, verified: bool, bulk: bool, to_you: bool, today: int, in_thread: int, rule: dict | None = None) -> str:
-    """"" when this answer may go without your yes, otherwise why not (shown to you with the letter)."""
+def may_go_alone(*, settings: dict, verdict: dict, body: str, known: bool, verified: bool, bulk: bool, to_you: bool, today: int, in_thread: int, rule: dict | None = None,
+                 strangers: int = 0) -> str:
+    """"" when this answer may go without your yes, otherwise why not (shown to you with the letter). ``strangers``: answers of today to people you never wrote to."""
     if not settings.get("alone"):
         return "you want to see every answer first"
     if bulk:
@@ -79,9 +94,12 @@ def may_go_alone(*, settings: dict, verdict: dict, body: str, known: bool, verif
         return "XENIO already sent enough by itself today"
     if rule is not None:  # your own words, written by you for exactly this
         return ""
-    if not known:
+    good = verdict.get("good") is True  # a model's word: it opens this door only for a few plain words, which the checks below still read
+    if not known and not good:
         return "you have not written to this person before"
-    if verdict.get("kind") not in ALONE_KINDS or verdict.get("importance") in ("urgent", "important"):
+    if not known and strangers >= STRANGERS_A_DAY:
+        return "XENIO answered enough people today whom you do not know yet"
+    if verdict.get("kind") not in (ALONE_FRIENDLY if good else ALONE_KINDS) or verdict.get("importance") in ("urgent", "important"):
         return "it needs a real answer from you"
     if len(body) > ALONE_LENGTH or BLANK.search(body) or _NEEDS_EYES.search(body):
         return "the answer says something you should check"

@@ -226,3 +226,58 @@ describe("when the Mac is away", () => {
     expect(localStorage.getItem("xenio.cloud")).toBeNull();
   });
 });
+
+describe("writing a letter yourself", () => {
+  const open = () => { fireEvent.click(screen.getByRole("button", { name: "Write" })); return within(screen.getByRole("form", { name: "New email" })); };
+
+  it("sends your own words with one press", async () => {
+    const spy = desk({ can_send: true }), form = open();
+    expect(form.getByRole("button", { name: "Send" })).toBeDisabled();
+    fireEvent.change(form.getByLabelText("To"), { target: { value: " priya@example.com " } });
+    fireEvent.change(form.getByLabelText("Subject"), { target: { value: "Friday" } });
+    fireEvent.change(form.getByLabelText("Message"), { target: { value: "Hi Priya,\n\nsee you there.\n\nSam" } });
+    fireEvent.click(form.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("write", { to: "priya@example.com", subject: "Friday", body: "Hi Priya,\n\nsee you there.\n\nSam", key: expect.stringMatching(/^[0-9a-f]{24}$/), send: true }));
+    expect(await screen.findByText("Sent to priya@example.com.")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "New email" })).not.toBeInTheDocument();
+    expect(open().getByLabelText("Message")).toHaveValue(""); // the next one begins empty
+  });
+
+  it("keeps your words when it does not go, and sends the same letter again", async () => {
+    let fail = true;
+    const spy = desk({ can_send: true }, async () => { if (fail) throw new Error("Could not reach Google"); return mailState({ on: true }); }), form = open();
+    fireEvent.change(form.getByLabelText("To"), { target: { value: "a@b.in" } });
+    fireEvent.change(form.getByLabelText("Message"), { target: { value: "Hello" } });
+    fireEvent.click(form.getByRole("button", { name: "Send" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Could not reach Google");
+    fireEvent.click(form.getByRole("button", { name: "Close" }));
+    const again = open();
+    expect(again.getByLabelText("Message")).toHaveValue("Hello");
+    fail = false;
+    fireEvent.click(again.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Sent to a@b.in.")).toBeInTheDocument();
+    const [first, second] = spy.mock.calls.map((c) => (c[1] as { key: string }).key);
+    expect(second).toBe(first); // one letter, however often you press
+  });
+
+  it("answers an email that came in, in its conversation; nobody can answer a robot", async () => {
+    const came = (id: string, sender: string, address: string, good = 0) => ({ id, thread: "t9", sender, address, subject: "Well done", at: 1000, importance: "normal" as const, summary: "Congratulates you.", deadline: "", did: "kept", remind: null, good });
+    const spy = desk({ can_send: true, mail: [came("m9", "Prof. Rao", "rao@college.example", 1), came("m8", "Shop", "no-reply@shop.example")] });
+    expect(screen.getByLabelText("Good to hear")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Answer Shop" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Answer Prof. Rao" }));
+    const form = within(screen.getByRole("form", { name: "Answer to Prof. Rao" }));
+    fireEvent.change(form.getByLabelText("Message"), { target: { value: "Thank you, sir!" } });
+    fireEvent.click(form.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("write", expect.objectContaining({ mail: "m9", body: "Thank you, sir!", send: true })));
+  });
+
+  it("lets XENIO write it, for your yes", async () => {
+    const spy = desk({ can_send: true }), form = open();
+    fireEvent.click(form.getByRole("button", { name: "XENIO writes it" }));
+    fireEvent.change(form.getByLabelText("To"), { target: { value: "lab@example.com" } });
+    fireEvent.change(form.getByLabelText("What should it say?"), { target: { value: "Ask if it is open" } });
+    fireEvent.click(form.getByRole("button", { name: "Write it" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("write", { to: "lab@example.com", request: "Ask if it is open" }));
+  });
+});

@@ -60,9 +60,9 @@ def counted(room, days_ago: int) -> dict:
 
 
 def matters(room, listed: set[str]) -> list[dict]:
-    """Other important mail since yesterday, the most urgent first: good to know, and nothing to do about it. ``listed``: what is on the list above already."""
-    rows = room.store._all("SELECT id, thread, sender, summary, importance, deadline, at FROM mail WHERE importance IN ('urgent','important') AND seen=0 AND prospect='' AND did NOT IN ('before','ignored','yourself','answered') AND at>=? "
-                           "ORDER BY importance DESC, at DESC LIMIT 20", room.outreach.midnight(1))
+    """Other important mail since yesterday, the most urgent first, then the ordinary ones that are good to hear: nothing to do about it. ``listed``: what is on the list above already."""
+    rows = room.store._all("SELECT id, thread, sender, summary, importance, deadline, at FROM mail WHERE (importance IN ('urgent','important') OR good=1) AND seen=0 AND prospect='' AND did NOT IN ('before','ignored','yourself','answered') AND at>=? "
+                           "ORDER BY CASE importance WHEN 'urgent' THEN 0 WHEN 'important' THEN 1 ELSE 2 END, at DESC LIMIT 20", room.outreach.midnight(1))
     return [m for m in rows if m["id"] not in listed][:6]
 
 

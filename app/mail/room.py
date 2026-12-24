@@ -32,6 +32,7 @@ log = logging.getLogger("xenio.mail")
 LOOK_EVERY = 60.0
 NEW_MAIL = "in:inbox newer_than:{days}d -from:me"
 ELSEWHERE = "in:anywhere -in:inbox -in:trash newer_than:7d -from:me"
+GOOD_A_DAY = 6  # ordinary mails that XENIO tells you of because you would be glad to hear it; more stand on the page
 AT_ONCE = 8  # new messages worked through in one look
 TRIES = 3  # looks at a message no model could read, before it is taken as it is
 CHECK_EVERY = 300  # seconds between looks at whether you answered a waiting email yourself
@@ -41,7 +42,8 @@ REMIND_A_DAY = 5
 HOLD_LEAST = 10  # minutes in which you can stop an answer to a company
 OWN_SUBJECT = ("new", "cold")  # letters that start a conversation
 SEND_LIMIT = 40  # letters a day, whoever approved them: a mistake cannot become a flood
-FOR_NOBODY = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"}  # Gmail's own sorting: no model is paid to read these
+CALLS_A_DAY = 4  # about ordinary mail; an urgent one rings besides
+FOR_NOBODY = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"}  # Gmail's own sorting: no model is paid to read these. (Not CATEGORY_FORUMS: a college writes to its students over a list, and until 2026-12-24 that was thrown out unread)
 
 
 class Mailroom:
@@ -184,13 +186,14 @@ class Mailroom:
         if talk or prospect:  # the older mail under it is known already
             mail, talk = {**mail, "body": rules.own_words(mail["body"])}, [{**m, "body": rules.own_words(m["body"])} for m in talk]
         style, words = self.store.examples(), f"{mail['subject']} {mail['body'][:3000]}"
+        career = bool(rules.CAREER.search(words))
         times = self.diary.times(mail["thread"]) if not bulk and (prospect or rules.MEETING.search(words)) else None
         try:
-            if bulk and not prospect and not mail.get("important") and FOR_NOBODY & set(mail.get("labels") or ()) and not any(r["do"] == "tell" for r in settings["rules"]):
+            if bulk and not prospect and not career and not mail.get("important") and FOR_NOBODY & set(mail.get("labels") or ()) and not any(r["do"] == "tell" for r in settings["rules"]):
                 verdict = {**reader.summary_without_model(mail), "importance": "low"}
             else:
                 verdict = reader.understand(self.model(prospect["campaign"] if prospect else ""), mail, settings, today=self.now().strftime("%A %Y-%m-%d %H:%M"),
-                                            before=[m for m in talk if m["at"] <= mail["at"]], style=[] if bulk else style, bulk=bulk and not prospect,
+                                            before=[m for m in talk if m["at"] <= mail["at"]], style=[] if bulk else style, bulk=bulk and not prospect and not career,
                                             free=self.diary.free(times, words),
                                             wrote=self.outreach.context(prospect) if prospect else None)
         except Exception as exc:  # noqa: BLE001 - the models are away: try again at the next look, then do without
@@ -198,14 +201,19 @@ class Mailroom:
             if self._missed[mail_id] < TRIES and not isinstance(exc, OverBudget):
                 log.info("An email waits: no model answered (%s)", type(exc).__name__)
                 return 0
-            verdict = reader.summary_without_model(mail)
+            verdict = {**reader.summary_without_model(mail), "placement": career and not FOR_NOBODY & set(mail.get("labels") or ())}
         self._missed.pop(mail_id, None)
+        advert = bool(FOR_NOBODY & set(mail.get("labels") or ()))
+        if verdict["importance"] == "low" or advert:  # junk stays quiet, however glad or urgent it sounds
+            verdict = {**verdict, "good": False, "call": False, "placement": verdict["placement"] and verdict["importance"] != "low"}
+        if verdict["placement"] and verdict["importance"] != "urgent":  # a job or an internship of yours: you always hear of it
+            verdict["importance"] = "important"
         rule = {r["id"]: r for r in settings["rules"]}
         mine = [rule[r] for r in verdict["rules"]]
         ignore, always = any(r["do"] == "ignore" for r in mine), any(r["do"] == "tell" for r in mine)
         own_words = next((r for r in mine if r["do"] == "reply"), None)
         row = {"id": mail_id, "thread": mail["thread"], "sender": rules.name_of(mail["sender"]), "address": address, "subject": clip(mail["subject"], 200),
-               "at": mail["at"], **{k: verdict[k] for k in ("importance", "summary", "deadline", "todo", "due")}, "did": "kept"}
+               "at": mail["at"], **{k: verdict[k] for k in ("importance", "summary", "deadline", "todo", "due", "good")}, "did": "kept"}
         for old in self.store.in_thread(mail["thread"]):
             self._withdraw(old, "a newer email came in this conversation")
         letter = None
@@ -223,7 +231,8 @@ class Mailroom:
         if not ignore and not answered:
             row["remind"] = self._deadline(row, verdict, rules.is_verified(headers.get("authentication-results", "")))
         self.store.add_mail(row)
-        self._announce(row, letter, always, ignore, "" if ignore else self._agreed(mail, row, bulk))
+        settled = "" if ignore else self._agreed(mail, row, bulk)
+        self._announce(row, letter, always, ignore, settled, verdict["call"] and not ignore and not answered and self._may_ring(headers), rules.came_from_there(headers.get("authentication-results", "")))
         return 1
 
     def _agreed(self, mail: dict, row: dict, bulk: bool) -> str:
@@ -381,21 +390,29 @@ class Mailroom:
             why_not = self.outreach.why_not_alone(prospect, mail, verdict, body, times, verified, to_you)
         else:
             why_not = rules.may_go_alone(settings=settings, verdict=verdict, body=body, known=self._knows(row["address"]), verified=verified, bulk=bulk, to_you=to_you,
-                                         today=self.store.alone_since(now - 86400), in_thread=self.store.alone_since(0, thread=mail["thread"]), rule=own_words)
+                                         today=self.store.alone_since(now - 86400), in_thread=self.store.alone_since(0, thread=mail["thread"]), rule=own_words,
+                                         strangers=len(self._strangers()))
             if not own_words and (named := times_offered(body, self.now())) and (any(named) or not why_not):  # it says when you can: is that so?
                 why_not = self.diary.wrong_time(times or self.diary.times(mail["thread"]), body) or why_not
         if not why_not and to != row["address"]:
             why_not = "the answer would go to a different address than the one that wrote"
         if not why_not and not own_words and not auto and rules.repeats(body, style):
             why_not = "it repeats words from another letter of yours"
+        if not why_not and not own_words and not auto:  # "college is going well": a second model looks for what nobody told XENIO about you
+            try:
+                why_not = reader.second_look(self.model(), row["sender"], mail["body"], body, "", settings)
+            except Exception:  # noqa: BLE001 - nobody could look it over, so you do
+                why_not = "nobody could read it over just now"
         if not why_not and not self.gmail.can_send():
             why_not = "XENIO may not send email yet"
         subject = mail["subject"] if mail["subject"].lower().startswith("re:") else f"Re: {mail['subject']}"
         refs = " ".join(x for x in (headers.get("references", ""), headers.get("message-id", "")) if x)
+        if not why_not and not own_words and not auto and not self._knows(row["address"]):
+            self.store.put("strangers", [*self._strangers(), now])
         return self.store.add({
             "kind": "reply", "state": "waiting" if why_not else "holding", "to_address": to, "subject": clip(subject, 240), "body": body, "thread": mail["thread"],
             "reply_to": clip(headers.get("message-id"), 300), "refs": clip(refs, 1800), "mail": mail["id"], "origin": "xenio" if why_not else "auto" if auto else "alone",
-            "why": why_not or (f"your rule: {own_words['when']}" if own_words else "XENIO knows the answer" if auto else "a short answer to someone you know"),
+            "why": why_not or (f"your rule: {own_words['when']}" if own_words else "XENIO knows the answer" if auto else "a few kind words back"),
             "send_at": None if why_not else self._goes_at(body) if auto else now + settings["hold_minutes"] * 60, "about": verdict["summary"], "prospect": prospect["id"] if prospect else "",
             "attach": self.outreach.me()["resume"] if verdict["attach"] and not own_words else ""}, "written by XENIO" if why_not else "written by XENIO, to go by itself")
 
@@ -408,6 +425,20 @@ class Mailroom:
         soon = any(t and t < morning + timedelta(hours=3) for t in times_offered(body, self.now()))
         return (at if soon else morning).timestamp()
 
+    def _strangers(self) -> list[float]:
+        """When XENIO answered somebody by itself today whom you never wrote to."""
+        return [at for at in self.store.get("strangers", []) if at > self.clock() - 86400]
+
+    def _glad(self, row: dict) -> bool:
+        """An ordinary mail that you would be glad to hear of; a few a day, so that it stays something nice."""
+        if not row.get("good"):
+            return False
+        told = [at for at in self.store.get("told_good", []) if at > self.clock() - 86400]
+        if len(told) >= GOOD_A_DAY:
+            return False
+        self.store.put("told_good", [*told, self.clock()])
+        return True
+
     def _knows(self, address: str) -> bool:
         """You have written to them yourself before (letters XENIO sent alone do not make a friend)."""
         known = self.store.get("known", {})
@@ -418,17 +449,26 @@ class Mailroom:
             self.store.put("known", known)
         return True
 
-    def _announce(self, row: dict, letter: dict | None, always: bool, ignore: bool, settled: str = "") -> None:
+    def _may_ring(self, headers: dict) -> bool:
+        """Worth a call, says the model; but a mail whose sender is in doubt does not ring your phone, and it rings only a few times a day."""
+        rang = [at for at in self.store.get("rang", []) if at > self.clock() - 86400]
+        if len(rang) >= CALLS_A_DAY or not rules.came_from_there(headers.get("authentication-results", "")):
+            return False
+        self.store.put("rang", [*rang, self.clock()])
+        return True
+
+    def _announce(self, row: dict, letter: dict | None, always: bool, ignore: bool, settled: str = "", call: bool = False, sure: bool = True) -> None:
+        """``sure``: Gmail saw that it comes from where it says. "Your account is blocked!" from anybody else does not ring your phone or wake you."""
         if ignore:
             return
-        who, urgent = row["sender"] or row["address"], row["importance"] == "urgent"
+        who, urgent = row["sender"] or row["address"], row["importance"] == "urgent" and sure
         if letter is not None and letter["state"] == "holding":
-            self.tell(f"Answering {who} {self._soon(letter['send_at'])}", " ".join(x for x in (clip(letter["body"], 200), settled) if x), urgent=urgent, tag=letter["id"])
+            self.tell(f"Answering {who} {self._soon(letter['send_at'])}", " ".join(x for x in (clip(letter["body"], 200), settled) if x), urgent=urgent, tag=letter["id"], call=call)
         elif letter is not None:
-            self.tell(f"{who}: your yes?", " ".join(x for x in (row["summary"], settled, "An answer is ready.") if x), urgent=urgent, tag=letter["id"])
-        elif always or urgent or settled or row["importance"] == "important":
+            self.tell(f"{who}: your yes?", " ".join(x for x in (row["summary"], settled, "An answer is ready.") if x), urgent=urgent, tag=letter["id"], call=call)
+        elif always or urgent or row["importance"] == "urgent" or settled or call or row["importance"] == "important" or self._glad(row):
             due = "" if settled else (f"Due: {row['deadline']}." if row["deadline"] else "") + (" XENIO will remind you." if row.get("remind") else "")
-            self.tell(who, " ".join(x for x in (row["summary"], settled, due.strip()) if x), urgent=urgent, tag=f"mail-{row['id']}")
+            self.tell(who, " ".join(x for x in (row["summary"], settled, due.strip()) if x), urgent=urgent, tag=f"mail-{row['id']}", call=call)
 
     # ---- sending ----
 
@@ -563,7 +603,7 @@ class Mailroom:
             self._did(letter, "kept")
             self.outreach.went(lid)
         elif op == "write":
-            return {**self.state(), "made": self.compose(p)["id"]}
+            return {**self.state(), "made": self._write_or_send(p)}
         elif op == "look":
             threading.Thread(target=self.look, args=(True,), name="xenio-mail-look", daemon=True).start()
         elif op == "settings":
@@ -588,17 +628,60 @@ class Mailroom:
             raise MailError("the mailroom does not know that")
         return self.state()
 
-    def compose(self, p: dict) -> dict:
-        """A new letter, for your yes: from what you ask ("request"), or with its words given."""
-        to = str(p.get("to") or "").strip()
-        address = rules.address_of(to)
+    def _write_or_send(self, p: dict) -> str:
+        """"send": your own words, out with this one press. ``mail``: the email it answers. ``key``: this very letter, so that a second press on a weak line never sends it twice."""
+        key, sends, body = clip(p.get("key"), 40), p.get("send") is True, reader.clean_letter(p.get("body"))
+        if sends and not body:
+            raise MailError("the letter is empty")
+        if sends and (blank := rules.BLANK.search(body)):
+            raise MailError(f"fill in {blank.group(0)} first")
+        made = self.store.get("written", {})
+        letter = self.store.letter(made.get(key, "")) if key else None
+        if letter is None:
+            letter = self.answer_to(str(p["mail"]), body, "you wrote it") if p.get("mail") and body else self.compose(p)
+            if key:
+                self.store.put("written", dict([*made.items(), (key, letter["id"])][-30:]))
+        elif sends and letter["state"] in OPEN:  # it did not go the first time, and you may have changed it since
+            self._change(letter["id"], {k: p[k] for k in ("subject", "body", "attach") if k in p})
+            if not p.get("mail") and self._to(p) != letter["to_address"]:
+                self.store.move(letter["id"], ("waiting", "failed"), "waiting", "to somebody else", to_address=self._to(p))
+        if sends and letter["state"] not in ("sent", "sending"):
+            self.act("send", {"id": letter["id"]})
+        return letter["id"]
+
+    def answer_to(self, mail_id: str, body: str, why: str = "you asked for it") -> dict:
+        """An answer in the conversation of that email. It waits for your Send."""
+        mail = self.gmail.whole(mail_id)
+        headers = mail["headers"]
+        to = rules.address_of(headers.get("reply-to", "")) or rules.address_of(mail["sender"])
+        if to == self.gmail.account().lower():  # the last one in it was your own: it goes to whom that went
+            to = rules.address_of(headers.get("to", ""))
+        if old := next((x for x in self.store.in_thread(mail["thread"]) if x["kind"] == "reply"), None):  # the one that XENIO wrote by itself: your words take its place
+            self.act("change", {"id": old["id"], "body": body})
+            return old
+        subject = mail["subject"] if mail["subject"].lower().startswith("re:") else f"Re: {mail['subject']}"
+        refs = " ".join(x for x in (headers.get("references", ""), headers.get("message-id", "")) if x)
+        p = self.store.one("mail", mail_id)
+        return self.store.add({"kind": "reply", "to_address": to, "subject": clip(subject, 240), "body": body, "thread": mail["thread"], "reply_to": clip(headers.get("message-id"), 300), "refs": clip(refs, 1800),
+                               "mail": mail_id if p else "", "prospect": (p or {}).get("prospect") or "", "about": (p or {}).get("summary") or clip(mail["subject"], 160), "origin": "you", "why": why}, "written by you" if why == "you wrote it" else "written because you asked")
+
+    @staticmethod
+    def _to(p: dict) -> str:
+        address = rules.address_of(str(p.get("to") or "").strip())
         if not address:
             raise MailError("who is it for? Give an email address")
+        return address
+
+    def compose(self, p: dict) -> dict:
+        """A new letter, for your yes: from what you ask ("request"), or with its words given."""
+        address = self._to(p)
         subject, body = clip(p.get("subject"), 200), reader.clean_letter(p.get("body"))
-        if not body:
+        mine = bool(body)
+        if not mine:
             made = self._write(str(p.get("request") or ""), None)
             subject, body = subject or made["subject"], made["body"]
-        return self.store.add({"kind": "new", "to_address": address, "subject": subject or "(no subject)", "body": body, "origin": "you", "why": "you asked for it"}, "written because you asked")
+        return self.store.add({"kind": "new", "to_address": address, "subject": subject or "(no subject)", "body": body, "origin": "you", "why": "you wrote it" if mine else "you asked for it",
+                               "attach": self.outreach.me()["resume"] if p.get("attach") is True else ""}, "written by you" if mine else "written because you asked")
 
     def _write(self, request: str, before: dict | None) -> dict:
         if not request.strip():

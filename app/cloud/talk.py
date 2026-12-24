@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 
+from app.cloud import goodbye
 from app.cloud.agenda import HANG_UP, Agenda, about, hang_up, means, read_out, send_it
 from app.cloud.evening import Evening, wakes_at
 from app.cloud.chats import Chats, around
@@ -104,11 +105,12 @@ TOOLS = [
     _tool("phone_messages", "WhatsApp and other messages that came to their phone in the last days. Without a name: which of them matter.", who="a person or a group; leave out for all"),
     _tool("answer_message", "Answer somebody in WhatsApp or another chat app, where that chat wrote to them in the last days. Their yes sends it: this does not.", "who text", who="the person or group", text="the message exactly as it is sent, in the words they gave you, in the language of that chat"),
     _tool("find_chat", "What you two said in earlier chats, also on their Mac.", "query", query="one or two words that were surely said, like: internship"),
+    _tool("hang_up", "End this phone call. Whenever they want the call to end, in whatever words or language, also when speech recognition wrote it a little wrong (\"you can hung up\"). What they asked for before that you do first.", ""),
     _tool("remember", "Keep something about them for good, only when they ask you to.", "fact", fact="one short sentence"),
 ]
 DOING = {"phone_messages": "Looking at your messages", "answer_message": "Writing the message", "look_calendar": "Looking at your calendar", "add_to_calendar": "Putting it in your calendar", "change_calendar": "Changing your calendar", "find_mail": "Looking through your mail",
          "read_mail": "Reading the email", "find_chat": "Looking through our chats", "write_email": "Writing it", "open_draft": "Opening the letter", "settle_date": "Seeing to your calendar", "remind": "Setting the reminder", "evening_call": "Changing the evening call", "remove_reminder": "Taking the reminder away", "tasks": "Changing your list",
-         "outreach": "Looking at your outreach", "search_web": "Searching the web", "read_page": "Reading a page", "weather": "Looking at the weather", "remember": "Keeping it in mind"}
+         "outreach": "Looking at your outreach", "search_web": "Searching the web", "read_page": "Reading a page", "weather": "Looking at the weather", "remember": "Keeping it in mind", "hang_up": "Hanging up"}
 
 ACTS = {"answer_message", "settle_date", "add_to_calendar", "change_calendar", "write_email", "remind", "evening_call", "remove_reminder", "tasks", "remember"}
 READS = {"phone_messages", "find_chat", "look_calendar", "find_mail", "read_mail", "search_web", "read_page"}  # what other people wrote
@@ -129,7 +131,7 @@ What you know now
 
 SPOKEN = "\n\nWhat they say reaches you through speech recognition, and that mishears. When a word makes no sense there, take the one that sounds like it and fits what you two talk about. When you cannot tell and it changes what you would do, ask in one short sentence."
 IN_A_ROUND = " You are going through what waits for them, one thing after the other. Answer only what they just said, shortly: the question that is still open, and the next thing, are said for you after it."
-ON_A_CALL = "\n\nYou two are on the phone now. Never ask whether there is anything else or whether to hang up: that is asked for you when it is time."
+ON_A_CALL = "\n\nYou two are on the phone now. Never ask whether there is anything else or whether to hang up: that is asked for you when it is time. When they want to end the call, use hang_up: saying goodbye alone leaves the line open."
 
 
 class Turn:
@@ -140,6 +142,7 @@ class Turn:
         self.over = self.stopped = False
         self.call = self.bye = False  # on the phone with you: a letter is read out, and your "yes" sends it
         self.ends = False  # what you two had to settle is settled
+        self.leaves = False  # you want to hang up: once this is answered, the call is over
         self.unheard = ""  # why there is no question: nothing was said, or it could not be heard
         self.did: list[str] = []  # what really happened, in words of this file: never the model's
         self.ours = False  # the words are a round's own (app/cloud/agenda.py), whole as they are
@@ -435,7 +438,10 @@ class Talk(Agenda, Practice):
                     if turn.over:
                         return
             self._how_it_went(text)
-            said = self._at_once(turn, text) or self._think(turn, text, spoken)
+            wish = goodbye.over(text, practising=self._practising() is not None) if turn.call else None
+            if wish is not None:
+                turn.leaves, text = True, wish  # what is left of it is done first
+            said = self._leave_now(turn) if wish == "" else self._at_once(turn, text) or self._think(turn, text, spoken)
             if turn.ask and turn.ask.get("heard"):  # what you say yes to is read to you word for word, never as a model tells it
                 said = f"To {turn.ask['title']}: “{turn.ask['words']}” Shall I send it?"
             if turn.call and turn.letter and turn.ask is None and not turn.bye and not turn.ours and (letter := self.store.letter(turn.letter)) and letter["state"] in ("waiting", "failed"):
@@ -458,6 +464,18 @@ class Talk(Agenda, Practice):
             turn.over = True
             self._change.notify_all()
 
+    def _leave_now(self, turn: Turn) -> str:
+        """You want to hang up, and nothing else: no question, no next thing. What was still open waits where you find it."""
+        asked, now = self._asked() or {}, self._practising()
+        turn.bye, self._round = True, None
+        if now is not None:
+            try:
+                self._save_practice(now)
+            except Exception:  # noqa: BLE001 - the call ends all the same
+                log.warning("A practice could not be kept", exc_info=True)
+        waits = "It waits in your mail. " if asked.get("letter") else ""
+        return f"Good night, sir. {waits}Sleep well." if self.room.now().hour >= 21 or self.room.now().hour < 4 else f"Okay. {waits}Talk to you soon, sir."
+
     def _how_it_went(self, text: str) -> None:
         """Your words after "how did the interview go?" stay on its page, too."""
         before = next(iter(self.store.get("talk", [])[-2:-1]), None) or {}
@@ -474,6 +492,8 @@ class Talk(Agenda, Practice):
                 return self._settle(turn, asked, False)
         if (asked := self._asked()) and (_YES.fullmatch(text) or _NO.fullmatch(text) or asked.get("letter") and _SEND.fullmatch(text)):
             return self._go_on(turn, asked, self._settle(turn, asked, not _NO.fullmatch(text)))
+        if asked and asked.get("hang") and goodbye.agrees(text):  # "you can", "sure, thanks": and the "Thank you." that is heard in a silent room
+            return self._settle(turn, asked, True)
         if asked and asked.get("wake") and (at := wakes_at(asked, text, self.room.now().tzinfo)):
             return self._settle(turn, {**asked, "at": at}, True)
         if asked and (word := means(asked, text)) is not None:
@@ -521,6 +541,9 @@ class Talk(Agenda, Practice):
 
     def _conclude(self, turn: Turn, said: str) -> str:
         """On the phone, when it is done or settled: XENIO asks whether it may hang up, and your "yes" ends the call."""
+        if turn.call and not turn.bye and turn.ask is None and (turn.leaves or goodbye.says_goodbye(said)) and not said.rstrip().endswith("?"):
+            turn.bye, self._round = True, None  # it said goodbye, so it goes: it had stayed on the line and listened (2026-12-24)
+            return said if goodbye.says_goodbye(said) else f"{said} Talk to you soon, sir."
         if not turn.call or turn.bye or turn.ask is not None or said.rstrip().endswith("?"):
             return said
         if self._in_round(turn):
@@ -652,7 +675,7 @@ class Talk(Agenda, Practice):
         problem: NabhError | None = None
         for name in reader.MODELS:
             try:
-                return meter.turn(messages, [] if last else TOOLS, name, on_piece=lambda piece: self._more(turn, piece), keep_going=lambda: not turn.stopped)
+                return meter.turn(messages, [] if last else [x for x in TOOLS if turn.call or x["function"]["name"] != "hang_up"], name, on_piece=lambda piece: self._more(turn, piece), keep_going=lambda: not turn.stopped)
             except NabhError as exc:  # the next one may answer
                 problem = exc
                 self._show(turn, "", words="")
@@ -902,7 +925,7 @@ class Talk(Agenda, Practice):
             turn.letter = old["id"]
             return "Changed. The new version is on their screen and waits for their Send. It is not sent."
         if a.get("answer_to"):
-            letter = self._reply(self._real("m", a["answer_to"], "Search with find_mail first.")["what"]["id"], body)
+            letter = self.room.answer_to(self._real("m", a["answer_to"], "Search with find_mail first.")["what"]["id"], body)
         else:
             to = rules.address_of(str(a.get("to") or ""))
             if not to:
@@ -936,21 +959,6 @@ class Talk(Agenda, Practice):
         self._forget_days()
         turn.did.append(f"{'In your calendar' if a.get('yes') is True else 'Left out of your calendar'}: {names[0]}")
         return "Done."
-
-    def _reply(self, mail_id: str, body: str) -> dict:
-        mail = self.room.gmail.whole(mail_id)
-        headers = mail["headers"]
-        to = rules.address_of(headers.get("reply-to", "")) or rules.address_of(mail["sender"])
-        if to == self.room.gmail.account().lower():  # the last one in it was your own: it goes to whom that went
-            to = rules.address_of(headers.get("to", ""))
-        if old := next((x for x in self.store.in_thread(mail["thread"]) if x["kind"] == "reply"), None):  # the one that XENIO wrote by itself: your words take its place
-            self.room.act("change", {"id": old["id"], "body": body})
-            return old
-        subject = mail["subject"] if mail["subject"].lower().startswith("re:") else f"Re: {mail['subject']}"
-        refs = " ".join(x for x in (headers.get("references", ""), headers.get("message-id", "")) if x)
-        p = self.store.one("mail", mail_id)
-        return self.store.add({"kind": "reply", "to_address": to, "subject": clip(subject, 240), "body": body, "thread": mail["thread"], "reply_to": clip(headers.get("message-id"), 300), "refs": clip(refs, 1800),
-                               "mail": mail_id if p else "", "prospect": (p or {}).get("prospect") or "", "about": (p or {}).get("summary") or clip(mail["subject"], 160), "origin": "you", "why": "you asked for it"}, "written because you asked")
 
     def _knows(self, address: str, text: str) -> bool:
         """An address that came from you, from an email of yours or from your outreach: never one that a model thought of."""
@@ -1022,6 +1030,12 @@ class Talk(Agenda, Practice):
         except ValueError:
             raise ValueError("due has to be a day like 2026-12-26") from None
         return self._add_task(turn, str(a.get("title") or ""), due)
+
+    def _t_hang_up(self, turn: Turn, _a: dict, _text: str) -> str:
+        if not turn.call:
+            return "You two are not on the phone."
+        turn.leaves = True
+        return "The call ends after your next sentence. Say a short goodbye, and ask nothing."
 
     def _t_remember(self, turn: Turn, a: dict, _text: str) -> str:
         fact = clip(a.get("fact"), 200)

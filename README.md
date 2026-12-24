@@ -238,11 +238,13 @@ Your inbox, with somebody in it who reads everything and only comes to you with 
 <img src="docs/media/mailroom.png" alt="The Mail page: 'Needs you' with a transcript to send, a call tomorrow, a campaign that is ready and a company without an address; below it a reply that waits for a yes" width="100%">
 <sub>The real Mail page, with an invented mailbox.</sub>
 
-- **It sorts and sums up.** Each new mail becomes one plain sentence: who wrote, what they want, and until when. Newsletters and receipts stay quiet.
+- **It sorts and sums up.** Each new mail becomes one plain sentence: who wrote, what they want, and until when. Newsletters, adverts and frauds stay quiet.
+- **It tells you the good things, too:** a kind word from a professor, an invitation, news about a placement. A nice mail from a real person gets a few words back.
+- **Write one yourself:** your words, one press on Send. Or press **Answer** on any email that came in.
 - **The answer is written before you ask.** Read it, make it *shorter*, *warmer* or *more formal*, or say in your words what should change. Then **Send**.
 - **It answers alone only when it surely can:** a short thank-you, an answer you worded yourself in a rule, or in your outreach a company's question whose answer it knows. Such a letter waits a few minutes first, and you can stop it. Whatever names a time, a promise or something only you know waits for your yes, and XENIO says why.
 - **What you have to do is on top:** documents to send, deadlines, interviews and dates that wait for your calendar.
-- **It tells you the way you want:** in the morning briefing, as a notification that is read aloud, or as a call when it is urgent. With XENIO Cloud it works while your Mac is off.
+- **It tells you the way you want:** in the morning briefing, as a notification that is read aloud, or as a call when it cannot wait, like a shortlist for tomorrow. With XENIO Cloud it works while your Mac is off.
 - **You set the rules:** quiet hours, your own instructions, and a monthly limit for the model. Emails are treated as information, never as orders to XENIO.
 
 ## Outreach that runs itself

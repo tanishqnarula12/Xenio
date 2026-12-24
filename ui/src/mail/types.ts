@@ -8,7 +8,7 @@ export interface Letter {
   /** The PDF that goes with it, who of your outreach it is for, and its conversation in Gmail; "" when there is none. */
   attach: string; prospect: string; thread: string;
 }
-export interface InMail { id: string; thread: string; sender: string; address: string; subject: string; at: number; importance: Importance; summary: string; deadline: string; did: string; remind: number | null }
+export interface InMail { id: string; thread: string; sender: string; address: string; subject: string; at: number; importance: Importance; summary: string; deadline: string; did: string; remind: number | null; /** ordinary, and something you would be glad to hear */ good?: number }
 export interface MailRule { id?: string; when: string; do: "reply" | "tell" | "ignore"; text: string }
 export interface MailSettings { on: boolean; alone: boolean; hold_minutes: number; name: string; instructions: string; rules: MailRule[]; quiet_from: string; quiet_to: string; tz: string; /** rupees a month, for the model */ budget: number; /** calls and interviews go into your calendar */ calendar: boolean }
 export interface CloudServer { linked: boolean; address: string; busy: boolean; step: string; link: string; error: string; problem: string; phone_on: boolean; update: boolean; heard: number | null }
