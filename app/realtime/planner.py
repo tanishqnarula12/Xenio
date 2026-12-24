@@ -151,6 +151,7 @@ class Planner:
         self.hedge_after = hedge_after
         self.race = RACE
         self.locked = ""
+        self.only_model = ""  # Nabh's free plan has one model: it plans everything
         self._defaults = (self.text_models, self.vision_models, hedge_after)
         self.last = Turn()
         self._slow: dict[str, float] = {}  # model -> until when it is skipped as the first choice (it failed or timed out)
@@ -163,7 +164,9 @@ class Planner:
         base, key = getattr(client, "base_url", None), getattr(client, "_key", None)
         if not isinstance(base, str) or not key:
             return None  # not a real Nabh client (tests) or no key: the realtime agent stays off and quick plan takes over
-        return cls(base, key)  # noqa: SLF001 - same process, same key, never logged
+        out = cls(base, key)  # noqa: SLF001 - same process, same key, never logged
+        out.only_model = str(getattr(client, "only_model", "") or "")
+        return out
 
     def lock(self, model: str) -> None:
         """Real-time mode on one model (the user's pick, apart from the chat's model): every step asks only it, and
@@ -197,9 +200,15 @@ class Planner:
 
     def _attempt(self, key: str, model: str, messages: list[dict], max_tokens: int, push, cancelled: threading.Event,
                  holder: dict) -> None:
+        if self.only_model:  # Nabh's free plan: the one model it has
+            model = self.only_model
         payload = {"model": model, "messages": messages, "stream": True, "temperature": 0, "max_tokens": max_tokens}
         if model not in PLAIN_MODELS:
             payload["reasoning"] = {"enabled": False}  # a planner that thinks first is a planner that answers late
+        if self.only_model:
+            from app.integrations.nabh import on_free_plan
+
+            payload = on_free_plan(payload, self.only_model)
         body = json.dumps(payload).encode("utf-8")
         conn, kept = self._pool.get()
         holder["conn"] = conn

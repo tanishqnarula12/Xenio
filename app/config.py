@@ -104,13 +104,14 @@ class NabhSettings:
     embedding_model: str = ""
     ocr_model: str = ""
     image_model: str = ""
+    only_model: str = ""  # the free plan: this one model answers everything (`xenio setup` finds out)
 
     def env(self) -> dict[str, str]:
         """What XENIO's own code reads, in this process and inside Hermes."""
         out = {"XENIO_NABH_BASE_URL": self.base_url}
         if self.api_key.reveal():
             out["XENIO_NABH_API_KEY"] = self.api_key.reveal()
-        for name, value in (("TEACHER", self.teacher_model), ("REVIEW", self.review_model), ("FAST", self.fast_model), ("EMBEDDING", self.embedding_model), ("OCR", self.ocr_model), ("IMAGE", self.image_model)):
+        for name, value in (("TEACHER", self.teacher_model), ("REVIEW", self.review_model), ("FAST", self.fast_model), ("EMBEDDING", self.embedding_model), ("OCR", self.ocr_model), ("IMAGE", self.image_model), ("ONLY", self.only_model)):
             if value:
                 out[f"XENIO_NABH_{name}_MODEL"] = value
         return out
@@ -174,7 +175,7 @@ class VoiceSettings:
     acknowledge: bool = True  # short "One moment." / "Checking your calendar." while Hermes works
     ack_delay_seconds: float = 0.3  # say the acknowledgment if no answer has started by then
     stt_hedge_seconds: float = 1.5  # send a second STT request if the first is slower than this (0 = off); usual 0.8-1.4 s
-    stt_engine: str = "cloud"  # cloud = nabh Whisper | local = on-device Moonshine (cloud as fallback)
+    stt_engine: str = "cloud"  # cloud = nabh Whisper | local = on-device Moonshine (cloud as fallback), and the choice when no speech key is set
     early_transcribe: bool = True  # transcribe at the first pause; end the turn when the sentence is finished
     turn_patience_seconds: float = 2.0  # silence that ends a turn whose last words sound unfinished
 
@@ -228,16 +229,14 @@ class Settings:
         return [s.reveal() for s in (self.stt.api_key, self.tts.api_key, vision_key, self.fast.spotify_client_secret) if s]
 
     def problems(self) -> list[str]:
-        """Human-readable configuration gaps (empty list = fully configured)."""
+        """Human-readable configuration gaps (empty list = fully configured). What runs on this Mac needs no key."""
+        from app.voice.kokoro import available
+
         issues = []
-        if not self.stt.api_key:
-            issues.append("STT_API_KEY is empty")
-        if not self.stt.api_url:
-            issues.append("STT_API_URL is empty")
-        if not self.tts.api_key:
-            issues.append("TTS_API_KEY is empty")
-        if not self.tts.api_url:
-            issues.append("TTS_API_URL is empty")
+        if self.voice.stt_engine != "local":
+            issues += [f"STT_API_{part} is empty" for part, value in (("KEY", self.stt.api_key), ("URL", self.stt.api_url)) if not value]
+        if self.tts.engine == "remote" or not (self.tts.local_dir and available(Path(self.tts.local_dir))):
+            issues += [f"TTS_API_{part} is empty" for part, value in (("KEY", self.tts.api_key), ("URL", self.tts.api_url)) if not value]
         return issues
 
 
@@ -262,6 +261,9 @@ def _split_command(raw: str) -> tuple[str, ...]:
     return tuple(p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts)
 
 
+PLACEHOLDER = "PASTE_YOUR_KEY_HERE"  # what .env.example holds: a copied, unfilled .env has no key
+
+
 class _Reader:
     def __init__(self, file_values: Mapping[str, str | None], environ: Mapping[str, str]):
         self._file = file_values
@@ -271,7 +273,7 @@ class _Reader:
         value = self._env.get(name)
         if value is None or not value.strip():
             value = self._file.get(name)
-        if value is None or not str(value).strip():
+        if value is None or not str(value).strip() or str(value).strip() == PLACEHOLDER:
             return default
         return str(value).strip()
 
@@ -339,7 +341,7 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
     nabh_base = r.str("NABH_BASE_URL", "https://api.nabh.cloud/v1")
     # Screens get their own vision model (2026-12-05): the main model is chosen for speed and may see no images at all
     # (particle-1:free going paid broke every screenshot). With a Nabh account that is qwen2-5-vl-72b, unless set otherwise.
-    vision_kind = r.str("XENIO_VISION_PROVIDER", "nabh" if nabh_key else "main").lower()
+    vision_kind = r.str("XENIO_VISION_PROVIDER", "nabh" if nabh_key and not r.str("NABH_ONLY_MODEL") else "main").lower()
     hermes = HermesSettings(
         command=command,
         workspace=Path(r.str("XENIO_WORKSPACE") or Path.home() / "Xenio").expanduser(),
@@ -369,6 +371,7 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
             api_key=Secret(nabh_key),
             base_url=nabh_base, teacher_model=r.str("NABH_TEACHER_MODEL"), review_model=r.str("NABH_REVIEW_MODEL"), fast_model=r.str("NABH_FAST_MODEL"),
             embedding_model=r.str("NABH_EMBEDDING_MODEL"), ocr_model=r.str("NABH_OCR_MODEL"), image_model=r.str("NABH_IMAGE_MODEL"),
+            only_model=r.str("NABH_ONLY_MODEL"),
         ),
     )
     stt = STTSettings(
@@ -422,7 +425,7 @@ def load_settings(env_file: Path | None = None, environ: Mapping[str, str] | Non
         acknowledge=r.bool("XENIO_ACKNOWLEDGE", True),
         ack_delay_seconds=r.float("XENIO_ACK_DELAY_SECONDS", 0.3, minimum=0.0, maximum=10.0),
         stt_hedge_seconds=r.float("XENIO_STT_HEDGE_SECONDS", 1.5, minimum=0.0, maximum=30.0),
-        stt_engine=_choice(r.str("XENIO_STT_ENGINE", "cloud").lower(), ("local", "cloud"), "XENIO_STT_ENGINE"),
+        stt_engine=_choice(r.str("XENIO_STT_ENGINE", "cloud" if stt.configured else "local").lower(), ("local", "cloud"), "XENIO_STT_ENGINE"),
         early_transcribe=r.bool("XENIO_EARLY_TRANSCRIBE", True),
         turn_patience_seconds=r.float("XENIO_TURN_PATIENCE_SECONDS", 2.0, minimum=0.5, maximum=5.0),
     )

@@ -1,5 +1,6 @@
 #!/bin/sh
-# XENIO from the terminal. `xenio code ...` is XENIO Code; anything else goes to XENIO itself (python -m app.main).
+# XENIO from the terminal. `xenio` opens it; `xenio code ...` is XENIO Code; setup, health, chat, voice and update are short words for the usual
+# things; anything else goes to XENIO itself (python -m app.main).
 # Works through a link (e.g. ~/.local/bin/xenio): the link is followed to this file, so XENIO's own folder is found.
 SELF="$0"
 while [ -L "$SELF" ]; do
@@ -11,12 +12,29 @@ while [ -L "$SELF" ]; do
 done
 HERE="$(cd "$(dirname "$SELF")/.." && pwd)"
 PY="$HERE/.venv/bin/python"
+if [ "$1" = "update" ]; then
+  shift
+  exec sh "$HERE/install.sh" --upgrade "$@"
+fi
 if [ ! -x "$PY" ]; then
-  echo "xenio: XENIO's Python is not at $PY (run XENIO's setup first)" >&2
+  echo "xenio: XENIO's Python is not at $PY (run $HERE/install.sh first)" >&2
   exit 1
 fi
-if [ "$1" = "code" ]; then
-  shift
-  exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.code --cwd "$PWD" "$@"
-fi
-exec env PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -m app.main "$@"
+# -P: the folder you are in is not searched for code. Without it a project with its own app/ package ran instead of XENIO.
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+case "${1:-open}" in
+  code) shift; exec "$PY" -P -m app.code --cwd "$PWD" "$@" ;;
+  open)
+    if [ -d "$HERE/native/build/XENIO Orb.app" ]; then exec /usr/bin/open "$HERE/native/build/XENIO Orb.app"; fi
+    cd "$HERE" && exec "$PY" -P -m app.main --ui ;;
+  setup|health|voice) WORD="$1"; shift; exec "$PY" -P -m app.main "--$WORD" "$@" ;;
+  chat) shift; exec "$PY" -P -m app.main "$@" ;;
+  help) echo "xenio            open XENIO
+xenio setup      set it up, or change its key
+xenio health     check every part
+xenio code       XENIO Code, in the folder you are in
+xenio chat       chat in this terminal          xenio voice   talk in this terminal
+xenio update     get the newest XENIO"; exit 0 ;;
+esac
+exec "$PY" -P -m app.main "$@"

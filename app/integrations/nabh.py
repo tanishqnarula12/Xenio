@@ -112,6 +112,19 @@ def _ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+THINKING_ROOM = 700  # tokens a short thought takes, on top of the answer's own
+
+
+def on_free_plan(payload: dict, model: str) -> dict:
+    """The same request for the free plan's model. It always thinks first and refuses the switch that turns this off (measured 2026-12-24: HTTP 400),
+    so it is asked to think briefly, with room for it: otherwise the thought uses up the tokens and no answer comes."""
+    out = {k: v for k, v in payload.items() if k != "chat_template_kwargs"}
+    out.update(model=model, reasoning={"effort": "low"})
+    if out.get("max_tokens"):
+        out["max_tokens"] = int(out["max_tokens"]) + THINKING_ROOM
+    return out
+
+
 class Nabh:
     def __init__(self, api_key: str, base_url: str = BASE_URL, teacher_model: str = TEACHER_MODEL, fast_model: str = FAST_MODEL,
                  embedding_model: str = EMBEDDING_MODEL, ocr_model: str = OCR_MODEL, image_model: str = IMAGE_MODEL, opener=None, review_model: str = REVIEW_MODEL):
@@ -122,13 +135,25 @@ class Nabh:
         self.teacher_model, self.fast_model, self.embedding_model = teacher_model, fast_model, embedding_model
         self.ocr_model, self.image_model, self.review_model = ocr_model, image_model, review_model
         self._open = opener or self._urlopen
+        self.only_model = ""
+
+    def _allowed(self, path: str, payload: dict) -> dict:
+        """On Nabh's free plan one model answers (NABH_ONLY_MODEL, set by `xenio setup`): every text request goes to it, whichever model was asked
+        for, and what it cannot do is said in words instead of a refusal nobody understands."""
+        if not self.only_model:
+            return payload
+        looks = any(isinstance(m.get("content"), list) and any(isinstance(p, dict) and p.get("type") == "image_url" for p in m["content"])
+                    for m in payload.get("messages") or [] if isinstance(m, dict))
+        if path != "/chat/completions" or looks:
+            raise NabhError("config", "this needs a paid Nabh plan (the free one has only " + self.only_model + "): recharge at nabh.cloud, then run `xenio setup`")
+        return on_free_plan(payload, self.only_model)
 
     @staticmethod
     def _urlopen(request, timeout):
         return urllib.request.urlopen(request, timeout=timeout, context=_ssl_context())
 
     def post(self, path: str, payload: dict, timeout: float = 60.0) -> dict:
-        return self._send(urllib.request.Request(self.base_url + path, data=json.dumps(payload).encode("utf-8"), method="POST", headers={
+        return self._send(urllib.request.Request(self.base_url + path, data=json.dumps(self._allowed(path, payload)).encode("utf-8"), method="POST", headers={
             "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "User-Agent": _USER_AGENT}), timeout)
 
     def _send(self, request: urllib.request.Request, timeout: float) -> dict:
@@ -156,7 +181,7 @@ class Nabh:
     def stream_text(self, payload: dict, timeout: float = 240.0, on_piece=None) -> str:
         """A long answer, as it is written (measured: Nabh ends a request at about 100 s with a 504 unless it is streamed). ``timeout``
         is for the whole answer; a pause between pieces gets at most 90 s."""
-        request = urllib.request.Request(self.base_url + "/chat/completions", data=json.dumps({**payload, "stream": True}).encode("utf-8"), method="POST", headers={
+        request = urllib.request.Request(self.base_url + "/chat/completions", data=json.dumps({**self._allowed("/chat/completions", payload), "stream": True}).encode("utf-8"), method="POST", headers={
             "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": _USER_AGENT})
         end = time.monotonic() + timeout
         pieces: list[str] = []
@@ -205,7 +230,7 @@ class Nabh:
     def stream_message(self, payload: dict, timeout: float = 240.0, keep_going=None, on_piece=None) -> dict:
         """One assistant turn that may call tools, streamed for the same reason as ``stream_text``. ``{"content", "tool_calls", "cut"}``. ``keep_going`` returning False ends it early.
         ``on_piece`` is given the words as they come."""
-        request = urllib.request.Request(self.base_url + "/chat/completions", data=json.dumps({**payload, "stream": True}).encode("utf-8"), method="POST", headers={
+        request = urllib.request.Request(self.base_url + "/chat/completions", data=json.dumps({**self._allowed("/chat/completions", payload), "stream": True}).encode("utf-8"), method="POST", headers={
             "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "Accept": "text/event-stream", "User-Agent": _USER_AGENT})
         end = time.monotonic() + timeout
         pieces: list[str] = []
@@ -515,7 +540,9 @@ def client(environ: Mapping[str, str] | None = None) -> Nabh | None:
     key = _setting("XENIO_NABH_API_KEY", environ)
     if not key:
         return None
-    return Nabh(key, _setting("XENIO_NABH_BASE_URL", environ) or BASE_URL, _setting("XENIO_NABH_TEACHER_MODEL", environ) or TEACHER_MODEL,
+    out = Nabh(key, _setting("XENIO_NABH_BASE_URL", environ) or BASE_URL, _setting("XENIO_NABH_TEACHER_MODEL", environ) or TEACHER_MODEL,
                 _setting("XENIO_NABH_FAST_MODEL", environ) or FAST_MODEL, _setting("XENIO_NABH_EMBEDDING_MODEL", environ) or EMBEDDING_MODEL,
                 _setting("XENIO_NABH_OCR_MODEL", environ) or OCR_MODEL, _setting("XENIO_NABH_IMAGE_MODEL", environ) or IMAGE_MODEL,
                 review_model=_setting("XENIO_NABH_REVIEW_MODEL", environ) or REVIEW_MODEL)
+    out.only_model = _setting("XENIO_NABH_ONLY_MODEL", environ)
+    return out

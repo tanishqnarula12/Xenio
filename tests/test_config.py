@@ -28,11 +28,17 @@ def test_secrets_never_render(make_settings):
 
 
 def test_missing_keys_reported(make_settings):
-    s = make_settings(STT_API_KEY="", TTS_API_URL="")
+    s = make_settings(STT_API_KEY="", TTS_API_URL="", XENIO_STT_ENGINE="cloud", TTS_ENGINE="remote")
     assert not s.stt.configured
     assert not s.tts.configured
     assert "STT_API_KEY is empty" in s.problems()
     assert "TTS_API_URL is empty" in s.problems()
+
+
+def test_without_a_speech_key_the_mac_hears(make_settings):
+    s = make_settings(STT_API_KEY="", STT_API_URL="")
+    assert s.voice.stt_engine == "local" and not any("STT" in p for p in s.problems())
+    assert make_settings().voice.stt_engine == "cloud"  # with one: the hosted recogniser, as before
 
 
 def test_env_file_is_read_and_process_env_wins(tmp_path: Path):

@@ -1,10 +1,10 @@
 """Optional on-device speech recognition (Moonshine base, English), with the cloud Whisper as fallback.
 
-NOT the default (``XENIO_STT_ENGINE=cloud``). With synthetic voices Moonshine looked good (median 128 ms,
+Only the backup of Apple's own recognition when no speech key is set (app/voice/mac_ears.py). With synthetic voices Moonshine looked good (median 128 ms,
 5.1 % word error), but with the user's real voice it failed badly. "Close Chrome" came out as "Close words of
 enchanted beauty from Mary's hint" and "Stop Xenio" as "Stubbs's Inyo", while nabh.cloud's Whisper
-large-v3-turbo transcribed the same requests correctly. Switch it on with ``XENIO_STT_ENGINE=local`` only for
-offline use with a clear, US-accented voice.
+large-v3-turbo transcribed the same requests correctly. It is good enough for a
+clear, US-accented voice, and better than no ears at all.
 
 The model (106 MB, from the official sherpa-onnx release) is downloaded on first use and checked against a
 pinned SHA-256.
@@ -13,19 +13,16 @@ pinned SHA-256.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import io
 import logging
 import re
-import tarfile
 import time
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 
 from app.logging_setup import event
 from app.voice.audio import decode_wav, resample
+from app.voice.models import DownloadError, fetch_archive
 from app.voice.stt import STTError, STTProvider
 
 log = logging.getLogger("xenio.voice.local_stt")
@@ -40,21 +37,16 @@ def moonshine_present(models_dir: Path) -> bool:
     return all((d / f).is_file() for f in ("encoder_model.ort", "decoder_model_merged.ort", "tokens.txt"))
 
 
-def ensure_moonshine(models_dir: Path) -> Path:
+def ensure_moonshine(models_dir: Path, progress=None) -> Path:
     """The verified model folder, downloading it once (106 MB)."""
     target = models_dir / MOONSHINE_NAME
     if moonshine_present(models_dir):
         return target
-    models_dir.mkdir(parents=True, exist_ok=True)
     log.info("Downloading the local speech-recognition model (one-time, 106 MB)", extra={"fields": {"url": MOONSHINE_URL}})
     try:
-        data = urllib.request.urlopen(MOONSHINE_URL, timeout=900).read()  # noqa: S310 - fixed https URL
-    except Exception as exc:
+        fetch_archive(MOONSHINE_URL, models_dir, MOONSHINE_SHA256, progress)
+    except (DownloadError, OSError) as exc:
         raise STTError(f"Could not download the local speech model: {exc}") from exc
-    if hashlib.sha256(data).hexdigest() != MOONSHINE_SHA256:
-        raise STTError("The downloaded speech model failed its checksum; not using it")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:bz2") as archive:
-        archive.extractall(models_dir, filter="data")
     if not moonshine_present(models_dir):
         raise STTError(f"Speech model unpacked incorrectly: {target}")
     return target

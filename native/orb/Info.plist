@@ -15,6 +15,7 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocationWhenInUseUsageDescription</key><string>XENIO uses your location for weather, local time and "near me" answers, only when you switch it on in XENIO's Settings.</string>
   <key>NSLocationUsageDescription</key><string>XENIO uses your location for weather, local time and "near me" answers, only when you switch it on in XENIO's Settings.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>XENIO understands what you say on this Mac itself, with Apple's speech recognition, when you have not set up another one.</string>
   <key>NSMicrophoneUsageDescription</key><string>XENIO's quick chat and Mission Control record your voice only when you press the microphone button and XENIO's own microphone is not in use.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

@@ -56,9 +56,12 @@ def key_for(provider: str) -> str:
     if provider == "openrouter":
         if os.environ.get("OPENROUTER_API_KEY"):
             return os.environ["OPENROUTER_API_KEY"]
+        from dotenv import dotenv_values
+
+        from app.config import DEFAULT_ENV_FILE
         from app.foundry.mcp import Keychain
 
-        return Keychain().get("openrouter")
+        return str(dotenv_values(DEFAULT_ENV_FILE).get("OPENROUTER_API_KEY") or "") or Keychain().get("openrouter")
     return ""
 
 

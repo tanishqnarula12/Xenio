@@ -321,8 +321,10 @@ async def run_ui_voice(ctl) -> None:
     v = settings.voice
     stt = await create_voice_stt(settings, announce=lambda _line: None)
     if stt is None:
-        ctl.voice_unavailable("speech recognition is not configured (STT_API_KEY / STT_API_URL in XENIO's .env)")
+        ctl.voice_unavailable("XENIO has no ears yet: run `xenio setup`")
         return
+    if ctl.stt is None:  # no speech key: the page's microphone and the meetings use the Mac's own ears too
+        ctl.stt = stt
     # the same voice the page's Play uses (2026-12-16: two copies of the model, and two voices at once)
     shared = getattr(ctl, "tts", None) is not None  # the page's voice: one voice for both, never two at once
     tts = ctl.tts if shared else create_tts(settings.tts)

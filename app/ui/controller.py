@@ -1273,8 +1273,19 @@ class UiController:
         if getattr(self, "_model_choice", None) is None:
             from app.hermes.models import ModelChoice
 
-            self._model_choice = ModelChoice(self.settings.data_dir, hermes_home=self.hermes_home)
+            nabh = self.settings.hermes.nabh
+            self._model_choice = ModelChoice(self.settings.data_dir, hermes_home=self.hermes_home, providers=self._model_providers,
+                                             only_nabh=nabh.only_model if nabh else "")
         return self._model_choice
+
+    def _model_providers(self) -> set[str]:
+        """Whose models can answer here: those Hermes is set up with, and Nabh when XENIO has its key."""
+        from app.hermes.model_info import read_model_setup
+
+        setup = read_model_setup(self.hermes_home)
+        nabh = self.settings.hermes.nabh
+        have = {"openrouter" if setup.provider in ("", "auto") else setup.provider, *(p for p, _ in setup.fallbacks)}
+        return have | ({"nabh"} if nabh and nabh.api_key else set())
 
     def _config_model(self) -> str:
         """The model in Hermes' config.yaml, as a picker id."""
@@ -1804,7 +1815,7 @@ class UiController:
         self._transcriber = LiveTranscriber(stt, self._meeting_line, on_final=on_final) if stt is not None else None
         self._hold_voice(True)
         if stt is None:
-            self.meeting_bus().emit(self._meeting_id, "transcript.unavailable", {"why": "speech recognition is not set up (STT_API_KEY)"})
+            self.meeting_bus().emit(self._meeting_id, "transcript.unavailable", {"why": "speech recognition is not set up (run `xenio setup`)"})
 
         async def listen():
             transcriber = self._transcriber
@@ -2368,7 +2379,7 @@ class UiController:
 
     def transcribe(self, audio: bytes, content_type: str) -> dict:
         if self.stt is None:
-            raise UiError("speech recognition is not configured (STT_API_KEY / STT_API_URL in XENIO's .env)", 503)
+            raise UiError("speech recognition is not set up yet: run `xenio setup`", 503)
         if not audio:
             raise UiError("no audio was received", 422)
         if len(audio) > MAX_AUDIO_BYTES:
@@ -2387,7 +2398,7 @@ class UiController:
 
     def speak(self, text: str) -> bytes:
         if self.tts is None:
-            raise UiError("speech output is not configured (TTS_API_KEY / TTS_API_URL in XENIO's .env)", 503)
+            raise UiError("XENIO's voice is not set up yet: run `xenio setup`", 503)
         from app.voice.speech_text import to_speakable
 
         words = to_speakable(text or "")
@@ -3481,7 +3492,7 @@ class UiController:
         checks = [H.Check("Hermes", "OK" if hermes_ok else "FAIL",
                           f"connected: {info.get('name', 'Hermes')} {info.get('version', '')}".strip() if hermes_ok
                           else f"not connected ({self.state.connection})")]
-        for fn in (H._check_config, H._check_guard, H._check_model, H._check_web, H._check_github, H._check_vision,
+        for fn in (H._check_brain, H._check_config, H._check_guard, H._check_model, H._check_web, H._check_github, H._check_vision,
                    H._check_engineering, H._check_fast):
             try:
                 checks.append(fn(s))
@@ -3495,10 +3506,11 @@ class UiController:
             checks.append(H._check_desktop())
         except Exception as exc:  # noqa: BLE001
             checks.append(H.Check("Desktop", "FAIL", f"check failed: {exc}"))
-        checks.append(H.Check("STT", "OK" if self.stt else "FAIL", "configured" if self.stt else
-                              "not configured (STT_API_KEY / STT_API_URL)"))
+        here = s.voice.stt_engine == "local"
+        checks.append(H.Check("STT", "OK" if self.stt or here else "FAIL", "on this Mac, with Apple's speech recognition" if here else
+                              "configured" if self.stt else "XENIO has no ears yet: run `xenio setup`"))
         checks.append(H.Check("TTS", "OK" if self.tts else "WARN", "configured" if self.tts else
-                              "not configured: replies are shown as text only"))
+                              "XENIO's voice is not downloaded yet: run `xenio setup` (replies are shown as text)"))
         orb = self.overlay_info()
         if orb.get("supported"):
             if orb.get("running"):

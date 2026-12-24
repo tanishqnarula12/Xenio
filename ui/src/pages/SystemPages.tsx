@@ -20,8 +20,8 @@ const REALTIME_MODELS = [
 const INTEGRATIONS: { name: string; checks: string[]; what: string; needs: string }[] = [
   { name: "Hermes Agent", checks: ["Hermes", "Model"], what: "XENIO's reasoning engine and its model", needs: "Hermes installed; a model provider" },
   { name: "Safety guard", checks: ["Safety"], what: "Checks every tool call against XENIO's rules", needs: "python -m app.main --install-guard" },
-  { name: "Speech recognition", checks: ["STT"], what: "Turns what you say into text", needs: "STT_API_KEY and STT_API_URL in XENIO's .env" },
-  { name: "Speech output", checks: ["TTS"], what: "XENIO's voice", needs: "TTS_API_KEY and TTS_API_URL in XENIO's .env" },
+  { name: "Speech recognition", checks: ["STT"], what: "Turns what you say into text", needs: "xenio setup, in Terminal" },
+  { name: "Speech output", checks: ["TTS"], what: "XENIO's voice", needs: "xenio setup, in Terminal" },
   { name: "Google Calendar and Gmail", checks: ["Google"], what: "Your calendar and read-only mail", needs: "python -m app.main --connect-google" },
   { name: "Email", checks: ["Email"], what: "Searching and reading mail", needs: "Google, or a mailbox set up with himalaya" },
   { name: "GitHub", checks: ["GitHub"], what: "Issues, pull requests, CI", needs: "gh signed in, or XENIO_GITHUB_USER" },

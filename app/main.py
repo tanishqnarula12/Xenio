@@ -45,6 +45,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--voice", action="store_true", help="voice mode: wake word, speech in, speech out")
     mode.add_argument("--ui", action="store_true", help="XENIO's interface in your browser (local only)")
     mode.add_argument("--health", action="store_true", help="run the system check and exit")
+    mode.add_argument("--setup", action="store_true", help="set XENIO up, or change its key: one question, then it speaks (xenio setup)")
     mode.add_argument(
         "--install-guard", action="store_true", help="install/update the xenio-guard Hermes plugin (safety policy)"
     )
@@ -61,6 +62,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--desktop-stats", action="store_true",
                       help="what seeing and acting on the desktop really cost (measured: latency per stage, failures)")
     parser.add_argument("--client-file", help="with --connect-google: path of the downloaded client_secret*.json")
+    parser.add_argument("--open", action="store_true", help="with --setup: open XENIO at the end")
+    parser.add_argument("--no-questions", action="store_true", help="with --setup: ask nothing (the key can come later)")
     parser.add_argument("--live", action="store_true", help="with --health: also make real Hermes/STT/TTS calls")
     parser.add_argument("--no-wake", action="store_true", help="with --voice: press Enter to talk instead of a wake word")
     parser.add_argument("--new-session", action="store_true", help="start a fresh Hermes conversation")
@@ -782,6 +785,12 @@ async def _run_barge_in_test(settings: Settings, args: argparse.Namespace) -> in
     return await run_barge_in_test(settings)
 
 
+async def _run_setup(settings: Settings, args: argparse.Namespace) -> int:
+    from app import firstrun
+
+    return await firstrun.run(ask=not args.no_questions, open_it=args.open)
+
+
 async def _run_install_guard(settings: Settings, args: argparse.Namespace) -> int:
     from app.hermes.guard import PLUGIN_NAME, install_guard
 
@@ -819,6 +828,7 @@ def main(argv: list[str] | None = None) -> int:
     runners = {
         "health": _run_health,
         "install-guard": _run_install_guard,
+        "setup": _run_setup,
         "mic-test": _run_mic_test,
         "barge-in-test": _run_barge_in_test,
         "connect-google": _run_connect_google,
@@ -835,6 +845,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     mode = next(
         (m for m, on in (("health", args.health), ("install-guard", args.install_guard),
+                         ("setup", args.setup),
                          ("mic-test", args.mic_test), ("barge-in-test", args.barge_in_test),
                          ("connect-google", args.connect_google), ("disconnect-google", args.disconnect_google),
                          ("backup-now", args.backup_now), ("restore-backup", args.restore_backup),

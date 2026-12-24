@@ -59,3 +59,7 @@ native/build/
 
 # XENIO Code eval runs: local, they hold paths from this Mac (evals/code/baseline-*.md is the committed summary)
 evals/code/results/
+
+# What install.sh keeps inside this folder: a private Python and Node, and screens on their way in
+/.tools/
+/ui/.dist-new/

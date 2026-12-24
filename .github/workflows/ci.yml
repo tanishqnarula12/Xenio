@@ -65,6 +65,37 @@ jobs:
         run: npm test
       - name: Production build
         run: npx vite build
+      - name: Keep the build for the installer
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: tar czf "ui-$(git rev-parse HEAD:ui).tar.gz" dist && mkdir -p out && mv ui-*.tar.gz out/
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: ui
+          path: ui/out/
+          retention-days: 1
+
+  screens:
+    name: Finished screens for install.sh
+    # A new person's Mac has no Node.js. install.sh takes the interface from here, by the exact version of ui/ it is for (the name is git's own hash
+    # of the folder), and builds it itself only when it is not here yet. The last ones are kept, for people who installed a little earlier.
+    needs: ui
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui
+      - run: |
+          gh release view app-builds >/dev/null 2>&1 || gh release create app-builds --prerelease --title "Built screens (for install.sh)" --notes "Made by CI for every change of ui/. install.sh takes the one that belongs to the version it installs. Nothing to download by hand."
+          gh release upload app-builds ui-*.tar.gz --clobber
+          gh api "repos/$GH_REPO/releases/tags/app-builds" -q '.assets | sort_by(.created_at) | reverse | .[15:][].name' | while read -r old; do gh release delete-asset app-builds "$old" --yes; done
 
   security:
     name: Security (dependencies + secrets)

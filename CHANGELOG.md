@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **One line installs all of XENIO**, on a Mac with nothing on it: its own Python, its screens, its Mac app, its voice and Hermes. It asks
+  one question and ends with XENIO speaking. Safe to run again; `--uninstall` takes it off. (`--code-only`: XENIO Code alone, as before.)
+- **`xenio setup`, `xenio health`, `xenio update`**, and `xenio` alone opens it.
+- **A free key is enough:** OpenRouter's free models, or Nabh's free plan. XENIO then hears with Apple's speech recognition and speaks with
+  its own voice, both on the Mac; the picker only offers models your key can use.
 - **XENIO Mobile**, an Android app: XENIO calls you (reminders, calendar, urgent mail, interested companies), reads its
   notifications out loud, briefs you at nine, and has widgets made of dots. Calls end by themselves when all is settled.
 - **"Hey XENIO" on the phone**, recognised on the phone itself: while XENIO Mobile is open, and everywhere if you switch it on.
@@ -31,6 +36,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - **Mark and ask** in lessons, and solutions in the language you are coding in.
 
 ### Fixed
+- `xenio` started in a folder with its own `app/` package ran that folder's code instead of XENIO's (also `xenio code`).
+- A copied, unfilled `.env` no longer counts as having a key.
 - Listening no longer stops in the middle of a sentence, and long answers and messages are not cut.
 - Backups to Google Drive work again.
 - Reflex no longer keeps running after XENIO is closed.

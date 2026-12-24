@@ -68,10 +68,14 @@ def provider_model(model_id: str) -> tuple[str, str]:
 class ModelChoice:
     """``data_dir`` keeps the choice; ``fetch(url)`` reads OpenRouter's public model list (no key)."""
 
-    def __init__(self, data_dir: Path, fetch=None, clock=time.time, hermes_home: Path | None = None):
+    def __init__(self, data_dir: Path, fetch=None, clock=time.time, hermes_home: Path | None = None,
+                 providers=None, only_nabh: str = ""):
+        """``providers()``: the ones there is a key for ("nabh", "openrouter"); only their models are offered. None: all. ``only_nabh``: the one model
+        of Nabh's free plan."""
         self.path = Path(data_dir) / "model_choice.json"
         self._fetch = fetch or _fetch_json
         self._clock = clock
+        self._providers, self._only_nabh = providers, only_nabh
         self._live: tuple[float, list[dict]] = (0.0, [])
         self.errors_log = (hermes_home or Path.home() / ".hermes") / "logs" / "errors.log"
         self._log_pos = self.errors_log.stat().st_size if self.errors_log.exists() else 0  # only what happens from now on
@@ -114,11 +118,15 @@ class ModelChoice:
         return out
 
     def catalog(self, config_default: str = "") -> dict:
-        live = self.live_free()
+        have = self._providers() if self._providers is not None else {"nabh", "openrouter"}
+        live = self.live_free() if "openrouter" in have else []
         live_ids = {m["id"] for m in live}
         measured = []
         for m in MEASURED:  # a measured free model OpenRouter no longer lists is not offered
             if m["provider"] == "OpenRouter" and live and m["id"] not in live_ids:
+                continue
+            provider, name = provider_model(m["id"])
+            if provider not in have or (provider == "nabh" and self._only_nabh not in ("", name)):  # no key for it, or not on this plan
                 continue
             measured.append(m)
         known = {m["id"] for m in measured}

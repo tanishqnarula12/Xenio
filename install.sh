@@ -1,32 +1,80 @@
 #!/bin/sh
-# Install XENIO Code: the `xenio` command (terminal) and the editor extension (VS Code, Cursor, Antigravity, Windsurf).
+# Install XENIO with one line:
 #
-#   From a copy of this repository:   ./install.sh
-#   Or in one line:                   curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
 #
-# Options: --no-editor (only the command) · --upgrade (pull the newest code first) · --uninstall
+# It asks one question (which free key to use), and ends with XENIO open and talking. Safe to run again: it goes on where it stopped.
+# From a copy of this repository: ./install.sh
+#
+# It brings XENIO's core: the voice, the chat, its hands on your Mac, and its app. The phone app, the server and the editor extension are extras
+# for later (docs/), and nothing here waits for them.
+#
+# Options: --no-questions  ask nothing (add the key later with `xenio setup`)
+#          --code-only     only XENIO Code instead: the `xenio` command and the extension for VS Code, Cursor, Antigravity and Windsurf
+#                          (--no-editor: without the extension)
+#          --upgrade       pull the newest XENIO first       --uninstall   take it off this Mac again
 # XENIO_HOME: where the one-line install keeps XENIO (default ~/.local/share/xenio-app).
 #
-# What it changes, and nothing else: XENIO's own folder (.venv inside it), the link ~/.local/bin/xenio, and the extension
-# in the editors it finds. It never edits your shell profile: it tells you the line to add if ~/.local/bin is not on PATH.
+# What it changes, and nothing else: XENIO's own folder (its Python, tools and packages stay inside it), the link ~/.local/bin/xenio, XENIO in
+# ~/Applications, XENIO's data in ~/.local/share/xenio, and Hermes Agent (github.com/NousResearch/hermes-agent), which Hermes' own installer puts in
+# ~/.hermes when it is not there yet. Nothing needs your password.
 set -eu
 
-REPO_URL="https://github.com/tanishqnarula12/Xenio.git"
+REPO_URL="${XENIO_REPO_URL:-https://github.com/tanishqnarula12/Xenio.git}"
+DOWNLOADS="${XENIO_DOWNLOADS:-https://github.com/tanishqnarula12/Xenio/releases/download}"
 RELEASE_VSIX="https://github.com/tanishqnarula12/Xenio/releases/latest/download/xenio-code.vsix"
+HERMES_INSTALLER="https://hermesagent.com/install.sh"
 BIN_DIR="$HOME/.local/bin"
+LOG="${XENIO_INSTALL_LOG:-$HOME/Library/Logs/XENIO-install.log}"
+STEP=0; STEPS=6; BUILDING=""
 
 say() { printf '  %s\n' "$*"; }
-step() { printf '\n\033[1;35m▸\033[0m %s\n' "$*"; }
-fail() { printf '\n\033[31mxenio install: %s\033[0m\n' "$*" >&2; exit 1; }
+good() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+step() { STEP=$((STEP + 1)); printf '\n\033[1;35m[%s/%s]\033[0m \033[1m%s\033[0m\n' "$STEP" "$STEPS" "$*"; }
+fail() {
+  printf '\n\033[31m  XENIO could not be installed: %s\033[0m\n' "$*" >&2
+  if [ -s "$LOG" ]; then printf '  Details: %s\n' "$LOG" >&2; fi
+  printf '  Run the same line again: it goes on where it stopped.\n' >&2
+  printf '  Stuck? github.com/tanishqnarula12/Xenio/discussions\n' >&2
+  exit 1
+}
+
+quietly() {  # "what it is doing" command...: its output goes to the log, a moving line shows it is alive
+  _what="$1"; shift
+  printf '\n== %s\n' "$_what" >>"$LOG"
+  if [ ! -t 1 ]; then
+    say "$_what..."
+    "$@" >>"$LOG" 2>&1 </dev/null
+    return
+  fi
+  "$@" >>"$LOG" 2>&1 </dev/null &
+  _pid=$!; _s=0
+  while kill -0 "$_pid" 2>/dev/null; do
+    for _c in '⠋' '⠙' '⠸' '⠴' '⠦' '⠇'; do
+      kill -0 "$_pid" 2>/dev/null || break
+      printf '\r\033[K  \033[35m%s\033[0m %s \033[2m%ss\033[0m' "$_c" "$_what" "$((_s / 6))"
+      _s=$((_s + 1)); sleep 0.16
+    done
+  done
+  printf '\r\033[K'
+  wait "$_pid"
+}
+
+download() {  # url file: weak internet is the normal case, so it goes on where it broke
+  curl -fL --retry 6 --retry-delay 2 --retry-connrefused --connect-timeout 20 -C - -o "$2" "$1"
+}
+
+version_ok() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; }
 
 find_python() {
   for p in python3.14 python3.13 python3.12 python3.11 python3; do
-    if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-      command -v "$p"; return 0
-    fi
+    if command -v "$p" >/dev/null 2>&1 && version_ok "$p"; then command -v "$p"; return 0; fi
   done
   return 1
 }
+
+git_works() { command -v git >/dev/null 2>&1 && git --version >/dev/null 2>&1; }
 
 editor_clis() {  # every editor CLI found: on PATH, or inside the app bundle
   for c in code cursor antigravity-ide windsurf; do command -v "$c" 2>/dev/null || true; done
@@ -43,111 +91,259 @@ unique_clis() {  # the same editor reached two ways (a PATH link and its app bun
   editor_clis | while IFS= read -r c; do readlink -f "$c" 2>/dev/null || echo "$c"; done | sort -u
 }
 
-main() {
-  EDITOR_TOO=1; UPGRADE=0; UNINSTALL=0
-  for a in "$@"; do
-    case "$a" in
-      --no-editor) EDITOR_TOO=0 ;;
-      --upgrade) UPGRADE=1 ;;
-      --uninstall) UNINSTALL=1 ;;
-      -h|--help) sed -n '2,12p' "$0" 2>/dev/null || true; exit 0 ;;
-      *) fail "unknown option $a" ;;
-    esac
+# ---- the parts -----------------------------------------------------------------------------------------------------------
+
+check_mac() {
+  [ "$(uname -s)" = Darwin ] || fail "XENIO lives on a Mac. (Only XENIO Code runs elsewhere: add --code-only)"
+  [ "$(uname -m)" = arm64 ] || fail "XENIO needs a Mac with Apple silicon (M1 or newer)"
+  _os="$(sw_vers -productVersion)"; _major="${_os%%.*}"
+  [ "$_major" -ge 14 ] || fail "XENIO needs macOS 26, and this Mac has $_os: update it in System Settings > General"
+  [ "$_major" -ge 26 ] || warn "XENIO is built and tested on macOS 26 and later; this Mac has $_os, so some parts may not work"
+  _free="$(df -g "$HOME" | awk 'NR==2 {print $4}')"
+  [ "${_free:-99}" -ge 6 ] || fail "XENIO and its voice need about 6 GB, and only $_free GB are free"
+  good "macOS $_os, Apple silicon, $_free GB free"
+}
+
+apple_tools() {  # git, and the compiler for XENIO's own small Mac app
+  if git_works && xcrun --find swiftc >/dev/null 2>&1; then good "Apple's Command Line Tools"; return 0; fi
+  say "Apple's Command Line Tools are missing. A window from Apple opens now: click Install and accept."
+  say "(This is the slowest part, and only once. You do not have to do anything here meanwhile.)"
+  xcode-select --install >>"$LOG" 2>&1 || true
+  _waited=0
+  while ! { git_works && xcrun --find swiftc >/dev/null 2>&1; }; do
+    [ "$_waited" -lt 3600 ] || fail "Apple's Command Line Tools did not arrive (xcode-select --install)"
+    if [ -t 1 ]; then printf '\r\033[K  waiting for Apple... %s min' "$((_waited / 60))"; fi
+    sleep 5; _waited=$((_waited + 5))
   done
+  if [ -t 1 ]; then printf '\r\033[K'; fi
+  good "Apple's Command Line Tools"
+}
 
-  if [ "$UNINSTALL" = 1 ]; then
-    step "Removing XENIO Code"
-    if [ -L "$BIN_DIR/xenio" ]; then rm "$BIN_DIR/xenio"; say "removed $BIN_DIR/xenio"; fi
-    unique_clis | while IFS= read -r cli; do
-      "$cli" --uninstall-extension xenio.xenio-code >/dev/null 2>&1 && say "removed the extension from $(basename "$cli")" || true
-    done
-    say "XENIO's own folder and your sessions are kept."
-    exit 0
-  fi
+clone_core() {  # the code without its pictures and film (docs/media: four fifths of the whole download)
+  _part="$ROOT.part"
+  rm -rf "$_part"
+  git clone --depth 1 --filter=blob:none --no-checkout "$REPO_URL" "$_part" \
+    && git -C "$_part" sparse-checkout set --no-cone '/*' '!/docs/media/' \
+    && git -C "$_part" checkout --quiet \
+    && mv "$_part" "$ROOT"  # whole or not at all: a broken one is never taken for XENIO
+}
 
-  # 1. XENIO's folder: this copy, or a fresh clone
+get_code() {
   HERE=""
   case "$0" in */install.sh|install.sh) HERE="$(cd "$(dirname "$0")" && pwd)" ;; esac
   if [ -n "$HERE" ] && [ -f "$HERE/app/code/cli.py" ]; then
     ROOT="$HERE"
   else
     ROOT="${XENIO_HOME:-$HOME/.local/share/xenio-app}"
-    command -v git >/dev/null 2>&1 || fail "git is needed (xcode-select --install)"
+    git_works || fail "git is needed (xcode-select --install)"
     if [ -d "$ROOT/.git" ]; then
       UPGRADE=1
     else
-      step "Downloading XENIO into $ROOT"
-      git clone --depth 1 "$REPO_URL" "$ROOT"
+      mkdir -p "$(dirname "$ROOT")"
+      quietly "downloading XENIO" clone_core || fail "XENIO could not be downloaded: check the internet connection"
     fi
   fi
   if [ "$UPGRADE" = 1 ] && [ -d "$ROOT/.git" ]; then
-    step "Updating XENIO"
     if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
-      say "you have local changes in $ROOT: not updating (commit or stash them first)"
+      warn "you have changes of your own in $ROOT: not updated (commit or stash them first)"
     else
-      git -C "$ROOT" pull --ff-only --quiet && say "up to date: $(git -C "$ROOT" log -1 --format='%h %s')"
+      quietly "updating XENIO" git -C "$ROOT" pull --ff-only --quiet || warn "XENIO could not be updated just now: going on with the version that is here"
     fi
   fi
+  good "XENIO $(git -C "$ROOT" log -1 --format=%h 2>/dev/null) in $ROOT"
+}
 
-  # 2. Python
-  step "Python"
-  PY="$(find_python)" || fail "Python 3.11 or newer is needed (brew install python@3.12, or python.org)"
-  if [ ! -x "$ROOT/.venv/bin/python" ]; then
-    say "making XENIO's environment with $("$PY" --version 2>&1)"
-    "$PY" -m venv "$ROOT/.venv"
+get_python() {
+  if [ ! -x "$ROOT/.venv/bin/python" ] || ! version_ok "$ROOT/.venv/bin/python"; then
+    if PY="$(find_python)"; then
+      quietly "making XENIO's own Python" "$PY" -m venv --clear "$ROOT/.venv" || fail "Python could not make an environment"
+    else  # a new Mac has none that is new enough: a private one, inside XENIO's folder
+      if [ ! -x "$ROOT/.tools/uv" ]; then
+        mkdir -p "$ROOT/.tools"
+        quietly "getting uv, which brings Python" sh -c "curl -fsSL --retry 5 https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL='$ROOT/.tools' sh" \
+          || fail "Python could not be downloaded"
+      fi
+      quietly "getting Python (only for XENIO)" env UV_PYTHON_INSTALL_DIR="$ROOT/.tools/python" "$ROOT/.tools/uv" venv --clear --seed --python 3.14 \
+        --python-preference only-managed "$ROOT/.venv" || fail "Python could not be downloaded"
+    fi
   fi
-  say "installing XENIO's packages (a minute the first time)"
-  "$ROOT/.venv/bin/python" -m pip install --quiet --upgrade pip >/dev/null 2>&1 || true
-  "$ROOT/.venv/bin/python" -m pip install --quiet -r "$ROOT/requirements.lock" || fail "the packages did not install (see above)"
+  _want="$(cat "$ROOT/requirements.lock" | cksum)"
+  if [ "$(cat "$ROOT/.venv/.xenio-packages" 2>/dev/null)" != "$_want" ]; then
+    quietly "installing XENIO's packages" "$ROOT/.venv/bin/python" -m pip install --disable-pip-version-check --retries 8 --timeout 30 -r "$ROOT/requirements.lock" \
+      || fail "XENIO's packages did not install"
+    echo "$_want" >"$ROOT/.venv/.xenio-packages"
+  fi
+  good "$("$ROOT/.venv/bin/python" --version) and XENIO's packages"
+}
 
-  # 3. The command
-  step "The xenio command"
+start_building() {  # the floating orb, the agents' browser: compiled here, while the rest downloads
+  ( bash "$ROOT/native/orb/build.sh" && bash "$ROOT/native/hands/build.sh" ) >"$LOG.build" 2>&1 </dev/null &
+  BUILDING=$!
+}
+
+finish_building() {
+  if quietly "building XENIO's Mac app" sh -c "while kill -0 $BUILDING 2>/dev/null; do sleep 0.3; done" && wait "$BUILDING"; then
+    good "XENIO's Mac app"
+  else
+    cat "$LOG.build" >>"$LOG"
+    warn "XENIO's Mac app could not be built: $(grep -m1 -E 'error:|No macOS SDK' "$LOG.build" || echo "see $LOG")"
+    warn "XENIO opens in your browser instead"
+  fi
+}
+
+get_screens() {  # the interface: built by GitHub for exactly this version, or here when that is not there yet
+  _tree="$(git -C "$ROOT" rev-parse HEAD:ui 2>/dev/null || echo none)"
+  if [ -f "$ROOT/ui/dist/index.html" ] && { [ "$(cat "$ROOT/ui/dist/.xenio-build" 2>/dev/null)" = "$_tree" ] || [ -n "$HERE" ]; }; then
+    good "XENIO's screens"; return 0
+  fi
+  _new="$ROOT/ui/.dist-new"
+  rm -rf "$_new"; mkdir -p "$_new"
+  if quietly "getting XENIO's screens" download "$DOWNLOADS/app-builds/ui-$_tree.tar.gz" "$_new/ui.tar.gz" && tar xzf "$_new/ui.tar.gz" -C "$_new" 2>>"$LOG" \
+     && [ -f "$_new/dist/index.html" ]; then
+    rm -rf "$ROOT/ui/dist"; mv "$_new/dist" "$ROOT/ui/dist"
+  else
+    get_node
+    quietly "building XENIO's screens" sh -c "cd '$ROOT/ui' && npm ci --no-audit --no-fund && npx vite build" || fail "XENIO's screens could not be built"
+  fi
+  rm -rf "$_new"
+  echo "$_tree" >"$ROOT/ui/dist/.xenio-build"
+  good "XENIO's screens"
+}
+
+get_node() {  # only when the finished screens are not there
+  if command -v npm >/dev/null 2>&1 && node -e 'process.exit(+process.versions.node.split(".")[0] >= 20 ? 0 : 1)' 2>/dev/null; then return 0; fi
+  if [ ! -x "$ROOT/.tools/node/bin/node" ]; then
+    _dir="https://nodejs.org/dist/latest-v22.x"; _tmp="$ROOT/.tools/node-new"
+    rm -rf "$_tmp"; mkdir -p "$_tmp"
+    curl -fsSL --retry 5 "$_dir/SHASUMS256.txt" -o "$_tmp/sums" 2>>"$LOG" || fail "Node.js could not be downloaded"
+    _file="$(awk '/darwin-arm64.tar.gz$/ {print $2}' "$_tmp/sums")"
+    quietly "getting Node.js (only for XENIO)" download "$_dir/$_file" "$_tmp/$_file" || fail "Node.js could not be downloaded"
+    (cd "$_tmp" && grep " $_file\$" sums | shasum -a 256 -c - >>"$LOG" 2>&1) || fail "Node.js arrived damaged"
+    tar xzf "$_tmp/$_file" -C "$_tmp"
+    rm -rf "$ROOT/.tools/node"; mv "$_tmp/${_file%.tar.gz}" "$ROOT/.tools/node"; rm -rf "$_tmp"
+  fi
+  PATH="$ROOT/.tools/node/bin:$PATH"; export PATH
+}
+
+get_command() {
   mkdir -p "$BIN_DIR"
   if [ -e "$BIN_DIR/xenio" ] && [ ! -L "$BIN_DIR/xenio" ]; then
     fail "$BIN_DIR/xenio exists and is not a link: move it away, then run this again"
   fi
   chmod +x "$ROOT/bin/xenio" 2>/dev/null || true  # a checkout made where file modes are ignored loses the bit
   ln -sfn "$ROOT/bin/xenio" "$BIN_DIR/xenio"
-  say "$BIN_DIR/xenio → $ROOT/bin/xenio"
-  VERSION="$("$BIN_DIR/xenio" code --version 2>/dev/null)" || fail "xenio code did not start: run $BIN_DIR/xenio code --version to see why"
-  say "$VERSION"
-  case ":$PATH:" in
-    *":$BIN_DIR:"*) ;;
-    *) say "add this line to ~/.zshrc so 'xenio' works everywhere:"
-       say "  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
-  esac
+  _v="$("$BIN_DIR/xenio" code --version 2>/dev/null)" || fail "the xenio command did not start: run $BIN_DIR/xenio code --version to see why"
+  good "the xenio command ($_v)"
+}
 
-  # 4. The editor extension
-  if [ "$EDITOR_TOO" = 1 ]; then
-    step "The editor extension"
-    CLIS="$(unique_clis)"
-    if [ -z "$CLIS" ]; then
-      say "no VS Code, Cursor, Antigravity or Windsurf found: skipped (run this again after installing one)"
+path_hint() {
+  case ":$PATH:" in *":$BIN_DIR:"*) return 0 ;; esac
+  if [ -f "$HOME/.zshrc" ] && grep -q '\.local/bin' "$HOME/.zshrc"; then return 0; fi  # a new terminal has it
+  say "To use 'xenio' in every terminal, run this once:"
+  say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
+}
+
+get_hermes() {
+  PATH="$BIN_DIR:$PATH"; export PATH  # where Hermes puts its command
+  if command -v hermes >/dev/null 2>&1; then good "Hermes Agent is already here"; return 0; fi
+  say "Hermes Agent runs XENIO's chat. Its own installer brings it (the biggest download)."
+  _h="$(mktemp -d)"
+  curl -fsSL --retry 5 "$HERMES_INSTALLER" -o "$_h/install.sh" 2>>"$LOG" || fail "Hermes Agent could not be downloaded"
+  quietly "installing Hermes Agent" bash "$_h/install.sh" --non-interactive --no-gateway-service --skip-computer-use || fail "Hermes Agent did not install"
+  rm -rf "$_h"
+  hash -r 2>/dev/null || true
+  command -v hermes >/dev/null 2>&1 || fail "Hermes Agent was installed, but its command is not in $BIN_DIR"
+  : >"${HERMES_HOME:-$HOME/.hermes}/.xenio-made-this"  # its model is XENIO's to choose (app/firstrun.py)
+  good "Hermes Agent"
+}
+
+get_extension() {
+  CLIS="$(unique_clis)"
+  if [ -z "$CLIS" ]; then
+    say "no VS Code, Cursor, Antigravity or Windsurf found: skipped (run this again after installing one)"; return 0
+  fi
+  VSIX="$ROOT/vscode/xenio-code.vsix"
+  if [ ! -f "$VSIX" ]; then
+    TMP_VSIX="$(mktemp -d)/xenio-code.vsix"
+    if curl -fsSL --retry 3 "$RELEASE_VSIX" -o "$TMP_VSIX" 2>>"$LOG"; then
+      VSIX="$TMP_VSIX"
+    elif command -v npm >/dev/null 2>&1; then
+      quietly "building the editor extension" sh -c "cd '$ROOT/vscode' && npm ci --silent && npm run --silent package" || { warn "the editor extension did not build"; return 0; }
     else
-      VSIX="$ROOT/vscode/xenio-code.vsix"
-      if [ ! -f "$VSIX" ]; then
-        TMP_VSIX="$(mktemp -d)/xenio-code.vsix"
-        if curl -fsSL "$RELEASE_VSIX" -o "$TMP_VSIX" 2>/dev/null; then
-          VSIX="$TMP_VSIX"; say "downloaded the extension from XENIO's latest release"
-        elif command -v npm >/dev/null 2>&1; then
-          say "building the extension (npm)"
-          (cd "$ROOT/vscode" && npm ci --silent && npm run --silent package >/dev/null) || fail "the extension did not build"
-        else
-          fail "the extension could not be downloaded, and npm is not here to build it (or use --no-editor)"
-        fi
-      fi
-      echo "$CLIS" | while IFS= read -r cli; do
-        if "$cli" --install-extension "$VSIX" --force >/dev/null 2>&1; then say "installed in $(basename "$cli")"
-        else say "could not install in $(basename "$cli")"; fi
-      done
-      say "reload the editor window, then open XENIO Code from the X in the sidebar"
+      warn "the editor extension could not be downloaded: run this again later"; return 0
     fi
   fi
+  echo "$CLIS" | while IFS= read -r cli; do
+    if "$cli" --install-extension "$VSIX" --force >>"$LOG" 2>&1 </dev/null; then good "XENIO Code in $(basename "$cli") (reload its window, then the X in the sidebar)"
+    else warn "XENIO Code could not be added to $(basename "$cli")"; fi
+  done
+}
 
-  step "Done"
-  say "Terminal:  cd into a project, then: xenio code"
-  say "Editor:    the X in the sidebar"
-  say "Uninstall: $ROOT/install.sh --uninstall"
+uninstall() {
+  STEPS=1; step "Taking XENIO off this Mac"
+  if [ -L "$BIN_DIR/xenio" ]; then
+    ROOT="$(dirname "$(dirname "$(readlink "$BIN_DIR/xenio")")")"
+    rm "$BIN_DIR/xenio"; good "the xenio command"
+  else ROOT="${XENIO_HOME:-$HOME/.local/share/xenio-app}"; fi
+  unique_clis | while IFS= read -r cli; do
+    "$cli" --uninstall-extension xenio.xenio-code >/dev/null 2>&1 </dev/null && good "XENIO Code in $(basename "$cli")" || true
+  done
+  if [ "$CODE_ONLY" = 0 ]; then
+    if [ -f "$HOME/Applications/XENIO.app/Contents/MacOS/open-xenio" ]; then rm -r "$HOME/Applications/XENIO.app"; good "XENIO in Applications"; fi
+    if command -v hermes >/dev/null 2>&1; then hermes plugins disable xenio-guard >/dev/null 2>&1 </dev/null && good "XENIO's part in Hermes (Hermes itself stays)" || true; fi
+  fi
+  say "Kept, because they are yours: XENIO's folder with your key ($ROOT) and your chats and memory (~/.local/share/xenio)."
+  say "To delete them too, move both to the Trash."
+  exit 0
+}
+
+# ---- all of it ------------------------------------------------------------------------------------------------------------
+
+main() {
+  EDITOR_TOO=1; UPGRADE=0; UNINSTALL=0; CODE_ONLY=0; ASK=1; HERE=""; ROOT=""
+  for a in "$@"; do
+    case "$a" in
+      --code-only) CODE_ONLY=1 ;;
+      --no-editor) EDITOR_TOO=0 ;;
+      --no-questions) ASK=0 ;;
+      --upgrade) UPGRADE=1 ;;
+      --uninstall) UNINSTALL=1 ;;
+      -h|--help) sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' || true; exit 0 ;;
+      *) fail "unknown option $a" ;;
+    esac
+  done
+  mkdir -p "$(dirname "$LOG")"; : >"$LOG"
+  [ "$(id -u)" != 0 ] || fail "run it as yourself, without sudo"
+  if [ "$UNINSTALL" = 1 ]; then uninstall; fi
+
+  if [ "$CODE_ONLY" = 1 ]; then
+    STEPS=3
+    step "XENIO Code"; get_code; get_python
+    step "The xenio command"; get_command
+    step "Your editor"; if [ "$EDITOR_TOO" = 1 ]; then get_extension; fi
+    printf '\n'; good "Done. In a project folder: xenio code"
+    path_hint
+    say "XENIO itself (its voice, its hands on your Mac): the same line without --code-only"
+    return 0
+  fi
+
+  printf '\n  \033[1;35mXENIO\033[0m  an assistant that hears you and works on your Mac\n'
+  step "Your Mac";                      check_mac; apple_tools
+  step "XENIO";                         get_code; start_building
+  step "Python, only for XENIO";        get_python; get_command
+  step "The screens and the Mac app";   get_screens; finish_building
+  step "Hermes Agent";                  get_hermes
+  step "Your key, and its first words"
+  _ok=0
+  if [ "$ASK" = 1 ] && (: </dev/tty) 2>/dev/null; then  # piped into sh, the script itself is on stdin: the answers come from the terminal
+    "$BIN_DIR/xenio" setup --open </dev/tty || _ok=$?
+  else
+    "$BIN_DIR/xenio" setup --no-questions || _ok=$?
+  fi
+  printf '\n'
+  if [ "$_ok" = 0 ]; then good "XENIO is installed."; else warn "XENIO is installed, and the lines above say what is left. Then run: xenio setup"; fi
+  path_hint
+  say "Open it: Spotlight > XENIO, or: xenio      Check it: xenio health      Update it: xenio update"
 }
 
 main "$@"

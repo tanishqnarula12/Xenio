@@ -242,7 +242,7 @@ def test_engine_reports_why_it_cannot_run(stack, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(V, "create_voice_stt", no_stt)
     on_loop(stack, run_ui_voice(stack.ctl))
-    assert "speech recognition is not configured" in stack.ctl.voice_problem and stack.ctl.voice is None
+    assert "xenio setup" in stack.ctl.voice_problem and stack.ctl.voice is None
 
     async def fake_stt(*_a, **_k):
         return SimpleNamespace(aclose=_noop)

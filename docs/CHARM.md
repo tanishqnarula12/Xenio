@@ -20,38 +20,43 @@ Prices from Indian online shops in December 2026, without shipping. Those with a
 
 | Part | Ask for | About |
 |---|---|---|
-| Brain, Wi-Fi, ears, charging | Seeed Studio **XIAO ESP32S3 Sense**, 21 × 17.8 mm. Take the **Sense**: only that one has the microphone | ₹1,250 to 1,450 |
+| Brain, Wi-Fi, charging | **ESP32-S3 SuperMini**, 4 MB flash and 2 MB PSRAM, about 23 × 18 mm. It has to say **S3**: there is a C3 that looks the same | ₹449 |
+| Ears | **INMP441**, I2S microphone | ₹200 |
 | Face | 1.28 inch **round** TFT, **GC9A01**, 240 × 240, without touch | ₹425 |
 | Voice | **MAX98357A**, I2S amplifier | ₹270 |
 | Speaker | 8 ohm, 1 to 2 watt, about 20 mm wide | ~₹100 |
 | Battery, last | 3.7 V LiPo **with protection**, about 500 mAh, at most 35 × 30 × 6 mm | ~₹250 |
 | The rest | Breadboard and jumper wires for the test, a small dotted board, thin wire, a USB-C cable that carries data | ~₹300 |
 
-The camera that comes with the brain stays off: the charm does not look at you.
+Some SuperMinis reach Wi-Fi badly because their antenna was soldered on the wrong way round, so test the Wi-Fi first and exchange the board if it is weak.
+
+A dearer brain, about ₹1,250 to 1,450, is Seeed's XIAO ESP32S3 **Sense**: more memory, and the microphone is on it already. The wiring below is not for that one.
 
 ## Wiring (planned)
 
-Unplug the board from USB before you change a wire. The microphone is on the board already (GPIO 41 and 42).
+Unplug the board from USB before you change a wire.
 
-| Part | Its pin | On the XIAO |
+| Part | Its pin | On the SuperMini |
 |---|---|---|
 | Screen | VCC, GND | 3V3, GND |
-| | SCL, SDA | D8 (GPIO 7), D10 (GPIO 9) |
-| | CS, DC, RST | D3 (GPIO 4), D4 (GPIO 5), D5 (GPIO 6) |
-| | BL, if it has one | D9 (GPIO 8) |
-| Amplifier | VIN, GND | 3V3, GND. Not 5V: that pin is dead on battery |
-| | DIN, BCLK, LRC | D6 (GPIO 43), D7 (GPIO 44), D2 (GPIO 3) |
+| | SCL, SDA | GPIO 12, GPIO 11 |
+| | CS, DC, RST | GPIO 10, GPIO 9, GPIO 8 |
+| | BL, if it has one | GPIO 13 |
+| Microphone | VDD, GND, L/R | 3V3, GND, GND |
+| | WS, SCK, SD | GPIO 4, GPIO 5, GPIO 6 |
+| Amplifier | VIN, GND | 3V3, GND |
+| | DIN, BCLK, LRC | GPIO 7, GPIO 1, GPIO 3 |
 | Speaker | its two wires | the amplifier's + and −, never to GND |
-| Petting | a wire to the metal spot on the helmet | D0 (GPIO 1) |
+| Petting | a wire to the metal spot on the helmet | GPIO 2 |
 
-The slot for a memory card stays empty: it shares three of these pins. The pins are from
-[Seeed's own page](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/). For the sound the firmware can build on
+The sizes, the memory and the pins are from [a shop](https://hubtronics.in/esp32-s3-supermini-board) and from
+[ESPBoards](https://www.espboards.dev/esp32/esp32-s3-super-mini/); compare them with what is printed on your board. For the sound the firmware can build on
 [XiaoZhi](https://github.com/78/xiaozhi-esp32), an open-source voice assistant for boards of this family (MIT License).
 
 ## The circuit board
 
 1. **For the test: a breadboard.** Nothing is soldered but the pins, and every wire can be moved.
-2. **For the first charm: a small dotted board** ("perfboard"). The amplifier and the wires are soldered on, and it goes into the belly.
+2. **For the first charm: a small dotted board** ("perfboard"). The microphone, the amplifier and the wires are soldered on, and it goes into the belly.
    The brain is a finished circuit board already, so one charm needs no board of its own.
 3. **For more of them, or a cleaner one: an own board,** which the parts plug into. It is drawn only after step 2 works, so
    that no mistake is made five times.
@@ -64,7 +69,7 @@ Made to be printed on an ordinary home printer (PLA, 0.4 mm nozzle), in pieces:
 - **Each piece has a flat side to lie on,** the helmet on its window, so it should need little or no support.
 - **The arms hang down at both sides** and are pushed in with a peg. Nothing thin sticks out: the antenna is a piece of wire
   with a red bead.
-- **The screen and the battery sit in the helmet,** the amplifier and the speaker behind the chest, the brain in the backpack. The
+- **The screen and the battery sit in the helmet,** the microphone, the amplifier and the speaker behind the chest, the brain in the backpack. The
   backpack is the lid, with a hole for USB-C.
 - **Walls of 1.6 mm,** and 0.3 mm of air around what has to fit.
 

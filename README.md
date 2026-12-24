@@ -2,38 +2,56 @@
   <img src="docs/assets/xenio-banner.svg?v=6" alt="XENIO — a voice-first AI assistant with its own agent harness" width="100%">
 </p>
 
+<h3 align="center">Say it. Your Mac does it.</h3>
+
 <p align="center">
-  <strong>Your Mac assistant with a voice, and a digital company that does the work.</strong><br>
-  Talk to XENIO, and it acts on your Mac. Give the War Room one sentence, and a team of AI agents builds it, tests it in a sandbox, reviews it, and hands it back running. You stay the CEO: anything risky waits for your yes.
+  XENIO is an AI that lives on your Mac. It hears you, opens and uses your apps, talks back, and asks before anything risky.<br>
+  Open source, and free to start.
 </p>
+
+<p align="center">
+  <a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-says-hello.mp4"><img src="docs/media/xenio-says-hello.webp" alt="XENIO, a figure made of light, speaking to you: I'm not a chatbot, I live on a Mac. It listens, opens YouTube, writes emails, and turns amber to ask before it deletes something" width="440"></a><br>
+  <sub>XENIO's own agent and its own voice. <b><a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-says-hello.mp4">▶ With sound (23 s)</a></b></sub>
+</p>
+
+## Install it: one line
+
+Open **Terminal** and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
+```
+
+It brings everything XENIO needs, asks **one question** (which free key to use), and ends with XENIO saying hello. No Python, Node.js or Homebrew needed, no password, no credit card. Run it again at any time: it goes on where it stopped.
+
+<sub>For a Mac with Apple silicon and macOS 26 or later. [What it installs, and where](docs/INSTALLATION.md) · Take it off again: <code>~/.local/share/xenio-app/install.sh --uninstall</code></sub>
+
+**Then say:**
+
+> "Hey XENIO, open YouTube and play some music."<br>
+> "Put Safari on the left and my notes on the right."<br>
+> "What does my day look like?"
 
 <p align="center">
   <a href="https://github.com/tanishqnarula12/Xenio/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tanishqnarula12/Xenio/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/tanishqnarula12/Xenio/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/tanishqnarula12/Xenio?style=flat&color=8b9cff&label=stars"></a>
-  <a href="https://github.com/tanishqnarula12/Xenio/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/tanishqnarula12/Xenio?style=flat&color=76dfcb"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8b9cff?style=flat"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-26%2B-111111?style=flat&logo=apple&logoColor=white">
-  <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat&logo=python&logoColor=white">
-  <img alt="React and TypeScript" src="https://img.shields.io/badge/React%20%2B%20TypeScript-interface-3178C6?style=flat&logo=react&logoColor=white">
 </p>
 
-<p align="center">
-  <a href="#watch-it-work">Demo</a> ·
-  <a href="#reflex">Reflex</a> ·
-  <a href="#the-war-room">The War Room</a> ·
-  <a href="#xenio-code">XENIO Code</a> ·
-  <a href="#the-dsa-coach">DSA coach</a> ·
-  <a href="#xenio-mobile">XENIO Mobile</a> ·
-  <a href="#the-mailroom">The Mailroom</a> ·
-  <a href="#outreach-that-runs-itself">Outreach</a> ·
-  <a href="#what-is-verified-and-what-is-not-yet">What works today</a> ·
-  <a href="docs/INSTALLATION.md">Install</a> ·
-  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
-  <a href="docs/SECURITY_MODEL.md">Safety</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a>
-</p>
+## What it does
 
-<p align="center"><sub>Open source, MIT, runs on your own Mac. If XENIO is useful to you or you want to see where it goes, a ⭐ helps other people find it.</sub></p>
+| | |
+|---|---|
+| **Hears you and talks back** | "Hey XENIO", or the talk button. On a free key it listens with Apple's speech recognition and speaks with its own voice, both on your Mac. |
+| **Uses your Mac** | Opens apps, clicks, types, arranges windows, plays music, with its own cursor. [Reflex](#reflex) |
+| **Asks first** | Deleting, sending and paying wait for your yes. [Safety](docs/SECURITY_MODEL.md) |
+| **Knows your day** | Calendar, tasks, reminders and a morning brief. |
+| **Builds software** | One sentence to [the War Room](#the-war-room), and a team of agents builds, tests and reviews it. |
+
+**More, when you want it:** [XENIO Code](#xenio-code) for the terminal and VS Code · [the DSA coach](#the-dsa-coach) for coding interviews · [your phone](#xenio-mobile) · [mail](#the-mailroom) and [outreach](#outreach-that-runs-itself) · [what works today, honestly](#what-is-verified-and-what-is-not-yet) · [architecture](docs/ARCHITECTURE.md) · [roadmap](docs/ROADMAP.md)
+
+<p align="center"><sub>Built by a student, in the open. If you want to see where it goes, a ⭐ helps other people find it.</sub></p>
 
 ---
 
@@ -41,7 +59,7 @@
 
 <p align="center">
   <a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-launch-film.mp4"><img src="docs/media/xenio-launch-film-preview.gif" alt="The XENIO launch film, sped up: the voice orb listening, speaking and acting, approvals, what it can do, the War Room building and testing an app, XENIO Code fixing a bug, and the DSA coach teaching and judging" width="45%"></a><br>
-  <sub>The launch film, sped up three times. <b><a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-launch-film.mp4">▶ Watch it with sound (MP4, 81 s, 36 MB)</a></b>: the voice orb, approvals, what it can do, the War Room, XENIO Code and the DSA coach. Every result on screen comes from a real run.</sub>
+  <sub>All of XENIO in one film, sped up three times. <b><a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-launch-film.mp4">▶ With sound (81 s, 36 MB)</a></b>. Every result on screen comes from a real run.</sub>
 </p>
 
 ## The idea
@@ -152,7 +170,7 @@ Your coding agent, in the terminal and in your editor. XENIO's own coding loop, 
 </p>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh    # or ./install.sh in a clone
+curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh -s -- --code-only    # or ./install.sh --code-only in a clone
 ```
 
 You get `xenio code` in any project folder, and the extension in VS Code, Cursor, Antigravity or Windsurf (the X in the sidebar). It uses the model keys in XENIO's `.env`.
@@ -386,23 +404,22 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 
 ## Get started
 
-You need a Mac with macOS 26 or later, Python 3.11+, Node.js 22, and [Hermes Agent](https://github.com/NousResearch/hermes-agent).
-
 ```bash
-git clone https://github.com/tanishqnarula12/Xenio.git && cd Xenio
-python3 -m venv .venv && .venv/bin/pip install -r requirements.lock
-cp .env.example .env                       # then add your speech and model keys
-.venv/bin/python -m app.main --install-guard
-(cd ui && npm ci && npm run build)
-.venv/bin/python -m app.main --health      # names anything missing
-.venv/bin/python -m app.main --ui          # start it
+curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
 ```
 
-Step by step, with permissions and optional extras: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**. Every setting: [docs/SETUP.md](docs/SETUP.md).
+| Then | |
+|---|---|
+| `xenio` | open XENIO (or: Spotlight, "XENIO") |
+| `xenio setup` | change its key, or finish a set-up that stopped |
+| `xenio health` | check every part, in plain words |
+| `xenio update` | get the newest XENIO |
 
-**XENIO Code** (the coding agent, [below](#xenio-code)) installs on its own: `curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh`
+**The key.** Both start free and need no card. [OpenRouter](https://openrouter.ai/settings/keys) has free models (about 50 requests a day). [Nabh](https://nabh.cloud) gives 50 free credits for one model; a paid plan there adds the War Room's stronger models, pictures and Hindi speech.
 
-On a Mac, once built, click XENIO's Dock icon to start it or show its window. Closing the window leaves XENIO running; **Quit** (Cmd+Q) stops all of it.
+**In a clone,** `./install.sh` does the same with your copy. Every step by hand, macOS permissions and the extras: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**. Every setting: [docs/SETUP.md](docs/SETUP.md).
+
+Closing the window leaves XENIO running; **Quit** (Cmd+Q) stops all of it.
 
 ## Safety, by design
 

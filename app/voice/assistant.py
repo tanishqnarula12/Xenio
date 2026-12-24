@@ -51,7 +51,8 @@ from app.voice.speech_text import (
     to_speakable,
 )
 from app.voice.live import FillerBank, ReplyStream, SpeechQueue, narration_for
-from app.voice.local_stt import HybridSTT, create_local_stt, fix_names
+from app.voice.local_stt import HybridSTT, fix_names
+from app.voice.mac_ears import create_mac_ears
 from app.voice.stt import STTError, STTProvider, create_stt
 from app.voice.tts import TTSError, TTSProvider, create_tts
 from app.voice.turns import EarlyTranscriber, classify_utterance, closing_reply, courtesy_reply, implausible, too_many_words
@@ -1102,7 +1103,9 @@ async def create_voice_stt(settings: Settings, announce: Callable[[str], None] =
     local = None
     if settings.voice.stt_engine == "local":
         announce("Preparing on-device speech recognition...")
-        local = await asyncio.to_thread(create_local_stt, settings.models_dir)
+        local = await asyncio.to_thread(create_mac_ears, settings)
+        if local is not None and hasattr(local, "warm"):
+            local.warm()  # macOS asks for the permission now, not in the middle of the first sentence
     return HybridSTT(local, cloud) if local is not None else cloud
 
 
@@ -1112,11 +1115,11 @@ async def run_voice_mode(settings: Settings, orchestrator: Orchestrator, gate: P
     stt = await create_voice_stt(settings, announce=print)
     if stt is None:
         print(f"{name}: speech recognition is not configured.")
-        print("MANUAL STEP REQUIRED: set STT_API_KEY and STT_API_URL in .env (see docs/SETUP.md).")
+        print("Run `xenio setup` once: it brings XENIO's ears.")
         return 2
     tts = create_tts(settings.tts)
     if tts is None:
-        print("TTS is not configured (TTS_API_KEY / TTS_API_URL); replies will be printed only.")
+        print("XENIO's voice is not set up (`xenio setup`); replies will be printed only.")
 
     v = settings.voice
     wake = stop = None

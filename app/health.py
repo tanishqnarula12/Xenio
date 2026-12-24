@@ -11,6 +11,7 @@ import asyncio
 import os
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import numpy as np
@@ -37,11 +38,26 @@ def _check_python() -> Check:
 
 def _check_config(settings: Settings) -> Check:
     if settings.env_file is None:
-        return Check("Config", "FAIL", ".env not found - copy .env.example to .env")
+        return Check("Config", "FAIL", "XENIO is not set up yet - run `xenio setup`")
     problems = settings.problems()
     if problems:
         return Check("Config", "WARN", "; ".join(problems))
     return Check("Config", "OK", f"{settings.env_file.name} loaded, data dir {settings.data_dir}")
+
+
+def _check_brain(settings: Settings) -> Check:
+    """Is there a model that may answer? Without one XENIO opens, listens, and has nothing to say."""
+    from app.firstrun import has_brain
+
+    if has_brain(settings, default_hermes_home()):
+        return Check("Brain", "OK", "it has a key" + (" (Nabh's free plan: one model for everything)" if settings.hermes.nabh and settings.hermes.nabh.only_model else ""))
+    return Check("Brain", "FAIL", "XENIO has no key yet, so it cannot answer: open Terminal and run `xenio setup` (a free key is enough)")
+
+
+def _own_voice(settings: Settings) -> bool:
+    from app.voice.kokoro import available
+
+    return settings.tts.engine != "remote" and bool(settings.tts.local_dir) and available(Path(settings.tts.local_dir))
 
 
 async def _check_hermes(settings: Settings, live: bool) -> Check:
@@ -66,7 +82,9 @@ async def _check_hermes(settings: Settings, live: bool) -> Check:
 async def _check_tts(settings: Settings, live: bool) -> tuple[Check, bytes | None]:
     s = settings.tts
     if not s.configured:
-        return Check("TTS", "FAIL", "set TTS_API_KEY and TTS_API_URL in .env"), None
+        if _own_voice(settings):
+            return Check("TTS", "OK", f"Kokoro on this Mac ({s.voice}); no key needed"), None
+        return Check("TTS", "FAIL", "XENIO's voice is not downloaded yet: run `xenio setup`"), None
     detail = f"{urlsplit(s.api_url).netloc} {s.model}/{s.voice}"
     if not live:
         return Check("TTS", "OK", detail + " (configured; --live to call it)"), None
@@ -86,7 +104,9 @@ async def _check_tts(settings: Settings, live: bool) -> tuple[Check, bytes | Non
 async def _check_stt(settings: Settings, live: bool, sample_wav: bytes | None) -> Check:
     s = settings.stt
     if not s.configured:
-        return Check("STT", "FAIL", "set STT_API_KEY and STT_API_URL in .env")
+        if settings.voice.stt_engine == "local":
+            return Check("STT", "OK", "Apple's speech recognition on this Mac; no key needed")
+        return Check("STT", "FAIL", "XENIO has no ears yet: run `xenio setup`")
     detail = f"{urlsplit(s.api_url).netloc} {s.model}"
     if not live:
         return Check("STT", "OK", detail + " (configured; --live to call it)")
@@ -255,8 +275,7 @@ def _check_realtime(settings: Settings) -> Check:
     v = settings.voice
     parts = []
     if v.stt_engine == "local":
-        parts.append("speech recognition on device (Moonshine)" if moonshine_present(settings.models_dir)
-                     else "on-device speech model downloads on first --voice run (106 MB)")
+        parts.append("speech recognition on this Mac (Apple's" + (", Moonshine as the backup)" if moonshine_present(settings.models_dir) else ")"))
     else:
         lang = f", language {settings.stt.language}" if settings.stt.language else ""
         parts.append(f"speech recognition: cloud Whisper ({settings.stt.model}{lang})")
@@ -419,7 +438,7 @@ async def run_health(settings: Settings, live: bool = False) -> int:
     name = settings.name.upper()
     print(f"{name} SYSTEM CHECK" + (" (live)" if live else ""))
     print()
-    checks = [_check_python(), _check_config(settings)]
+    checks = [_check_python(), _check_brain(settings), _check_config(settings)]
     print("Starting Hermes for the connectivity check (can take ~30 s)...", flush=True)
     checks.append(await _check_hermes(settings, live))
     checks.append(await asyncio.to_thread(_check_guard, settings))

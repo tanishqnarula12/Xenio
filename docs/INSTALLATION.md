@@ -1,8 +1,41 @@
 # Installing XENIO
 
-This guide takes a new Mac from nothing to a working XENIO. It needs no knowledge of how XENIO was built.
+## One line
 
-## What is supported
+```bash
+curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
+```
+
+That is all of it. It asks one question (which free key to use) and ends with XENIO speaking to you. You can read
+[the script](../install.sh) first; it needs no password. If it stops (weak internet, a closed window), run the same line
+again: it goes on where it was.
+
+| It brings | Where it goes |
+|---|---|
+| XENIO's code, its own Python and packages, its screens, its Mac app | `~/.local/share/xenio-app` (or `$XENIO_HOME`) |
+| The `xenio` command | `~/.local/bin/xenio` |
+| XENIO for Spotlight and the Dock | `~/Applications/XENIO.app` |
+| Its voice and wake word (about 140 MB), and later your chats and memory | `~/.local/share/xenio` |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent), the engine under the chat, by its own installer | `~/.hermes` (an existing one is used, and its settings stay yours) |
+| Apple's Command Line Tools, if they are missing | Apple's own window asks you |
+
+| Option (after `sh -s --`) | |
+|---|---|
+| `--no-questions` | the key later, with `xenio setup` |
+| `--code-only` | only [XENIO Code](../README.md#xenio-code): the terminal command and the editor extension |
+| `--upgrade` | the newest version first (the same as `xenio update`) |
+| `--uninstall` | takes XENIO off; your key, chats and memory stay until you delete the two folders |
+
+**Which key?** [OpenRouter](https://openrouter.ai/settings/keys): free models, no card, about 50 requests a day.
+[Nabh](https://nabh.cloud): 50 free credits for one model (GPT OSS 20B), no card; a paid plan adds the War Room's
+stronger models, pictures, reading your screen and Hindi speech. With a free key XENIO hears with Apple's speech recognition
+and speaks with its own voice, both on your Mac. Change the key at any time with `xenio setup`.
+
+**Something is not right?** `xenio health` names it in plain words. The installer's log is `~/Library/Logs/XENIO-install.log`.
+
+# Step by step
+
+The same by hand, for developers and for a look at each part. ## What is supported
 
 | | Supported | Notes |
 |---|---|---|
@@ -112,6 +145,7 @@ Dock), not to Python. Allow them in *System Settings > Privacy & Security*:
 | Permission | Needed for |
 |---|---|
 | **Microphone** | voice mode (macOS asks the first time) |
+| **Speech Recognition** | hearing you with a free key: Apple's own, on this Mac (macOS asks the first time) |
 | **Accessibility** | reading and pressing controls in other apps, typing, window control |
 | **Screen & System Audio Recording** | "look at my screen", window titles |
 | **Automation** | controlling Safari, Terminal, Music and Spotify (macOS asks the first time) |
