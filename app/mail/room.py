@@ -32,6 +32,7 @@ log = logging.getLogger("xenio.mail")
 LOOK_EVERY = 60.0
 NEW_MAIL = "in:inbox newer_than:{days}d -from:me"
 ELSEWHERE = "in:anywhere -in:inbox -in:trash newer_than:7d -from:me"
+KNOWS = ["send_now"]  # what the side that keeps the mail can do: a Mac that is newer than the server says so, instead of a strange error
 GOOD_A_DAY = 6  # ordinary mails that XENIO tells you of because you would be glad to hear it; more stand on the page
 AT_ONCE = 8  # new messages worked through in one look
 TRIES = 3  # looks at a message no model could read, before it is taken as it is
@@ -603,7 +604,8 @@ class Mailroom:
             self._did(letter, "kept")
             self.outreach.went(lid)
         elif op == "write":
-            return {**self.state(), "made": self._write_or_send(p)}
+            made = self._write_or_send(p)  # before the page is told how things are
+            return {**self.state(), "made": made}
         elif op == "look":
             threading.Thread(target=self.look, args=(True,), name="xenio-mail-look", daemon=True).start()
         elif op == "settings":
@@ -722,7 +724,7 @@ class Mailroom:
                 "from": mail[0] if mail else None, "company": x["about"] if x["kind"] in CAMPAIGN else "", "prospect": x["prospect"] or "", "thread": x["thread"] or "", "steps": self.store.steps(x["id"])}
 
         settings, campaigns = self.store.settings(), self.outreach.state()
-        return {"version": self.store.version(), "on": settings["on"], "account": self.gmail.account() if self.gmail.ready() else "", "can_read": self.gmail.ready(),
+        return {"version": self.store.version(), "knows": KNOWS, "on": settings["on"], "account": self.gmail.account() if self.gmail.ready() else "", "can_read": self.gmail.ready(),
                 "can_send": self.gmail.can_send(), "can_sheets": link.allowed(getattr(self.gmail, "client", None)), "problem": self.problem, "looked": self.looked or None, "now": self.clock(), "settings": settings,
                 "waiting": sorted((shown(x) for x in reversed(self.store.letters(OPEN))), key=lambda x: {"urgent": 0, "important": 1}.get((x["from"] or {}).get("importance"), 2)), "done": [shown(x) for x in self.store.done()],
                 "mail": self.store.mail(), "campaigns": campaigns, "digest": digest.digest(self, campaigns), "me": self.outreach.me(), "preps": self.prep.state(),

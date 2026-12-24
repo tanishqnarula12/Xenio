@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - **Ordinary mail that is worth it:** XENIO tells you of kind words, good news and invitations, and answers a nice mail from a real person with a few words (three a day to people
   you do not know yet; a second model reads each one first). Placement mail is always read and told, also over a college list, and what cannot wait is a call.
   Advertising, newsletters and frauds stay silent.
+- **Send now** on every company of a campaign: that one letter goes at once, as it stands on the screen, whatever the hour. Its follow-ups come by themselves, like for the others.
 - **Write mail yourself** in the Mailroom: your words, one press on Send. And **Answer** on every email that came in.
 - **One line installs all of XENIO**, on a Mac with nothing on it: its own Python, its screens, its Mac app, its voice and Hermes. It asks
   one question and ends with XENIO speaking. Safe to run again; `--uninstall` takes it off. (`--code-only`: XENIO Code alone, as before.)
@@ -40,6 +41,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - **Mark and ask** in lessons, and solutions in the language you are coding in.
 
 ### Fixed
+- Mail opens at once with what it last knew, also when the server answers slowly, and a Mac that is newer than its server says so.
+- An update of the server sends the phone app only when it is a new one: about 3 MB instead of 15.
 - A call ends when you say so, in your own words ("you can hung up", "okay that's it, cut the call", "phone rakh do"), and when XENIO says goodbye itself.
 - Mail that a college sends over a list (Gmail's "Forums") was left unread.
 - `xenio` started in a folder with its own `app/` package ran that folder's code instead of XENIO's (also `xenio code`).

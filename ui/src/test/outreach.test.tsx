@@ -457,3 +457,36 @@ describe("taking companies out of the list", () => {
     expect(await screen.findByText(/2 companies are deleted/)).toBeInTheDocument();
   });
 });
+
+describe("sending one letter yourself", () => {
+  const running = () => [campaign({ state: "running", started: 900 })];
+  it("goes with one press, as it stands on the screen, and says so right there", async () => {
+    const bolt = one({ id: "P2", company: "Bolt", state: "found", body: "" });
+    const act = desk(running(), [one(), bolt], { can_send: true }, { prospect_send: { campaign: { id: "K1", next_at: null, people: [one({ state: "sent", step: 1, body: "", sent: 990, next_at: 400_000 }), bolt] } } });
+    open(/Internships/);
+    fireEvent.click(await screen.findByRole("button", { name: /^Acme/ }));
+    fireEvent.change(screen.getByLabelText("Letter to Acme"), { target: { value: "Hello, my words" } });
+    open("Send now to Acme");
+    await waitFor(() => expect(act).toHaveBeenCalledWith("prospect_send", { id: "P1", body: "Hello, my words" }));
+    const card = (await screen.findByText("Sent to careers@acme.example.")).closest("li")!; // it has not jumped to another list
+    expect(within(card).getByText(/a follow-up goes/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send now to Acme" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Bolt/ }));
+    expect(screen.queryByRole("button", { name: "Send now to Bolt" })).toBeNull(); // no letter yet
+  });
+  it("says why it did not go in the very card, and keeps the letter", async () => {
+    desk(running(), [one()], { can_send: true }, { prospect_send: new Error("nothing was sent. Your server runs an older XENIO") });
+    open(/Internships/);
+    fireEvent.click(await screen.findByRole("button", { name: /^Acme/ }));
+    open("Send now to Acme");
+    const said = await screen.findByRole("alert");
+    expect(said).toHaveTextContent("Nothing was sent. Your server runs an older XENIO.");
+    expect(said.closest("li")).toBe(screen.getByLabelText("Letter to Acme").closest("li"));
+  });
+  it("is off while XENIO may not send", async () => {
+    desk(running(), [one()], { can_send: false });
+    open(/Internships/);
+    fireEvent.click(await screen.findByRole("button", { name: /^Acme/ }));
+    expect(screen.getByRole("button", { name: "Send now to Acme" })).toBeDisabled();
+  });
+});

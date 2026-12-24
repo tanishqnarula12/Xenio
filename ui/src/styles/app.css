@@ -4020,7 +4020,8 @@ button.cp-heat__day:focus-visible, button.cp-heat__day.is-picked { outline: none
 .or-one__sent { display: grid; gap: var(--s-3); }
 .or-one__do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); width: 100%; }
 .or-one__do:empty { display: none; }
-.or-one__do > .or-one__skip { margin-right: auto; order: -1; }
+.or-one__went { display: flex; align-items: center; gap: 8px; color: var(--ok); }
+.or-one__do > .or-one__skip { margin-right: auto; order: -1; } .or-one__do > .or-one__send { order: 1; }
 .or-one__know { display: grid; grid-template-columns: 1fr 1fr 1.4fr auto; align-items: end; gap: var(--s-2); }
 .or-one__know label { display: grid; gap: 2px; } .or-one__know input { width: 100%; min-width: 0; }
 .or-one__more > .meta:first-child { margin-top: calc(-1 * var(--s-2)); color: var(--ink-3); }

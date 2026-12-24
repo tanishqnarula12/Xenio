@@ -3,8 +3,9 @@
 import pytest
 
 from app.mail import rules
+from app.mail.office import Office
 from app.mail.room import CALLS_A_DAY, GOOD_A_DAY, MailError
-from tests.test_mail_cloud import come_in, post  # noqa: F401 - post is a fixture
+from tests.test_mail_cloud import Gmail, Model, come_in, move, office, post  # noqa: F401 - post and office are fixtures
 
 DKIM = "mx.google.com; dkim=pass header.i=@college.example; spf=pass; dmarc=none"
 KIND = {"importance": "normal", "kind": "thanks", "good": True, "summary": "Prof. Rao liked your project.", "reply": "Thank you so much for your kind words!\n\nSam"}
@@ -147,3 +148,63 @@ def test_your_words_take_the_place_of_xenios(desk):
     assert len(desk.room.state()["waiting"]) == 1
     desk.room.act("write", {"mail": "m1", "to": "rao@college.example", "body": "Thank you, sir!", "key": "k4", "send": True})
     assert len(desk.gmail.sent) == 1 and not desk.room.state()["waiting"]
+
+
+def test_a_server_from_before_is_named_and_nothing_goes(office, tmp_path):  # noqa: F811
+    """2026-12-24: the Mac had "Send now", the server did not, and the page said "that campaign is not there any more"."""
+    o = office
+    o.act("settings", {"on": True, "name": "Sam"})
+    c = move(o, tmp_path)
+    whole = c.room.state
+    c.room.state = lambda: {k: v for k, v in whole().items() if k != "knows"}
+    o.act("settings", {"name": "Sam"})
+    with pytest.raises(MailError, match="nothing was sent.*Update the server"):
+        o.act("prospect_send", {"id": "P1"})
+    c.room.state = whole
+    o.act("settings", {"name": "Sam"})
+    with pytest.raises(MailError, match="not in the list"):  # it is asked, and knows
+        o.act("prospect_send", {"id": "P1"})
+
+
+def test_your_letter_goes_over_the_server_and_one_that_was_only_kept_says_so(office, tmp_path):  # noqa: F811
+    o = office
+    o.act("settings", {"on": True, "name": "Sam"})
+    c = move(o, tmp_path)
+    o.act("write", {**MINE, "send": True})
+    assert len(c.room.gmail.sent) == 1
+    c.room._write_or_send = lambda p: c.room.compose(p)["id"]  # as a server from before does it
+    with pytest.raises(MailError, match="kept, not sent"):
+        o.act("write", {**MINE, "key": "k9", "send": True})
+    assert len(c.room.gmail.sent) == 1
+
+
+def test_after_a_start_the_last_mail_is_shown_at_once_while_the_line_is_slow(office, tmp_path):  # noqa: F811
+    """2026-12-24: "mail is loading only": the page waited a minute for the first answer of the server."""
+    o = office
+    o.act("settings", {"on": True, "name": "Sam"})
+    move(o, tmp_path)
+    kept = o.act("write", MINE)["made"]
+    wire, asked, changed = o.wire, [], []
+    wire.down = True
+    again = Office(tmp_path / "mac", Gmail(), Model, tell=lambda *a, **k: None, changed=lambda: changed.append(1), line=lambda _h: (asked.append(1), wire)[1], said=lambda: {"tz": "Asia/Kolkata"}, rang=lambda _x: None,
+                   adopt=lambda _t, _a: None, clock=o.at)
+    s = again.state()
+    assert [x["id"] for x in s["waiting"]] == [kept] and not asked  # nothing was waited for
+    assert "This is how it was at" in s["problem"] and s["now"] == o.at.at
+    again.step()
+    assert again.state()["waiting"] and "cannot be reached" in again.state()["problem"]
+    wire.down = False
+    o.at.at += 6  # it tries again soon, not only after half a minute
+    changed.clear()
+    again.step()
+    assert again.state()["problem"] == "" and changed
+    again.store.close()
+
+
+def test_what_was_kept_of_a_server_is_forgotten_with_it(office, tmp_path):  # noqa: F811
+    o = office
+    o.act("settings", {"on": True, "name": "Sam"})
+    move(o, tmp_path)
+    assert o.store.get("seen_there")["mail"]["on"] is True
+    o.leave()
+    assert not o.store.get("seen_there") and o.state()["where"] == "mac"

@@ -20,6 +20,7 @@ systemctl enable --now tailscaled
 
 id xenio-cloud >/dev/null 2>&1 || useradd --system --home-dir /var/lib/xenio-cloud --shell /usr/sbin/nologin xenio-cloud
 install -d -m 700 -o xenio-cloud -g xenio-cloud /var/lib/xenio-cloud
+[ -f "$here/page/xenio.apk" ] || cp -p /opt/xenio-cloud/page/xenio.apk "$here/page/" 2>/dev/null || true  # not sent again when it is the same
 chown -R root:root "$here"
 chmod -R u=rwX,go=rX "$here"
 (cd "$here" && python3 -c 'import app.cloud.service')  # a copy that cannot start never replaces one that runs

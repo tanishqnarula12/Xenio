@@ -214,10 +214,15 @@ class Setup:
             raise SetupError(f"the server refused a step: {(said or ['no reason given'])[-1][:200]}")
         return done.stdout.decode("utf-8", "replace") if not done.returncode else ""
 
-    def _send_code(self) -> None:
+    def _send_code(self, update: bool = False) -> None:
         app = self._app()
-        code = bundle(self.page, self.folder / "android" / "XENIO.apk")
+        has_it = update and app != "" and app == self._sent()  # 13 of 15 MB were a phone app that had not changed: four minutes on a phone's hotspot (2026-12-24)
+        code = bundle(self.page, None if has_it else self.folder / "android" / "XENIO.apk")
+        if update:
+            self._say(f"Sending {max(1, round(len(code) / 1e6))} MB to the server" + ("" if has_it else ", with the new phone app: this takes some minutes on a weak line"))
         self._ssh("sudo rm -rf /opt/xenio-cloud.new && sudo mkdir -p /opt/xenio-cloud.new && sudo tar xz -C /opt/xenio-cloud.new", code, 180 + len(code) // 30_000, again=True)  # also over a weak line
+        if update:
+            self._say("Starting the new version on the server")
         self._ssh("sudo bash /opt/xenio-cloud.new/app/cloud/server/install.sh", timeout=900)
         (self.folder / "cloud_app").write_text(app, encoding="utf-8")
 
@@ -309,6 +314,6 @@ class Setup:
     def _update(self) -> None:
         self.address = NAME
         self._say("Updating the server")
-        self._send_code()
+        self._send_code(update=True)
         self._reach(self.office.link["host"])
         self.office.hello()

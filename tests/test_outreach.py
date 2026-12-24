@@ -989,3 +989,102 @@ def test_a_letter_is_about_one_role_when_the_sheet_lists_several():
     for one in ("Backend intern, API platform team", "UI/UX Designer", "Software Engineer Intern (Python/Backend)", "AI & Data Intern"):
         assert _role(one, "Sam") == f"\nThe role this letter is about: {one}"
     assert _role("", "Sam") == ""
+
+
+# ---- "Send now": one letter, by your own press ----
+
+def press(d, cid, company, **more):
+    return d.room.act("prospect_send", {"id": people(d, cid)[company]["id"], **more})["campaign"]
+
+
+def test_send_now_goes_at_once_at_night_from_a_draft_and_only_that_one(desk):
+    cid = begin(desk, start=False)
+    desk.clock.at += 14 * 3600  # long after the hours of the campaign
+    company = next(n for n, p in people(desk, cid).items() if p["state"] == "ready")
+    after = press(desk, cid, company)
+    (mail, _), = desk.gmail.sent
+    p = next(x for x in after["people"] if x["company"] == company)
+    assert mail["To"] == p["address"] and p["state"] == "sent" and p["step"] == 1 and p["next_at"] > desk.clock.at
+    assert next(c for c in desk.room.state()["campaigns"] if c["id"] == cid)["state"] == "draft"  # nothing else has begun
+    press(desk, cid, company)  # pressed twice, or the first answer was lost
+    assert len(desk.gmail.sent) == 1
+
+
+def test_send_now_takes_the_words_on_the_screen_and_asks_nothing(desk):
+    cid = begin(desk, each_first=True)
+    company = next(n for n, p in people(desk, cid).items() if p["state"] == "ready")
+    press(desk, cid, company, subject="Mine", body="Hello, my own words.\n\nSam")
+    (mail, _), = desk.gmail.sent
+    assert mail["Subject"] == "Mine" and "my own words" in mail.get_payload(decode=True).decode() and people(desk, cid)[company]["state"] == "sent"
+
+
+def test_send_now_warns_once_when_you_wrote_there_before(desk):
+    cid = begin(desk, start=False)
+    company, p = next((n, p) for n, p in people(desk, cid).items() if p["state"] == "ready")
+    desk.gmail.friends.add(p["address"])
+    with pytest.raises(MailError, match="written to this address before"):
+        press(desk, cid, company)
+    assert not desk.gmail.sent and people(desk, cid)[company]["state"] == "needs"
+    press(desk, cid, company)
+    assert len(desk.gmail.sent) == 1
+
+
+def test_send_now_never_passes_a_no_the_limit_or_a_missing_letter(desk, monkeypatch):
+    cid = begin(desk, start=False)
+    who = people(desk, cid)
+    company, p = next((n, p) for n, p in who.items() if p["state"] == "ready")
+    desk.store.put("never", [p["address"]])
+    with pytest.raises(MailError, match="asked not to be written to"):
+        press(desk, cid, company)
+    desk.store.put("never", [])
+    monkeypatch.setattr(outreach, "A_DAY", 0)
+    with pytest.raises(MailError, match="went today"):
+        press(desk, cid, company)
+    unwritten = next((n for n, x in who.items() if x["state"] == "found"), None)
+    if unwritten:
+        with pytest.raises(MailError, match="still writing"):
+            press(desk, cid, unwritten)
+    assert not desk.gmail.sent
+
+
+def test_send_now_says_what_went_wrong_and_keeps_the_letter(desk):
+    cid = begin(desk)
+    company = next(n for n, p in people(desk, cid).items() if p["state"] == "ready")
+    desk.gmail.allowed = False
+    with pytest.raises(MailError, match="may not send"):
+        press(desk, cid, company)
+    desk.gmail.allowed, desk.gmail.fail = True, "Google says no"
+    with pytest.raises(MailError, match="Google says no"):
+        press(desk, cid, company)
+    p = people(desk, cid)[company]
+    assert p["body"] and next(c for c in desk.room.state()["campaigns"] if c["id"] == cid)["state"] == "running"
+    desk.gmail.fail = None
+    press(desk, cid, company)
+    assert len(desk.gmail.sent) == 1 and people(desk, cid)[company]["state"] == "sent"
+
+
+@pytest.mark.parametrize("start", [True, False])
+def test_what_you_sent_yourself_is_followed_up_like_the_others(desk, start):
+    cid = begin(desk, "Acme\nBolt", start=start)
+    company = next(n for n, p in people(desk, cid).items() if p["state"] == "ready")
+    press(desk, cid, company)
+    address = people(desk, cid)[company]["address"]
+    pass_time(desk, 14 * 86400, every=1800)
+    to_them = [m for m, _ in desk.gmail.sent if m["To"] == address]
+    assert len(to_them) == 3 and all(m["Subject"].startswith("Re: ") for m in to_them[1:])  # the letter, and two follow-ups in its conversation
+    assert start or {m["To"] for m, _ in desk.gmail.sent} == {address}  # a draft writes to nobody else
+
+
+def test_no_follow_up_to_what_you_sent_yourself_once_they_answered(desk):
+    cid = begin(desk, "Acme", start=False)
+    press(desk, cid, "Acme")
+    answer(desk, "a1", "Acme", verdict={"stance": "no", "needs_reply": False, "reply": ""})
+    pass_time(desk, 14 * 86400, every=1800)
+    assert len(desk.gmail.sent) == 1
+
+
+def test_a_finished_campaign_goes_on_for_the_one_you_send(desk):
+    cid = begin(desk, "Acme", start=False)
+    desk.store.change("campaigns", cid, state="done")
+    press(desk, cid, "Acme")
+    assert next(c for c in desk.room.state()["campaigns"] if c["id"] == cid)["state"] == "running"

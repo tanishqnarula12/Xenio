@@ -21,7 +21,7 @@ log = logging.getLogger("xenio.mail")
 
 CARRIES_ON = 6 * 3600  # seconds after which what you say to the server is another chat
 SAMPLE_FILE = "xenio-companies.xlsx"  # in ui/public, made by `python -m app.mail.sheet ui/public/xenio-companies.xlsx`
-FROM_A_PHONE = ("send", "change", "rewrite", "stop", "drop", "write", "look", "settings", "seen", "date_in", "date_out", "prep", "prep_add", "prep_again", "prep_felt", "prep_call", "prospect", "prospect_letters", "prospect_delete", "sheet", "me", "me_read",
+FROM_A_PHONE = ("send", "change", "rewrite", "stop", "drop", "write", "look", "settings", "seen", "date_in", "date_out", "prep", "prep_add", "prep_again", "prep_felt", "prep_call", "prospect", "prospect_letters", "prospect_delete", "prospect_send", "sheet", "me", "me_read",
                 "campaign", *(f"campaign_{op}" for op in ("new", "change", "add", "again", "try", "start", "pause", "end", "delete", "sheet")))
 
 

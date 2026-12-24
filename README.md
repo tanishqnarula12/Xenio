@@ -257,6 +257,7 @@ Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Googl
 - **A letter for each company,** written for the role and the company from your resume, GitHub, LinkedIn and portfolio. XENIO looks companies up first and finds a shared address on their website when you have none.
 - **It checks each address first.** One that surely does not work is replaced from the company's website, or left out. A letter that came back gets one second try, and you can delete such companies from the list.
 - **At a human pace:** weekdays in working hours, never on a public holiday, ten letters on the first day and then up to 15 a day, two follow-ups, and never the same address twice.
+- **Or send one yourself:** **Send now** on a company sends that letter at once, and its follow-ups come by themselves.
 - **It reads the answers.** What it can surely answer, it answers by itself after a pause in which you can stop it. For what only you know, it writes the reply and asks you. Interviews go into your Google Calendar.
 - **It tells you:** who answered, what waits for you and what goes out next, in the briefing, in the app, and whenever you ask.
 - **It learns what works.** Which letters get answers, for which roles and from whom: XENIO counts it, writes more of those, and tells you only what the numbers really show. On Sunday you get the week.

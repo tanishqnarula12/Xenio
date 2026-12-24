@@ -407,3 +407,23 @@ def test_a_company_is_deleted_through_the_macs_own_server(stack):  # noqa: F811
                                "letter": "", "why": "", "stance": "", "answer": "", "tries": 0, "changed": 1, "anyway": 0})
     out = ctl.post_op("mail", "prospect_delete", {"id": "K1", "ids": ["P1"]})
     assert out["campaign"]["people"] == [] and store.one("prospects", "P1")["gone"] == 1
+
+
+def test_the_phone_app_is_sent_only_when_it_is_another_one(tmp_path, page):
+    """2026-12-24: every update took four minutes on a hotspot, because 13 of its 15 MB were an app that had not changed."""
+    server = Server()
+    s, _ = make(tmp_path, page, server, Answers())
+    s.address, sent = "xenio-cloud", []
+    ssh = s._ssh
+    s._ssh = lambda command, data=None, *a, **k: (sent.append(data) if data else None, ssh(command, data, *a, **k))[1]
+    app = s.folder / "android"
+    app.mkdir(exist_ok=True)
+    (app / "XENIO.apk").write_bytes(b"PK app")
+    has_app = lambda: "page/xenio.apk" in tarfile.open(fileobj=io.BytesIO(sent[-1]), mode="r:gz").getnames()  # noqa: E731
+    for version, comes in (("1.0.1", True), ("1.0.1", False), ("1.0.2", True)):
+        (app / "version").write_text(version)
+        s._send_code(update=True)
+        assert has_app() is comes, version
+    s._send_code()  # a new server has none, whatever the last one had
+    assert has_app()
+    assert "/opt/xenio-cloud/page/xenio.apk" in (setting.HERE / "install.sh").read_text()  # the server keeps the one it has

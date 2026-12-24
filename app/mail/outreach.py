@@ -224,7 +224,7 @@ class Outreach:
                 return True
         for c in reversed(self._campaigns("running", "draft")):
             running = c["state"] == "running"
-            if running and can_write:
+            if can_write:
                 due = self.store._all(f"SELECT * FROM prospects WHERE campaign=? AND {_DUE} AND body='' AND next_at<? AND tries<? ORDER BY next_at LIMIT 1", c["id"], c["follow"], now + BEFORE, TRIES)
                 if due:
                     self._write_next(c, due[0])
@@ -508,13 +508,15 @@ class Outreach:
         now, today = self.clock(), self.sent_since(self.midnight())
         if now < max(self._next, self.store.get("outreach_next", 0)) or len(today) >= A_DAY:
             return
-        turn = {c["id"]: max((x["changed"] for x in today if x["campaign"] == c["id"]), default=0) for c in self._campaigns("running")}
-        for c in sorted(self._campaigns("running"), key=lambda c: turn[c["id"]]):
+        turn = {c["id"]: max((x["changed"] for x in today if x["campaign"] == c["id"]), default=0) for c in self._campaigns("running", "draft")}
+        for c in sorted(self._campaigns("running", "draft"), key=lambda c: turn[c["id"]]):  # from a draft only the follow-ups of what you sent yourself
             is_open, allowed = self._is_open(c, self.room.now()), self._allowed(c)
             if not is_open or sum(x["campaign"] == c["id"] for x in today) + len(self._prospects(c["id"], "asked")) >= allowed:
                 continue
             due = self.store._all(f"SELECT * FROM prospects WHERE campaign=? AND {_DUE} AND body!='' AND next_at<=? ORDER BY next_at LIMIT 5", c["id"], c["follow"], now)
             follow = next((p for p in due if self._still_quiet(p)), None)
+            if follow is None and c["state"] == "draft":
+                continue
             waits = {} if follow else self._in_line(c["id"])
             p = follow or next((p for p in sorted((p for p in self._prospects(c["id"], "ready") if p["id"] not in waits and p["proof"]), key=self._rank())[:5] if self._still_new(p)), None)
             if p is None:
@@ -547,9 +549,48 @@ class Outreach:
         p["message_id"] = talk[-1]["message_id"] if talk else ""
         return True
 
-    def _send(self, c: dict, p: dict) -> None:
+    def _send_now(self, one: dict, p: dict) -> dict:
+        """You pressed Send now: this one letter goes at once, whatever the hour, the day, the pause between letters or the turn of a colleague, and also when the campaign is a draft or paused.
+        What stays: nobody gets it twice, nobody who asked not to be written to gets one, and Gmail's limit for a day."""
+        c = self._need(one["campaign"])
+        if one["state"] == "going" or one["sent"] and not one["body"] and self.clock() - one["sent"] < 600:
+            return {"campaign": self.detail(c["id"])}  # pressed twice, or the first answer was lost on a weak line
+        if not self.store.settings()["name"]:
+            raise MailError(NO_NAME)
+        if not self.room.gmail.can_send():
+            raise MailError("XENIO may not send email yet: allow it on your Mac, in Mail")
+        if one["state"] not in ("ready", "needs", "sent") or not (one["body"] or p.get("body")):
+            raise MailError("there is no letter to send yet: XENIO is still writing it" if one["state"] in ("new", "found") else "nothing waits to be sent to them")
+        if one["address"] in self._never():
+            raise MailError("they asked not to be written to, and that is respected")
+        if not one["address"]:
+            raise MailError("add an address first")
+        self.check_limit()
+        knew = one["why"] == WROTE_BEFORE  # you were told, and pressed again
+        words = {k: p[k] for k in ("body",) + (() if one["step"] else ("subject",)) if isinstance(p.get(k), str) and p[k] != one[k]}
+        if words:
+            self._change_one(one, words)
+        self.store.change("prospects", one["id"], **({"state": "ready"} if one["state"] == "needs" else {}), **({"anyway": 1} if one["step"] == 0 and (knew or one["state"] == "needs") else {}))
+        one = self.store.one("prospects", one["id"]) or one
+        if one["step"] == 0 and not self._still_new(one):
+            raise MailError(f"{WROTE_BEFORE}. Press Send now again to send it all the same")
+        if one["step"] and not self._still_quiet(one):
+            raise MailError("somebody wrote in this conversation meanwhile: have a look at it first")
+        self._send(c, one, yours=True)
+        letter = self.store.letter((self.store.one("prospects", one["id"]) or {}).get("letter") or "") or {}
+        if letter.get("state") == "unsure":
+            raise MailError("the line broke while it was going out. XENIO looks into your Sent mail and does not send it twice")
+        if letter.get("state") != "sent":
+            raise MailError(f"it did not go: {letter.get('error') or 'try it again in a moment'}")
+        if c["state"] == "done":  # there is something to do again: to watch for their answer, and to follow up
+            self.store.change("campaigns", c["id"], state="running")
+        self.store.put("outreach_next", max(self.store.get("outreach_next", 0), self.clock() + 240))  # the campaign's own next letter keeps its distance
+        return {"campaign": self.detail(c["id"])}
+
+    def _send(self, c: dict, p: dict, yours: bool = False) -> None:
+        """``yours``: you pressed Send now, so it asks nothing and says to you what went wrong."""
         first, back = p["step"] == 0, p["stance"] == "later"
-        ask = bool(c["each_first"]) or (p["anyway"] == ASK and first) or (back and not c["alone"])
+        ask = not yours and bool(c["each_first"]) or not yours and (p["anyway"] == ASK and first) or (not yours and back and not c["alone"])
         subject = p["subject"] if first else f"Re: {p['subject']}"
         letter = self.store.add({"kind": "cold" if first else "follow", "origin": "campaign", "to_address": p["address"], "subject": subject, "body": p["body"], "thread": "" if first else p["thread"],
                                  "reply_to": p.get("message_id") or "", "refs": p.get("message_id") or "", "prospect": p["id"], "about": p["company"], "attach": c["attach"] if first else "",
@@ -562,10 +603,12 @@ class Outreach:
                 self._tell("A letter is ready", f"To {p['company']}, for “{c['name']}”. It waits for your yes.")
             return
         try:
-            self.room._send(letter["id"], ("waiting",), f"sent for “{c['name']}”")
+            self.room._send(letter["id"], ("waiting",), "sent, with your press on Send now" if yours else f"sent for “{c['name']}”")
         except MailError as exc:
             self.store.forget(letter["id"])
             self.store.change("prospects", p["id"], state="ready" if first else "sent", letter="")
+            if yours:
+                raise
             self._pause(c, str(exc))
             return
         self.went(letter["id"])
@@ -1120,12 +1163,14 @@ class Outreach:
             return {"campaign": self.detail(c["id"])}
         if op == "prospect_delete":
             return self._delete(p)
-        if op in ("prospect", "prospect_letters"):
+        if op in ("prospect", "prospect_letters", "prospect_send"):
             one = self.store.one("prospects", str(p.get("id") or ""))
             if one is None:
                 raise MailError("that company is not in the list any more")
             if op == "prospect_letters":
                 return {"letters": self.store._all("SELECT id,kind,state,subject,body,origin,sent FROM letters WHERE prospect=? ORDER BY made", one["id"])}
+            if op == "prospect_send":
+                return self._send_now(one, p)
             self._change_one(one, p)
             return {"campaign": self.detail(one["campaign"])}
         c = self._need(p.get("id"))

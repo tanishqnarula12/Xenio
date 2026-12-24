@@ -29,6 +29,8 @@ COPY_FILE = "cloud_copy.json"  # what the server holds, fetched a few times a da
 COPY_EVERY = 6 * 3600
 MORE = ("made", "campaign", "letters", "sheet", "me_read")  # what an answer to one request holds on top of the state
 LOOKS = ("campaign", "prospect_letters", "sheet")  # they change nothing
+OLDER = "Your server runs an older XENIO: press Update the server in Settings, XENIO Cloud, then try again"
+HELLO_FOR, AGAIN_IN = 20.0, 5.0  # seconds that one hello may take, and until the next one after it failed
 HELLO_EVERY = 30.0
 STEP = 3.0
 FRESH = 600  # a note of the server older than this is not shown on the Mac any more: your phone had it
@@ -89,6 +91,8 @@ class Office:
         self._turn = threading.Lock()  # one round of the mailroom at a time; whoever moves the post waits for it to end
         self._told: tuple | None = None
         self._seen: dict | None = None  # the mailroom on the server, as last heard
+        self._kept_at = 0.0
+        self._old = 0.0  # when that was, while it is from before this start: shown at once, until the server has answered
         self.heard = 0.0  # when the server last answered
         self.mark = ""  # which code it runs
         self._asked = 0.0
@@ -141,6 +145,7 @@ class Office:
         with self._lock:
             self.heard = 0.0
             self.link, self._seen, self.cloud_problem = {"host": host, "since": self.clock(), "notes": 0}, None, ""
+            self._forget_seen()
             self._write()
         self.hello()
 
@@ -148,6 +153,7 @@ class Office:
         """The move did not work: the post is here as it was."""
         with self._lock:
             self.link = self._seen = None
+            self._forget_seen()
             self._write()
         self.store.unpack(packed)
 
@@ -173,6 +179,7 @@ class Office:
             self.store.put("talk_heard", heard)
             with self._lock:
                 self.link = self._seen = None
+                self._forget_seen()
                 self._write()
         for r in own:
             if not r.get("schedule"):  # those that repeat are errands
@@ -242,15 +249,16 @@ class Office:
             link = self.link
             if link is None:
                 return
-            before = (self._seen or {}).get("version"), self.cloud_problem
+            before = (self._seen or {}).get("version"), self.cloud_problem, bool(self._old)
             letters, made, asks = self.store.letters(("waiting",), 20), self.store._all("SELECT * FROM campaigns LIMIT 5"), self.store.get("asks", [])  # from the chat, on this Mac
             body = {**self._said(), "did": self.store.get("errands_did", []), "talk_after": int(self.store.get("talk_heard", 0)), "campaigns": [self._as_text(c) for c in made], "asks": asks, "notes_after": link.get("notes") or 0, "people_after": (self.store.get("people_there") or {}).get("at", 0), "letters": [{"id": x["id"], "to": x["to_address"], "subject": x["subject"], "body": x["body"]} for x in letters]}
             mine = self.room.gmail.client.auth.load() if hasattr(self.room.gmail, "client") else None
             if mine and self._google and self._google != _print(mine):  # signed in again here: the server needs it too
                 body["google"] = mine
             try:
-                back = self._ask("POST", "/api/mac", body)
+                back = self._ask("POST", "/api/mac", body, HELLO_FOR)
             except MailError:
+                self._asked = self.clock() - HELLO_EVERY + AGAIN_IN  # a line that has just come up drops the first ones
                 if before[1] != self.cloud_problem:
                     self._changed()
                 return
@@ -267,7 +275,7 @@ class Office:
             self.store.drop_campaigns([c["id"] for c in made if c["id"] in took])
             if asks:
                 self.store.put("asks", [a for a in self.store.get("asks", []) if a["id"] not in took])
-            self._seen = back.get("mail") or {}
+            self._hear(back.get("mail") or {})
             for part in ("campaigns", "digest"):  # for the chat, which runs apart from this
                 if self._seen.get(part) != self.store.get(f"{part}_there"):
                     self.store.put(f"{part}_there", self._seen.get(part))
@@ -298,7 +306,7 @@ class Office:
         for n in notes:
             if not first and self.clock() - float(n.get("at") or 0) < FRESH:
                 self._tell(clip(n.get("title"), 80), clip(n.get("body"), 400), tag=str(n.get("tag") or ""), phones=False)
-        if before != (self._seen.get("version"), self.cloud_problem):
+        if before != (self._seen.get("version"), self.cloud_problem, False):
             self._changed()
         self._copy()
 
@@ -347,8 +355,14 @@ class Office:
         if link is None:
             return {**self.room.state(), "where": "mac", "cloud": None}
         if self._seen is None:
-            self.hello()
+            kept = self.store.get("seen_there") or {}
+            if kept.get("mail") and kept.get("host") == link["host"]:  # at once: a page that waits for a weak line shows nothing for a minute (2026-12-24)
+                self._seen, self._old = kept["mail"], float(kept.get("at") or 0)
+            else:
+                self.hello()
         seen = self._seen or {**self.room.state(), "on": True, "waiting": [], "done": [], "mail": [], "campaigns": [], "digest": None}
+        if self._old:
+            seen = {**seen, "now": self.clock(), "problem": f"This is how it was at {self.room.at(self._old):%-I:%M %p}. I am asking your server for what is new"}
         return {**seen, "can_sheets": link_to_sheet.allowed(getattr(self.room.gmail, "client", None)), "me": {**(seen.get("me") or self.room.outreach.me()), "reads_pdf": True}, "where": "cloud", "problem": self.cloud_problem or seen.get("problem") or "",
                 "cloud": {"address": f"https://{link['host']}/", "heard": self.heard or None, "since": link.get("since")}}
 
@@ -368,11 +382,28 @@ class Office:
             self._changed()
         return {**self.state(), **{k: out[k] for k in MORE if k in out}}
 
+    def _hear(self, mail: dict) -> None:
+        """What the server says of your mail, also kept for the next start."""
+        old, self._seen, self._old = self._seen, mail, 0.0
+        if not old or old.get("version") != mail.get("version") or self.clock() - self._kept_at > 600:
+            self._kept_at = self.clock()
+            self.store.put("seen_there", {"host": (self.link or {}).get("host"), "at": self.clock(), "mail": mail})
+
+    def _forget_seen(self) -> None:
+        self._old = self._kept_at = 0.0
+        self.store.put("seen_there", None)
+
     def _there(self, op: str, p: dict) -> dict:
+        if op == "prospect_send" and self._seen and "send_now" not in self._seen.get("knows", ()):
+            self.hello()  # it may have been updated a moment ago
+        if op == "prospect_send" and self._seen and "send_now" not in self._seen.get("knows", ()):
+            raise MailError(f"nothing was sent. {OLDER}")
         if self._seen and "can_sheets" not in self._seen and (p.get("link") or op == "campaign_sheet"):  # a server from before would take the companies and forget the link
             raise MailError("your server runs an older XENIO, which cannot follow a Google Sheet yet: press Update the server in Settings, XENIO Cloud, then try again")
         out = self._ask("POST", "/api/mail", {**p, "op": op}, 120 if p.get("attach") or p.get("resume") or p.get("sheet") else 40)
-        self._seen = {k: v for k, v in out.items() if k not in MORE}
+        self._hear({k: v for k, v in out.items() if k not in MORE})
+        if op == "write" and p.get("send") and any(x["id"] == out.get("made") for x in out.get("waiting") or []):  # a server from before only keeps it
+            raise MailError(f"it was kept, not sent: it waits below. {OLDER}")
         return out
 
     def _read_me(self, p: dict) -> dict:

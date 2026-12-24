@@ -161,7 +161,8 @@ function Wishes({ given, mail, act, onSubmit, submit, list, onCancel }: {
   );
 }
 
-type Do = (op: Parameters<MailAct>[0], extra?: Record<string, unknown>) => Promise<MailState | null>;
+/** ``tell``: where what went wrong is said, when that is not at the top of the list. */
+type Do = (op: Parameters<MailAct>[0], extra?: Record<string, unknown>, tell?: (why: string) => void) => Promise<MailState | null>;
 
 /** Who it is for and which role, when the letter should know something else. */
 function Details({ p, busy, save }: { p: Prospect; busy: boolean; save: (change: Record<string, string>) => Promise<void> }) {
@@ -176,13 +177,13 @@ function Details({ p, busy, save }: { p: Prospect; busy: boolean; save: (change:
 }
 
 /** One person at one company: the letter while it can still be changed, what came back with your reply ready, and what went out. */
-function Person({ p, letter, mail, run, open: first, act, onDelete }: { p: Prospect; letter: Letter | undefined; mail: MailState; run: Do; open: boolean; act: MailAct; onDelete: ((p: Prospect) => void) | null }) {
+function Person({ p, letter, mail, run, open: first, act, onDelete, onSent }: { p: Prospect; letter: Letter | undefined; mail: MailState; run: Do; open: boolean; act: MailAct; onDelete: ((p: Prospect) => void) | null; onSent: (id: string) => void }) {
   const [open, setOpen] = useState(first);
   const [subject, setSubject] = useState(p.subject), [body, setBody] = useState(p.body), [address, setAddress] = useState("");
   const [sent, setSent] = useState<SentLetter[] | null>(null);
   const [telling, setTelling] = useState(false);
   const [past, setPast] = useState(false); // what you wrote, under a reply that waits
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [sending, setSending] = useState(false), [gone, setGone] = useState(false), [wrong, setWrong] = useState("");
   useEffect(() => { setSubject(p.subject); setBody(p.body); }, [p.subject, p.body]);
   useEffect(() => { if (first) setOpen(true); }, [first]);
   useEffect(() => {
@@ -191,7 +192,13 @@ function Person({ p, letter, mail, run, open: first, act, onDelete }: { p: Prosp
     act("prospect_letters", { id: p.id }).then((s) => { if (on) setSent((s.letters ?? []).filter((l) => l.state === "sent")); }, () => undefined);
     return () => { on = false; };
   }, [open, p.id, p.step, p.state, act]);
-  const go = async (extra: Record<string, unknown>) => { setBusy(true); await run("prospect", { id: p.id, ...extra }); setBusy(false); };
+  const go = async (extra: Record<string, unknown>) => { setBusy(true); setWrong(""); await run("prospect", { id: p.id, ...extra }, setWrong); setBusy(false); };
+  const send = async () => {
+    setBusy(true); setSending(true); setWrong(""); setGone(false);
+    const went = await run("prospect_send", { id: p.id, ...(body !== p.body ? { body } : {}), ...(subject !== p.subject && p.state !== "sent" ? { subject } : {}) }, setWrong);
+    setBusy(false); setSending(false);
+    if (went) { setGone(true); onSent(p.id); }
+  };
   const [said, tone] = words(p);
   const reply = letter?.from ? letter : undefined, by_itself = letter?.state === "holding" && letter.send_at ? letter.send_at : null;
   const date = p.date ?? null, ahead = date && !date.over ? date : null;
@@ -239,8 +246,12 @@ function Person({ p, letter, mail, run, open: first, act, onDelete }: { p: Prosp
           {telling && early && <Details p={p} busy={busy} save={async (change) => { await go(change); setTelling(false); }} />}
           {letter && !past && sent && sent.length > 0 && <button type="button" className="link-button" onClick={() => setPast(true)}>Show what went out before</button>}
           {(!letter || past) && sent && sent.length > 0 && <ol className="or-one__sent">{sent.map((l) => <li key={l.id}><p className="meta">{l.origin === "auto" ? "XENIO answered by itself" : "You wrote"} <Time iso={iso(l.sent)} /></p><p className="ml-gone__body">{l.body}</p></li>)}</ol>}
+          {gone && !text && <p className="or-one__went" role="status"><Check size={16} aria-hidden="true" /> Sent to {p.address}.</p>}
+          {wrong && <p className="error-text" role="alert"><Words>{`${wrong.charAt(0).toUpperCase()}${wrong.slice(1)}.`}</Words></p>}
           <div className="or-one__do">
-            {text && changed && <Button variant="primary" disabled={busy || !body.trim()} onClick={() => void go(p.state === "sent" ? { body } : { subject, body })}>Keep my words</Button>}
+            {text && p.address && <Button variant="primary" className="or-one__send" disabled={busy || !body.trim() || !mail.can_send} title={mail.can_send ? "It goes at once, also outside the campaign's hours" : "Allow sending first"} aria-label={`Send now to ${p.company}`} onClick={() => void send()}>
+              {sending ? <Loader2 size={15} className="spin-when-motion" aria-hidden="true" /> : <Send size={15} aria-hidden="true" />} Send now</Button>}
+            {text && changed && <Button disabled={busy || !body.trim()} onClick={() => void go(p.state === "sent" ? { body } : { subject, body })}>Keep my words</Button>}
             {p.waits_for && early && p.address && <Button disabled={busy} onClick={() => void go({ anyway: true })}>Write to them now too</Button>}
             {early && !telling && <Button variant="quiet" onClick={() => setTelling(true)}>Change name or role</Button>}
             {p.thread && mail.account && <a className="btn btn--quiet" href={inGmail(mail.account, p.thread)} target="_blank" rel="noreferrer">Open in Gmail <ExternalLink size={14} aria-hidden="true" /></a>}
@@ -285,13 +296,14 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
   const [signed, setSigned] = useState("");
   const [clearing, setClearing] = useState(false);
   const [deleted, setDeleted] = useState<Prospect[]>([]);
+  const [just, setJust] = useState<string[]>([]); // sent by you a moment ago: they stay where you pressed, also when they belong to another list now
   useEffect(() => { setHow(c.how); }, [c.how]);
   useEffect(() => {
     let on = true;
     act("campaign", { id: c.id }).then((s) => { if (on && s.campaign) setDetail(s.campaign); }, (e: Error) => { if (on) setError(e.message); });
     return () => { on = false; };
   }, [c.id, mail.version, act]);
-  const run: Do = async (op, extra) => {
+  const run: Do = async (op, extra, tell) => {
     setBusy(op);
     setNear(op.startsWith("prospect"));
     setError(null);
@@ -299,7 +311,7 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
       const next = await act(op, { id: c.id, ...extra });
       if (next.campaign) setDetail(next.campaign);
       return next;
-    } catch (e) { setError((e as Error).message); return null; } finally { setBusy(null); }
+    } catch (e) { (tell ?? setError)((e as Error).message); return null; } finally { setBusy(null); }
   };
   const sign = async () => {
     setBusy("settings");
@@ -318,7 +330,7 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
   const groups = GROUPS.map((g) => ({ ...g, people: people.filter((p) => g.has(p, waits(p))) })).filter((g) => g.people.length);
   const usual = groups.find((g) => (draft ? g.id === "next" : g.id === "needs" || g.id === "answered")) ?? groups[0];
   const shown = groups.find((g) => g.id === group) ?? (group === "all" ? null : usual);
-  const list = shown ? shown.people : people;
+  const list = shown ? people.filter((p) => shown.people.includes(p) || just.includes(p.id)) : people;
   const at_once = new Set((draft ? people.filter((p) => p.state === "ready" && !p.waits_for) : people.filter(waits)).slice(0, 3).map((p) => p.id));
   const [tone, label] = STATE[c.state];
   const costs = cost(c);
@@ -366,7 +378,7 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
         )}
         {people.length > 0 && groups.length > 1 && (
           <div className="chips or-chips" role="group" aria-label="Which companies">
-            {groups.map((g) => <button key={g.id} type="button" className={`chip ${shown?.id === g.id ? "chip--on" : ""}`} aria-pressed={shown?.id === g.id} onClick={() => { setGroup(g.id); setClearing(false); }}>{g.label} {g.people.length}</button>)}
+            {groups.map((g) => <button key={g.id} type="button" className={`chip ${shown?.id === g.id ? "chip--on" : ""}`} aria-pressed={shown?.id === g.id} onClick={() => { setGroup(g.id); setClearing(false); setJust([]); }}>{g.label} {g.people.length}</button>)}
             <button type="button" className={`chip ${shown ? "" : "chip--on"}`} aria-pressed={!shown} onClick={() => setGroup("all")}>All {people.length}</button>
           </div>
         )}
@@ -377,7 +389,7 @@ function CampaignPage({ c, mail, act, back }: { c: Campaign; mail: MailState; ac
             <Button variant="danger" disabled={busy !== null} onClick={() => void remove(list)}>Delete {list.length}</Button><Button variant="quiet" onClick={() => setClearing(false)}>Keep them</Button></div>
         ) : <div className="or-clear"><Button variant="quiet" disabled={busy !== null} onClick={() => setClearing(true)}><Trash2 size={15} aria-hidden="true" /> Delete all {list.length}</Button></div>)}
         {!detail ? !error && <p className="ml-none"><Loader2 size={16} className="spin-when-motion" aria-hidden="true" /> One moment</p>
-          : <ul className="or-people">{list.map((p) => <Person key={p.id} p={p} letter={letters.get(p.id)} mail={mail} run={run} act={act} open={at_once.has(p.id)} onDelete={busy === null ? (x) => void remove([x]) : null} />)}</ul>}
+          : <ul className="or-people">{list.map((p) => <Person key={p.id} p={p} letter={letters.get(p.id)} mail={mail} run={run} act={act} open={at_once.has(p.id)} onDelete={busy === null ? (x) => void remove([x]) : null} onSent={(id) => { setJust((all) => [...all, id]); setGroup(shown?.id ?? "all"); }} />)}</ul>}
       </Section>
       {changing ? <Wishes given={c} mail={mail} act={act} list={false} submit="Keep it" onCancel={() => setChanging(false)} onSubmit={async (w) => { const next = await act("campaign_change", { id: c.id, ...w }); if (next.campaign) setDetail(next.campaign); setChanging(false); }} />
         : ending ? (

@@ -105,6 +105,6 @@ export interface Prospect {
 export interface CampaignDetail { id: string; next_at: number | null; people: Prospect[] }
 export interface SentLetter { id: string; kind: Letter["kind"]; state: LetterState; subject: string; body: string; origin: string; sent: number | null }
 
-export type MailOp = "send" | "change" | "rewrite" | "stop" | "drop" | "write" | "look" | "settings" | "allow" | "seen" | "date_in" | "date_out" | "sample" | "sheet" | "me" | "me_read" | "prep" | `prep_${"add" | "again" | "felt" | "call"}` | "prospect" | "prospect_letters" | "prospect_delete" | "campaign"
+export type MailOp = "send" | "change" | "rewrite" | "stop" | "drop" | "write" | "look" | "settings" | "allow" | "seen" | "date_in" | "date_out" | "sample" | "sheet" | "me" | "me_read" | "prep" | `prep_${"add" | "again" | "felt" | "call"}` | "prospect" | "prospect_letters" | "prospect_delete" | "prospect_send" | "campaign"
   | `campaign_${"new" | "change" | "add" | "again" | "try" | "start" | "pause" | "end" | "delete" | "sheet"}`;
 export type MailAct = (op: MailOp, extra?: Record<string, unknown>) => Promise<MailState>;
