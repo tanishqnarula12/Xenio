@@ -1,10 +1,11 @@
-import { AlarmClock, Bell, Brain, CheckSquare, ChevronRight, Code2, Download, Ear, GraduationCap, LogOut, Mail, Sunrise, Swords, UserRound, Video, type LucideIcon } from "lucide-react";
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { AlarmClock, Bell, Brain, CheckSquare, ChevronRight, Code2, Ear, GraduationCap, LogOut, Mail, Sunrise, Swords, UserRound, Video, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { inApp } from "../cloud/app";
 import { count } from "../mail/bits";
 import { useApp } from "../state/context";
 import { href, type PageId } from "../state/router";
 import { useResource } from "../state/useResource";
-import { door, feel, install, notesOff, notesOn, notesPossible, type PhoneMe } from "./door";
+import { door, feel, notesOff, notesOn, notesPossible, type PhoneMe } from "./door";
 import type { EarState, PhoneEars } from "./useEars";
 
 type Place = { page: PageId; label: string; icon: LucideIcon; tint: string };
@@ -36,7 +37,6 @@ export function More({ ears, me, onMe, waiting, letters = 0 }: { ears: PhoneEars
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const canInstall = useSyncExternalStore(install.subscribe, install.ready, () => false);
   useEffect(() => { void door.me().then(onMe, () => undefined); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const toggle = async () => {
     if (!me) return;
@@ -69,11 +69,11 @@ export function More({ ears, me, onMe, waiting, letters = 0 }: { ears: PhoneEars
       ))}
       <h2>This phone</h2>
       <ul className="ph-rows ph-rows--set">
-        <li>
+        {!inApp() && <li>
           <Bell size={18} aria-hidden="true" />
           <span><strong>Notifications</strong><span className="meta">{notesPossible() ? "Reminders, questions, answers" : "Open XENIO in Chrome to use them"}</span></span>
           <button type="button" role="switch" className="ph-switch" aria-checked={me?.notes === true && notesPossible()} aria-label="Notifications" disabled={busy || !me || !notesPossible()} onClick={() => void toggle()}><i /></button>
-        </li>
+        </li>}
         <li>
           <Ear size={18} aria-hidden="true" />
           <span><strong>“Hey XENIO”</strong><span className="meta">{HEY[ears.state]}</span></span>
@@ -81,13 +81,6 @@ export function More({ ears, me, onMe, waiting, letters = 0 }: { ears: PhoneEars
             onClick={() => { feel(); if (ears.state === "on" || ears.state === "tap") ears.turnOff(); else ears.turnOn(); }}><i /></button>
         </li>
         {problem && <li className="error-text" role="alert">{problem}</li>}
-        {!install.done() && (
-          <li>
-            <Download size={18} aria-hidden="true" />
-            <span><strong>Install the app</strong><span className="meta">{canInstall ? "Its own icon, full screen" : "In Chrome: the ⋮ menu, then Add to home screen"}</span></span>
-            {canInstall && <button type="button" className="ph-pill ph-pill--main" onClick={() => { feel(); void install.ask(); }}>Install</button>}
-          </li>
-        )}
         <li>
           <LogOut size={18} aria-hidden="true" />
           <span><strong>{me?.name ?? "This phone"}</strong><span className="meta">{leaving ? "It has to be allowed on your Mac again to come back." : "Allowed on your Mac"}</span></span>

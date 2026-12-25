@@ -10,6 +10,8 @@ import type { BriefEvent, BriefPost, BriefSettings, DailyBriefData } from "../ap
 import { inGmail } from "../mail/bits";
 import { Day, LOOK, Needs, place, Press } from "../mail/Needs";
 import type { DayCount, MailAct } from "../mail/types";
+import { DayPlan } from "../plan/DayPlan";
+import type { PlanAct, PlanHere } from "../plan/types";
 import { useApp } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
@@ -242,6 +244,28 @@ function SettingsDialog({ s, close, save }: { s: BriefSettings; close: () => voi
   );
 }
 
+/** Your day, planned the evening before. It is kept on your server, so here and on your phone it is the same one. */
+function MyDay() {
+  const { app } = useApp();
+  const res = useResource(() => app.api.plan(), ["mail"]);
+  const [here, setHere] = useState<PlanHere | null>(null);
+  useEffect(() => { if (res.data) setHere(res.data); }, [res.data]);
+  useEffect(() => { const t = window.setInterval(() => { if (document.visibilityState === "visible") res.reload(); }, 30_000); return () => window.clearInterval(t); }, [res.reload]);
+  const act: PlanAct = async (op, more) => {
+    const after = await app.api.plan(op, more);
+    if (!after.on) throw new Error("There is no server that keeps your day");
+    setHere(after);
+    return after;
+  };
+  if (!here?.on) return null;
+  return (
+    <section className="td-day" aria-labelledby="td-day-h">
+      <h2 id="td-day-h">My day{here.away && <span className="meta">Your server does not answer right now. This is how it was.</span>}</h2>
+      <DayPlan state={here} act={act} list={false} />
+    </section>
+  );
+}
+
 export function TodayPage() {
   const { app } = useApp();
   const res = useResource((sig) => app.api.brief(false, sig), ["brief", "mail"]);
@@ -329,6 +353,8 @@ export function TodayPage() {
           <Needs items={rest} account={account} act={act} onOpen={(id) => { window.location.hash = href("mail", id); }} />
         </section>
       )}
+
+      <MyDay />
 
       {heads.length > 0 && (
         <div className="td-heads" aria-label="Heads up">

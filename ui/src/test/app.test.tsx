@@ -1,6 +1,7 @@
 // XENIO Cloud's page inside XENIO's own Android app (native/phone): the phone's voice, the app's settings, and what was touched outside.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppSettings } from "../cloud/AppSettings";
 import { appRecorder, lendVoice, meetApp, type AppInfo } from "../cloud/app";
 import { CloudPage } from "../cloud/CloudPage";
 import { Mouth } from "../cloud/mouth";
@@ -28,6 +29,54 @@ beforeEach(() => {
 });
 afterEach(() => { delete window.XenioApp; act(() => { window.xenioApp?.({ t: "info" }); }); delete window.xenioApp; vi.unstubAllGlobals(); });
 const outside = (said: Parameters<NonNullable<typeof window.xenioApp>>[0]) => act(() => { window.xenioApp!(said); });
+
+describe("XENIO's own voice on the phone", () => {
+  type Is = NonNullable<AppInfo["mouth"]>;
+  let mouth: Is;
+  const now = (to: Partial<Is>) => { mouth = { ...mouth, ...to }; info = { ...info, mouth }; };
+  const open = () => {
+    now({ is: "", can: true, why: "", size: 132353410, speed: 0, talks: false });
+    native.mouth = vi.fn((yes?: boolean) => { if (yes === undefined) return JSON.stringify(mouth); now(yes ? { is: "get", got: 0 } : { is: "" }); return undefined; });
+    meetApp(vi.fn(), vi.fn());
+    render(<AppSettings />);
+  };
+
+  it("says how big it is, shows how far it is, and that it works", () => {
+    vi.useFakeTimers();
+    try {
+      open();
+      expect(screen.getByText(/132 MB, once/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Get the voice" }));
+      expect(native.mouth).toHaveBeenCalledWith(true);
+      now({ got: 66_000_000 });
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(screen.getByText(/66 of 132 MB/)).toBeInTheDocument();
+      expect(screen.getByRole("progressbar")).toHaveAttribute("value", "66000000");
+      now({ is: "on", talks: true });
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(screen.getByText(/whenever your server cannot be reached/)).toBeInTheDocument();
+      const asked = native.mouth!.mock.calls.length;
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(native.mouth!.mock.calls.length).toBe(asked); // nothing goes on any more: it does not ask
+      fireEvent.click(screen.getByRole("button", { name: "Remove the voice" }));
+      expect(native.mouth).toHaveBeenLastCalledWith(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("says why it did not work, and is not there in an older app or on a phone that cannot", () => {
+    open();
+    now({ is: "no", why: "There is no room for it on this phone." });
+    outside({ t: "info" });
+    expect(screen.getByText("There is no room for it on this phone.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try the voice again" })).toBeInTheDocument();
+    now({ is: "slow", why: "" });
+    outside({ t: "info" });
+    expect(screen.getByText(/too slow for it/)).toBeInTheDocument();
+    now({ can: false });
+    outside({ t: "info" });
+    expect(screen.queryByText("My voice on this phone")).toBeNull();
+  });
+});
 
 describe("the phone's ears", () => {
   const listening = async () => {
@@ -148,8 +197,6 @@ describe("the page in the app", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Lock your phone now");
     fireEvent.click(screen.getByRole("button", { name: "Add: Outreach" }));
     expect(native.pin).toHaveBeenCalledWith("letters");
-    fireEvent.click(await screen.findByRole("switch", { name: /Only this app tells me things/ }));
-    await waitFor(() => expect(posted).toContainEqual(["/api/phone", { id: all.id, alone: true }]));
   });
 
   it("asks for what Android still has to allow", async () => {

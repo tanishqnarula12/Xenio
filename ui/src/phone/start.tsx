@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, HttpApi } from "../api/client";
+import { app as native, appRecorder, inApp, keepFiles, meetMac } from "../cloud/app";
 import { XenioMark } from "../components/XenioMark";
 import { AppProvider } from "../state/context";
 import { AppController } from "../state/controller";
@@ -21,6 +22,8 @@ function Signed({ me, onOut }: { me: PhoneMe; onOut: () => void }) {
     const store = new Store();
     const app = new AppController(new HttpApi(null), store);
     app.phone = true;
+    const recorder = appRecorder(); // in the app the phone's own recorder listens
+    if (recorder) app.recorder = recorder;
     return { store, app };
   });
   useEffect(() => { void made.app.init(); return () => made.app.dispose(); }, [made]);
@@ -33,8 +36,15 @@ export function PhoneStart() {
   const [problem, setProblem] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   useEffect(() => {
-    void navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
     document.documentElement.classList.add("phone");
+    if (inApp()) { // the app has its own notifications
+      const nothing = () => undefined; // until the page itself is there (PhoneApp)
+      meetMac({ go: (page) => { location.hash = `#/${page}`; }, back: nothing, away: nothing, named: nothing });
+      keepFiles();
+      native.root(true);
+      native.ready();
+    }
+    else void navigator.serviceWorker?.register("/sw.js").catch(() => undefined);
   }, []);
   useEffect(() => {
     let id = 0;

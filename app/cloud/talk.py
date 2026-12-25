@@ -14,13 +14,16 @@ from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 
 from app.cloud import goodbye
-from app.cloud.agenda import HANG_UP, Agenda, about, hang_up, means, read_out, send_it
+from app.cloud.agenda import _CALL_BACK, _SKIP, HANG_UP, Agenda, about, hang_up, means, read_out, send_it
+from app.cloud.dayplan import DayPlan
 from app.cloud.evening import Evening, wakes_at
 from app.cloud.chats import Chats, around
 from app.cloud.messages import Messages
 from app.cloud.phone import spoken_soon
+from app.cloud.planning import Planning
 from app.cloud.practice import Practice
 from app.cloud.weather import WeatherError, forecast
+from app.cloud.week import Week
 from app.foundry.messages import neutral
 from app.foundry.webtools import WebError, WebTools
 from app.integrations.base import IntegrationError, clip
@@ -155,7 +158,7 @@ class Turn:
         self.acted = False  # a tool that does something ran, also when there was nothing left to do ("it is there already")
 
 
-class Talk(Agenda, Practice):
+class Talk(Agenda, Planning, Practice):
     TURN = Turn
 
     def __init__(self, room, watch, calendar, web: Callable[[], WebTools] = WebTools, weather: Callable[..., str] = forecast, chats: Chats | None = None):
@@ -174,6 +177,8 @@ class Talk(Agenda, Practice):
         self.heard: Messages | None = None
         self.evening = Evening(self.store, room, watch, calendar, room.clock)
         self.evening.weather = lambda place, here: self._weather(place, here)
+        self.plan = self.evening.plan = watch.plan = DayPlan(self.store, room, watch, calendar, room.clock)
+        self.week = self.evening.week = Week(self.store, room, watch, calendar, self.plan, room.clock)
         self._begin()
 
     # ---- what the page asks ----
@@ -190,7 +195,7 @@ class Talk(Agenda, Practice):
     @staticmethod
     def _shown(m: dict) -> dict:
         ask = m.get("ask")
-        return {**m, "ask": {k: ask[k] for k in ("id", "text", "yes")} if ask and not (ask.get("hang") or ask.get("more")) else None}  # on the page nobody hangs up
+        return {**m, "ask": {k: ask[k] for k in ("id", "text", "yes", "no") if k in ask} if ask and not (ask.get("hang") or ask.get("more")) else None}  # on the page nobody hangs up
 
     def since(self, n: int) -> list[dict]:
         """For your Mac, whose chat list shows it too: what was said since it last heard."""
@@ -393,7 +398,7 @@ class Talk(Agenda, Practice):
 
     def _answer(self, turn: Turn, said: str, wrong: bool = False) -> None:
         did, turn.told = turn.did[turn.told:], len(turn.did)
-        self._keep(who="xenio", text=said, did=did, letter=turn.letter, ask=turn.ask, links=turn.links, **({"wrong": True} if wrong else {}), **({"long": True} if self._practising() else {}))  # "long": you think while you answer, so the phone waits longer
+        self._keep(who="xenio", text=said, did=did, letter=turn.letter, ask=turn.ask, links=turn.links, **({"wrong": True} if wrong else {}), **({"long": True} if self._practising() or (turn.ask or {}).get("plan") or (turn.ask or {}).get("goal") else {}))  # "long": you think while you answer, so the phone waits longer
 
     def _show(self, turn: Turn, doing: str, tool: str = "", words: str | None = None) -> None:
         with self._change:
@@ -438,7 +443,7 @@ class Talk(Agenda, Practice):
                     if turn.over:
                         return
             self._how_it_went(text)
-            wish = goodbye.over(text, practising=self._practising() is not None) if turn.call else None
+            wish = goodbye.over(text, practising=self._practising() is not None) if turn.call and not self._says_chill(text) else None
             if wish is not None:
                 turn.leaves, text = True, wish  # what is left of it is done first
             said = self._leave_now(turn) if wish == "" else self._at_once(turn, text) or self._think(turn, text, spoken)
@@ -496,6 +501,8 @@ class Talk(Agenda, Practice):
             return self._settle(turn, asked, True)
         if asked and asked.get("wake") and (at := wakes_at(asked, text, self.room.now().tzinfo)):
             return self._settle(turn, {**asked, "at": at}, True)
+        if asked and (asked.get("plan") or asked.get("goal") or asked.get("habit")) and not _SKIP.fullmatch(text) and not _CALL_BACK.fullmatch(text) and (said := self._answers_plan(turn, asked, text)):
+            return said
         if asked and (word := means(asked, text)) is not None:
             return self._settle(turn, asked, word)
         if said := self._in_practice(turn, text):
@@ -514,6 +521,8 @@ class Talk(Agenda, Practice):
             return said
         if said := self._wants_practice(turn, text):
             return said
+        if said := self._about_plan(turn, text):
+            return said
         if _DAY.fullmatch(text):
             return self.watch.brief(self.room.state()["digest"])["say"]
         try:
@@ -521,6 +530,8 @@ class Talk(Agenda, Practice):
                 return said
         except ValueError as exc:
             return f"That did not work: {exc}."
+        if said := self._changes_it(turn, text):
+            return said
         return self.heard is not None and self.heard.reply(text) or say.reply(text, lambda: known(self.store, self.room, False))
 
     def _quick(self, turn: Turn, wish: quick.Request) -> str:
@@ -552,6 +563,13 @@ class Talk(Agenda, Practice):
             return said
         turn.ask = hang_up()
         return f"{said} {HANG_UP}"
+
+    def from_the_mac(self, text: str) -> dict:
+        """What you say about your plan in the chat of your Mac: only the plan answers here, so "said" is empty for all else (app/cloud/planning.py)."""
+        text = " ".join(text.split())
+        yes = True if _YES.fullmatch(text) else False if _NO.fullmatch(text) else None
+        turn = self.TURN(text)
+        return self.on_the_mac(turn, text, yes) | {"did": turn.did}
 
     def quiet(self) -> dict:
         """You say nothing on the phone. First XENIO asks whether it may hang up; still nothing, and it does."""
@@ -722,6 +740,8 @@ class Talk(Agenda, Practice):
         if self.heard is not None and (money := self.heard.in_money()):
             facts.append(f"Their bank: {neutral(money)}")
         facts.append(f"The evening call: you call them every evening at {self.evening.when()}." if self.evening.settings()["on"] else "The evening call is switched off.")
+        if line := self.plan.line(now.date()):
+            facts.append(f"Their plan for today: {neutral(line)}")
         reminders = self.watch.reminders()[:10]
         facts.append("Reminders: " + ("; ".join(f"{self._handle('r', r['id'], r)} {r['text']}, {say.when(r['at'], False, now)}{'' if r['once'] else ', repeats'}" for r in reminders) or "none") + ".")
         tasks = self.watch.tasks()[:15]

@@ -129,3 +129,11 @@ html.phone:has(.cl-sheet) { overflow: hidden; }
   background: radial-gradient(70% 34% at 50% 36%, color-mix(in srgb, var(--phase-rim) 46%, transparent), transparent 100%), radial-gradient(110% 26% at 50% 106%, color-mix(in srgb, var(--phase-spark) 60%, transparent), transparent 100%); }
 .cl-ring { position: absolute; inset: 0; border-radius: 50%; opacity: 0; pointer-events: none; box-shadow: 0 0 0 2px var(--phase-spark), 0 0 34px 4px color-mix(in srgb, var(--phase-rim) 70%, transparent); }
 @media (prefers-reduced-motion: reduce) { .cc-rows > li { animation: none; } .cl-beat, .cl-ring { display: none; } }
+/* My Mac, inside the app */
+.cl-mac { width: 100%; display: flex; align-items: center; gap: 14px; margin: var(--s-3) 0; padding: 14px 16px; border: 0; border-radius: 20px; background: rgb(255 255 255 / 0.07); color: var(--ink); font: inherit; text-align: left; text-decoration: none; }
+button.cl-mac, a.cl-mac { cursor: pointer; transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out); } button.cl-mac:active, a.cl-mac:active { transform: scale(0.98); background: rgb(255 255 255 / 0.12); } a.cl-mac:hover { text-decoration: none; }
+.cl-mac > svg { flex: none; color: var(--ink-3); } .cl-mac__text { flex: 1; min-width: 0; display: grid; } .cl-mac__text strong { font-weight: 550; font-size: 1.0625rem; }
+.cl-mac i, .cl-tomac i { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--ink-3); } .cl-mac i.is-on, .cl-tomac i.is-on { background: #6fdc9c; box-shadow: 0 0 9px rgb(111 220 156 / 0.6); }
+.cl-tomac { height: 44px; padding: 0 18px; } .cl-tomac i { margin-right: 1px; }
+.ca-row--in { padding-left: 32px; min-height: 44px; }
+.ca-mouth progress { width: 100%; height: 4px; margin-top: 8px; border: 0; border-radius: 2px; overflow: hidden; appearance: none; background: var(--hairline); } .ca-mouth progress::-webkit-progress-bar { background: var(--hairline); } .ca-mouth progress::-webkit-progress-value { background: var(--ink); }

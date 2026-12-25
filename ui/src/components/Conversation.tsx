@@ -6,6 +6,7 @@ import type { Message, ToolActivity, UploadedFile } from "../api/types";
 import { ImageCard } from "../images/ImageCard";
 import { DsaCard } from "../teach/Dsa";
 import { DsaReportCard } from "../teach/DsaReports";
+import { DsaPaceCard } from "../teach/Pace";
 import { LessonCard } from "../teach/LessonView";
 import { useApp, useAppState } from "../state/context";
 import { friendlyTool } from "../orb/machine";
@@ -156,6 +157,7 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
       {!writing && message.attachments?.map((card) => (card.kind === "lesson" ? <LessonCard key={`l${card.id}`} id={Number(card.id)} />
         : card.kind === "dsa" ? <DsaCard key={`d${card.id}`} id={Number(card.id)} />
         : card.kind === "brief" ? <BriefCard key={`b${card.id}`} />
+        : card.kind === "dsa_pace" ? <DsaPaceCard key="pace" />
         : card.kind === "dsa_report" ? <DsaReportCard key={`r${card.id}`} period={card.id === "month" ? "month" : "week"} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
       {!writing && !!actions.length && <ul className="actions" aria-label="What XENIO did">{actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
       {!writing && !!message.sources?.length && <Sources sources={message.sources} searched={searched} />}

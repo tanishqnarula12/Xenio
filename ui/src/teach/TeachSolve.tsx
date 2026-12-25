@@ -5,7 +5,7 @@ import { RichText } from "../components/RichText";
 import { ErrorNote, Loading } from "../components/ui";
 import { useApp } from "../state/context";
 import { useResource } from "../state/useResource";
-import { editKey, highlight, LANGUAGE_NAMES, Thinking } from "./code";
+import { CodeUnder, editKey, highlight, LANGUAGE_NAMES, Thinking } from "./code";
 import { AskPanel, inAskPanel, MarkBubble, useMark, type Marked } from "./MarkAsk";
 
 /**
@@ -447,7 +447,7 @@ function CodeBox({ code, language, onChange, label, readOnly }: { code: string; 
       <div className="term__editor">
         <div className="term__gutter" aria-hidden="true">{Array.from({ length: lines }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
         <div className="term__edit-area">
-          <pre className="term__code term__code--under" aria-hidden="true"><code>{highlight(code, language)}{"\n"}</code></pre>
+          <CodeUnder code={code} language={language} />
           <textarea aria-label={label} value={code} readOnly={readOnly} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => onChange(e.target.value)} onKeyDown={onKey} />
         </div>
       </div>

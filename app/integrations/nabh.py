@@ -39,6 +39,8 @@ IMAGE_MODEL = "stable-diffusion-xl"
 SPEECH_MODEL = "whisper-large-v3-turbo"
 SPEECH_BACKUP = "whisper-large-v3"  # when the first one has a problem of its own
 SPEECH_A_MINUTE = 0.35  # rupees
+VOICE_MODEL = "kokoro-tts"  # the model that XENIO speaks with by itself: the same speakers, a little noisier in how long it takes (1.5 to 12 s for one sentence, 2026-12-25)
+VOICE_A_LETTER = 0.15 / 1000  # rupees
 LANGUAGES = ("en", "hi", "de")  # what you speak with XENIO
 _LANGUAGE_NAMES = {"english": "en", "hindi": "hi", "german": "de", "urdu": "ur", "punjabi": "pa", "nepali": "ne", "marathi": "mr", "bengali": "bn", "gujarati": "gu", "sanskrit": "sa", "dutch": "nl"}
 _NEAREST = {**dict.fromkeys(("ur", "pa", "ne", "mr", "bn", "gu", "sa"), "hi"), **dict.fromkeys(("nl", "af", "lb", "da", "sv", "no", "yi"), "de")}
@@ -156,10 +158,10 @@ class Nabh:
         return self._send(urllib.request.Request(self.base_url + path, data=json.dumps(self._allowed(path, payload)).encode("utf-8"), method="POST", headers={
             "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "User-Agent": _USER_AGENT}), timeout)
 
-    def _send(self, request: urllib.request.Request, timeout: float) -> dict:
+    def _raw(self, request: urllib.request.Request, timeout: float) -> bytes:
         try:
             with self._open(request, timeout) as response:
-                raw = response.read()
+                return response.read()
         except urllib.error.HTTPError as exc:
             raise self._http_error(exc) from None
         except TimeoutError:
@@ -170,6 +172,9 @@ class Nabh:
             raise NabhError("network", "Nabh could not be reached: check the internet connection") from None
         except (OSError, http.client.HTTPException):  # a connection dropped mid-answer (IncompleteRead) is the network too
             raise NabhError("network", "Nabh could not be reached: check the internet connection") from None
+
+    def _send(self, request: urllib.request.Request, timeout: float) -> dict:
+        raw = self._raw(request, timeout)
         try:
             data = json.loads(raw)
         except ValueError:
@@ -405,6 +410,16 @@ class Nabh:
             raise NabhError("bad_response", "Nabh's answer had no words")
         heard = str(data.get("language") or "").strip().lower()
         return data["text"].strip(), _LANGUAGE_NAMES.get(heard, heard)
+
+    def say(self, text: str, voice: str, timeout: float = 30.0) -> bytes:
+        """These words as sound (Ogg Opus), by one of Kokoro's speakers."""
+        if self.only_model:
+            raise NabhError("config", "the free Nabh plan has no voice")
+        made = self._raw(urllib.request.Request(f"{self.base_url}/models/{VOICE_MODEL}/audio/speech", method="POST", data=json.dumps({"model": VOICE_MODEL, "voice": voice, "input": text, "response_format": "opus"}).encode("utf-8"), headers={
+            "Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "User-Agent": _USER_AGENT}), timeout)
+        if made[:4] != b"OggS":
+            raise NabhError("bad_response", "Nabh sent something that is not sound")
+        return made
 
     def embed(self, texts: list[str], model: str = "", timeout: float = 60.0) -> list[list[float]]:
         data = self.post("/embeddings", {"model": model or self.embedding_model, "input": texts}, timeout)

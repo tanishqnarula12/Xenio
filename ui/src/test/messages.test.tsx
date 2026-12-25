@@ -129,6 +129,20 @@ describe("Messages", () => {
     expect(changed.at(-1)).toEqual({ on: false });
   });
 
+  it("has a switch for each part of the plan, only when your server knows them", async () => {
+    inTheApp({});
+    history.replaceState(null, "", "/#app");
+    call = { ...call, plan: true, week: true, nudge: true } as typeof call;
+    render(<CloudPage />);
+    for (const [name, key] of [[/Plan tomorrow with me/, "plan"], [/Your week on Sundays/, "week"], [/A silent note/, "nudge"]] as const) {
+      fireEvent.click(await screen.findByRole("switch", { name }));
+      await waitFor(() => expect(changed.at(-1)).toEqual({ [key]: false }));
+    }
+    fireEvent.click(screen.getByRole("switch", { name: /Evening call/ }));
+    await waitFor(() => expect(screen.queryByRole("switch", { name: /Plan tomorrow/ })).not.toBeInTheDocument()); // it is asked in that call
+    expect(screen.getByRole("switch", { name: /A silent note/ })).toBeInTheDocument();
+  });
+
   it("stands in the menu with how many matter", async () => {
     history.replaceState(null, "", "/#menu");
     render(<CloudPage />);

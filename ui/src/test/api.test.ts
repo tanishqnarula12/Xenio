@@ -114,4 +114,39 @@ describe("reconnecting", () => {
     expect(maxOpen).toBe(1);  // never two connections at once
     expect(statuses).toContain("retrying");
   });
+
+  it("comes back at once when you do, and not only at its next turn", async () => {
+    const { EventStream } = await import("../api/client");
+    const realFetch = globalThis.fetch;
+    let asked = 0;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      asked += 1;
+      if (asked === 1) throw new TypeError("no internet");
+      return new Response(new ReadableStream<Uint8Array>({ start: (c) => { init.signal!.addEventListener("abort", () => c.error(new DOMException("x", "AbortError"))); } }), { status: 200 });
+    }) as typeof fetch;
+    vi.useFakeTimers();
+    const statuses: string[] = [];
+    const stream = new EventStream("/api/v1/events", null, () => {}, (s) => statuses.push(s));
+    try {
+      stream.start(0);
+      await vi.advanceTimersByTimeAsync(10);
+      expect([asked, statuses.at(-1)]).toEqual([1, "retrying"]);
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect([asked, statuses.at(-1)]).toEqual([2, "open"]);
+      window.dispatchEvent(new Event("online")); // it is fresh: left alone
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toBe(2);
+      vi.setSystemTime(Date.now() + 20_000); // the phone slept: the line looks open and says nothing
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1);
+      expect([asked, statuses.at(-1)]).toEqual([3, "open"]);
+    } finally {
+      stream.stop();
+      vi.useRealTimers();
+      globalThis.fetch = realFetch;
+    }
+    window.dispatchEvent(new Event("online"));
+    expect(asked).toBe(3); // over is over
+  });
 });

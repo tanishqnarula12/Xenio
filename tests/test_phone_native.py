@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import bz2
 import io
 import json
 import math
@@ -10,16 +11,18 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import wave
 from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 
-from app.cloud import phone
+from app.cloud import phone, voice
 from app.cloud.voice import sound
 from app.mail import aloud
 from app.ui import push
+from app.voice import kokoro
 
 APP = Path(__file__).resolve().parents[1] / "native" / "phone"
 SRC = APP / "src" / "local" / "xenio" / "app"
@@ -40,7 +43,7 @@ def java(tmp_path_factory):
     if jdk is None:
         pytest.skip("there is no JDK here")
     out = tmp_path_factory.mktemp("java")
-    subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-d", out, SRC / "Seal.java", SRC / "Words.java", SRC / "Beat.java", SRC / "Shape.java", SRC / "Loud.java", SRC / "Dots.java", SRC / "Song.java", SRC / "Tape.java", SRC / "Gate.java", APP / "test" / "Check.java"], check=True, capture_output=True)
+    subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-d", out, SRC / "Seal.java", SRC / "Words.java", SRC / "Beat.java", SRC / "Shape.java", SRC / "Loud.java", SRC / "Dots.java", SRC / "Song.java", SRC / "Tape.java", SRC / "Gate.java", SRC / "Unpack.java", APP / "test" / "Check.java"], check=True, capture_output=True)
     run = subprocess.Popen([jdk / "java", "-cp", out, "local.xenio.app.Check"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def ask(what, *more):
@@ -215,6 +218,23 @@ def test_hindi_has_its_own_voice_and_the_night_is_quiet(java):
     assert {java("home", u, "a.ts.net") for u in ("http://a.ts.net/", "https://a.ts.net.evil.example/", "https://evil.example/https://a.ts.net/", "javascript:1")} == {"false"}
 
 
+def test_only_a_mac_of_your_own_network_opens_in_the_app(java):
+    host = "xenio-cloud.tail1.ts.net"
+    assert java("mac", "https://xenio.tail1.ts.net/", host) == java("mac", "https://xenio.tail1.ts.net", host) == "xenio.tail1.ts.net"
+    for bad in ("", "http://xenio.tail1.ts.net/", "https://xenio.tail2.ts.net/", "https://xenio-cloud.tail1.ts.net/", "https://evil.example/", "https://a@xenio.tail1.ts.net/", "https://xenio.tail1.ts.net.evil.example/",
+                "https://xenio.tail1.ts.net/x", "https://xenio.tail1.ts.net:8443/", "https://a.b.tail1.ts.net/", "javascript:1"):
+        assert java("mac", bad, host) == "", bad
+    assert java("mac", "https://xenio.tail1.ts.net/", "") == ""
+
+
+def test_your_macs_page_may_ask_the_phone_for_less_than_xenios_own():
+    names = {n: set(re.findall(r"@JavascriptInterface public \w+ (\w+)\(", (SRC / f"{n}.java").read_text())) for n in ("Bridge", "MacBridge")}
+    assert names["MacBridge"] == {"ready", "home", "root", "listen", "enough", "deaf", "wake", "info", "set", "save"}
+    assert {"mac", "see", "ask", "call", "every"} <= names["Bridge"]
+    page = (APP.parents[1] / "ui/src/cloud/app.ts").read_text()
+    assert all(re.search(rf"\b{n}\??\(", page) for n in names["Bridge"] | names["MacBridge"])
+
+
 def test_only_xenio_s_own_doors_are_open():
     root = ElementTree.parse(APP / "AndroidManifest.xml").getroot()
     asked = {p.get(ANDROID + "name") for p in root.iter("uses-permission")}
@@ -257,6 +277,49 @@ def test_after_its_name_it_keeps_what_you_said_and_only_that(java):
     with wave.open(io.BytesIO(base64.b64decode(wav))) as w:
         assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2) and w.getnframes() == 17600 + int(ms) * 16
     assert java("tape", "40x30|2000x3,40x60").split(" ")[3] == "false"  # only the end of the name itself: nobody spoke
+
+
+@pytest.mark.parametrize("text", ["Good morning, sir. Your train is at 9:40.", "It costs ₹250 · that is 20° more…", "Done 🎉 , sir  →  next: the gym", "Café Zürich — “on time”", "कल सुबह जिम", "kal subah gym jaana hai", "🎉", "Привет", "a\u200bb\u00a0c × 3"])
+def test_its_own_voice_on_the_phone_reads_what_the_macs_reads(java, text):
+    can, _, said = java("said", text).partition(" ")
+    assert said == kokoro.cleaned(text) and (can == "true") == bool(said and kokoro.can_speak(text))
+
+
+def _tar(files: dict[str, bytes]) -> bytes:
+    into = io.BytesIO()
+    with tarfile.open(fileobj=into, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for name, what in files.items():
+            one = tarfile.TarInfo(name)
+            one.size = len(what)
+            tar.addfile(one, io.BytesIO(what))
+    return into.getvalue()
+
+
+def test_the_phone_unpacks_the_voice_and_nothing_that_is_broken(java, tmp_path):
+    random = os.urandom(300_000)  # does not get smaller, and needs more than one block at every level
+    files = {"v/one.txt": b"hello", "v/deep/two.bin": random, "v/zero": b"", "v/same": b"a" * 1_200_000, "v/words": b"the cat sat on the mat. " * 60_000, "v/left.not": b"no", "v/" + "long" * 30 + "/x": b"far"}
+    for level in (1, 9):
+        whole, out = bz2.compress(_tar(files), level), tmp_path / f"out{level}"
+        (tmp_path / "v.bz2").write_bytes(whole)
+        out.mkdir()
+        assert java("unpack", str(tmp_path / "v.bz2"), str(out)) == "6"
+        assert {str(p.relative_to(out)): p.read_bytes() for p in out.rglob("*") if p.is_file()} == {k[2:]: v for k, v in files.items() if not k.endswith(".not")}
+    for i, bad in enumerate((whole[: len(whole) // 2], whole[:200_000] + bytes([whole[200_000] ^ 1]) + whole[200_001:], b"<html>no</html>", b"", bz2.compress(_tar({"v/../../away": b"x"})))):
+        (tmp_path / "v.bz2").write_bytes(bad)
+        out = tmp_path / f"bad{i}"
+        out.mkdir()
+        assert java("unpack", str(tmp_path / "v.bz2"), str(out)) == "REFUSED", i
+    assert not (tmp_path / "away").exists() and not (tmp_path.parent / "away").exists()
+
+
+def test_the_voice_is_the_one_that_was_checked_and_only_the_phone_fetches_it():
+    mouth = (SRC / "Mouth.java").read_text()
+    assert "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653" in mouth and "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/" + kokoro.MODEL_DIR in mouth
+    needs = re.search(r'matches\("(.+?)"\)', (SRC / "Speaker.java").read_text())[1].replace("\\\\", "\\")
+    assert all(re.fullmatch(needs, f) for f in ("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "LICENSE", "espeak-ng-data/en_dict", "espeak-ng-data/phontab", "espeak-ng-data/lang/gmw/en-US"))
+    assert not re.fullmatch(needs, "espeak-ng-data/ru_dict") and not re.fullmatch(needs, "lexicon-zh.txt")
+    louder = re.search(r"LOUD = ([\d.]+)", (SRC / "Speaker.java").read_text())[1]
+    assert float(louder) == voice.LOUD
 
 
 ENGINE = Path.home() / "Library/Caches/xenio-android/ears"
@@ -303,3 +366,20 @@ def test_codes_for_signing_in_never_leave_the_phone(java, text, stays):
 
 def test_a_chat_keeps_its_name_when_whatsapp_counts(java):
     assert [java("chat", t) for t in ("Family (3 messages)", "Priya (1 message)", "Batch 2027 (CSE)", "Work (12 new messages) ")] == ["Family", "Priya", "Batch 2027 (CSE)", "Work"]
+
+
+VOICE = Path.home() / ".local/share/xenio/models" / kokoro.MODEL_DIR
+
+
+@pytest.mark.skipif(not (ENGINE / "engine-mac.jar").is_file() or not kokoro.available(VOICE), reason="the voice is not here")
+def test_the_phones_own_voice_speaks_as_loud_as_the_servers(tmp_path):
+    jdk = _jdk()
+    subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-cp", ENGINE / "engine.jar", "-d", tmp_path, SRC / "Speaker.java", SRC / "Words.java", APP / "test" / "Speaks.java"], check=True, capture_output=True)
+    subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (tmp_path, ENGINE / "engine.jar", ENGINE / "engine-mac.jar"))), "local.xenio.app.Speaks", VOICE, tmp_path / "out.wav", "Good evening, sir. The gym is in your plan at 6 PM."], check=True, capture_output=True, timeout=90)
+    with wave.open(str(tmp_path / "out.wav")) as w:
+        rate, n, raw = w.getframerate(), w.getnframes(), w.readframes(w.getnframes())
+    x = [int.from_bytes(raw[i:i + 2], "little", signed=True) / 32768 for i in range(0, len(raw), 2)]
+    parts = [math.sqrt(sum(v * v for v in x[i:i + 480]) / 480) for i in range(0, len(x) - 480, 480)]
+    speaks = [p for p in parts if p > max(parts) * 0.15]
+    assert rate == 24000 and 2.5 < n / rate < 6 and max(map(abs, x)) < 1
+    assert voice.LOUD * 0.85 < math.sqrt(sum(p * p for p in speaks) / len(speaks)) < voice.LOUD * 1.1

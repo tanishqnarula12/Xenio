@@ -3518,7 +3518,8 @@ class DsaCoach:
         """The learner's coding profile, all from their own record: a year of solves, levels, languages, skills, achievements."""
         today = datetime.fromtimestamp(self._clock()).date()
         by_day = self._done_by_day()
-        year = [{"day": (today - timedelta(days=i)).isoformat(), "solved": by_day.get((today - timedelta(days=i)).isoformat(), 0)} for i in range(364, -1, -1)]
+        saved = self._lifelines()
+        year = [{"day": d, "solved": by_day.get(d, 0), **({"saved": True} if d in saved else {})} for d in ((today - timedelta(days=i)).isoformat() for i in range(364, -1, -1))]
         solved = self.store.query("SELECT * FROM dsa_problems WHERE status = 'solved' ORDER BY solved_at DESC, id DESC")
         tried = int(self.store.one("SELECT COUNT(*) AS n FROM dsa_problems")["n"])
         languages: dict[str, int] = {}
@@ -3589,7 +3590,7 @@ class DsaCoach:
                     for r in self.store.query("SELECT * FROM dsa_contests WHERE status = 'done' AND finished >= ? AND finished < ?", (lo, hi))]
         tests = [{"id": r["id"], "week": r["week"]} for r in self.store.query("SELECT * FROM dsa_tests WHERE finished >= ? AND finished < ?", (lo, hi))]
         awards = [a["name"] for a in self.awards() if within(a["earned"])]
-        return {"day": lo, "solved": solved, "again": again, "worked": worked, "submissions": submissions["n"], "accepted": int(submissions["ok"]),
+        return {"day": lo, "lifeline": (self._lifelines().get(lo) or "")[:10], "solved": solved, "again": again, "worked": worked, "submissions": submissions["n"], "accepted": int(submissions["ok"]),
                 "minutes": round(seconds / 60), "lessons": lessons, "drills": drills, "interviews": interviews, "contests": contests, "tests": tests,
                 "awards": awards, "xp": sum(p["points"] for p in solved) + sum(item["xp"] for item in lessons),
                 "empty": not (solved or again or worked or lessons or drills or interviews or contests or tests or awards or seconds)}
@@ -3833,6 +3834,10 @@ _CLASSIC = re.compile(r"^\s*(?:give\s+me\s+)?(?:another|one\s+more|next|an?|toda
                       r"(?:\s+(?:style|level))?\s+(?:dsa\s+)?(?:problem|question)s?\s*[.!?]*\s*$", re.IGNORECASE)
 _NUMBER = re.compile(r"^\s*(?:practi[cs]e|solve|do|give\s+me|add)\s+(?:leetcode|lc)\s*#?\s*(?P<n>\d{1,4})(?:\s*[:\-.]?\s*(?P<title>[A-Za-z][\w ()',+\-]{1,90}?))?\s*[.!?]*\s*$", re.IGNORECASE)
 _STATUS = re.compile(rf"^\s*(?:my\s+)?{_DSA}\s+(?:streak|status|progress|roadmap|stats)\s*[.!?]*\s*$|^\s*how\s+am\s+i\s+doing\s+(?:at|in|with)\s+{_DSA}\s*[?.!]*\s*$", re.IGNORECASE)
+# "What's my DSA pace", "how disciplined am I in DSA" (2026-12-25); "pace" alone could be a run or a song, so the subject has to be said
+_PACE = re.compile(r"^\s*(?:(?:hey\s+)?xenio,?\s+)?(?:(?:can\s+you\s+|please\s+|bro,?\s+)*(?:tell|show|give)\s+(?:me\s+)?|what'?s\s+|what\s+is\s+|how'?s\s+|how\s+is\s+)?"
+                   r"(?:my\s+)?(?:dsa|leetcode|coding\s+practi[cs]e)\s+(?:pace|discipline|patterns?)(?:\s+(?:please|bro|like))?\s*[.!?]*\s*$|"
+                   r"^\s*how\s+disciplined\s+(?:am\s+i|i\s+am)\s+(?:at|in|with)\s+(?:my\s+)?(?:dsa|leetcode|coding(?:\s+practi[cs]e)?)\s*[.!?]*\s*$", re.IGNORECASE)
 _REMIND = re.compile(rf"\b(?:remind\s+me\s+(?:for|about|to\s+do)\s+{_DSA}|(?:set\s+)?(?:my\s+)?{_DSA}\s+reminder(?:\s+(?:to|at|for))?)\s+(?:at\s+|to\s+)?(?P<h>\d{{1,2}})(?::(?P<m>\d{{2}}))?\s*(?P<ap>am|pm)?\b", re.IGNORECASE)
 # "Tell me my DSA report" (2026-12-13: it went to the model, which stalled, then read out the wrong tracker). Speech recognition
 # wrote "DSA" as "dear say" once, so the report also takes the spoken spellings of the three letters.
@@ -3887,6 +3892,8 @@ def parse_dsa_command(text: str) -> dict | None:
             return {"action": "remind", "at": f"{hour:02d}:{minute:02d}"}
     if hit := _LANGUAGE.match(words):
         return {"action": "language", "language": hit.group("lang")}
+    if _PACE.match(words):
+        return {"action": "pace"}
     if _STATUS.match(words):
         return {"action": "status"}
     if hit := _REPORT.match(words):

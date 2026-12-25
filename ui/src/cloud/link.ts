@@ -7,7 +7,7 @@ export interface Said {
   /** what really happened, as the server saw it: never the model's words */
   did?: string[];
   letter?: string;
-  ask?: { id: string; text: string; yes: string } | null;
+  ask?: { id: string; text: string; yes: string; no?: string } | null;
   links?: { title: string; url: string }[];
   wrong?: boolean;
   /** an interview question: you think while you answer, so the microphone waits longer */

@@ -8,7 +8,7 @@ import { RichText } from "../components/RichText";
 import { ErrorNote } from "../components/ui";
 import { useApp, useOptionalApp } from "../state/context";
 import { href } from "../state/router";
-import { editKey, highlight, LANGUAGE_NAMES, RUN_LINE, TerminalBar, Thinking } from "./code";
+import { CodeUnder, editKey, highlight, LANGUAGE_NAMES, RUN_LINE, TerminalBar, Thinking } from "./code";
 import { ExplainBack } from "./ExplainBack";
 
 export const KIND_WORDS: Record<DsaProblem["kind"], string> = { daily: "Today's problem", review: "Today's problem · review", extra: "Extra problem", test: "Weekly test" };
@@ -344,7 +344,7 @@ export function DsaWorkbench({ problem: first, compact = false }: { problem: Dsa
             <div className="term__editor">
               <div className="term__gutter" aria-hidden="true">{Array.from({ length: lines }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
               <div className="term__edit-area">
-                <pre className="term__code term__code--under" aria-hidden="true"><code>{highlight(code, language)}{"\n"}</code></pre>
+                <CodeUnder code={code} language={language} />
                 <textarea aria-label="Your code" value={code} spellCheck={false} autoCapitalize="off" autoCorrect="off" rows={Math.max(8, lines)}
                   onChange={(e) => edit(e.target.value)} onKeyDown={onKey} onPaste={onPaste} onDrop={onDrop} />
               </div>

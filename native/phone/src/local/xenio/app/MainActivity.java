@@ -33,6 +33,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -56,6 +57,7 @@ public final class MainActivity extends Activity {
     private long born;
     private Tune tune;
     private Bridge bridge;
+    private MacView mac;
     private Consumer<Boolean> mayHear;
 
     @Override protected void onCreate(Bundle kept) {
@@ -67,11 +69,13 @@ public final class MainActivity extends Activity {
         all = new FrameLayout(this);
         all.setBackgroundColor(DARK);
         setContentView(all);
+        mac = new MacView(this, all);
         came(getIntent());
         load();
         Context c = getApplicationContext();
         Net.WORK.execute(() -> Push.join(c, false));
         Glance.plan(this);
+        Net.WORK.execute(() -> Mouth.look(c));
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -81,16 +85,32 @@ public final class MainActivity extends Activity {
         if (ready) go(); else if (failed) load();
     }
 
-    /** From a notification, a widget or a shortcut: where to. What only your Mac has opens in the browser, where the Mac knows you. */
+    private static final Set<String> HERE = new LinkedHashSet<>(Arrays.asList("talk", "menu", "today", "reminders", "plan", "mail", "interviews", "messages", "said", "chats", "app"));
+
+    /** From a notification, a widget or a shortcut: where to. What only your Mac has opens on its own page, here in the app. */
     private void came(Intent intent) {
-        String to = intent.getStringExtra("place"), mac = intent.getStringExtra("mac");
+        String to = intent.getStringExtra("place"), at = intent.getStringExtra("mac");
         place = to == null ? "" : to;
         intent.removeExtra("place");
-        boolean here = place.isEmpty() || java.util.Arrays.asList("talk", "menu", "today", "reminders", "mail", "interviews", "messages", "said", "chats", "app").contains(place);
-        if (!here && mac != null && mac.startsWith("https://") && Uri.parse(mac).getHost() != null && Uri.parse(mac).getHost().endsWith(".ts.net")) {
-            leave(new Intent(Intent.ACTION_VIEW, Uri.parse(mac + "#/" + Uri.encode(place))));
-        }
-        if (!here) place = "";
+        if (place.isEmpty()) return;
+        if (HERE.contains(place)) { mac.close(); return; }
+        mac(at == null || at.isEmpty() ? Keep.text(this, "mac") : at, place);
+        place = "";
+    }
+
+    void mac(String address, String to) { mac.open(address, to.equals("mac") ? "" : to.equals("inbox") ? "approvals" : to); }
+
+    boolean onMac() { return mac != null && mac.shown(); }
+
+    /** You are on your Mac's page now, or back on XENIO's own: only one of the two listens, speaks and draws. */
+    void turned(boolean toMac) {
+        if (page == null || bridge == null) return;
+        if (toMac) { bridge.away(); bridge.hush(); page.onPause(); page.setVisibility(View.INVISIBLE); return; }
+        if (!failed) page.setVisibility(View.VISIBLE);
+        if (!front) return;
+        page.onResume();
+        tell("back");
+        bridge.back();
     }
 
     private void go() { if (!place.isEmpty()) tell("go", "place", place); place = ""; }
@@ -104,11 +124,38 @@ public final class MainActivity extends Activity {
         if (page != null) { all.removeView(page); page.destroy(); }
         if (trouble != null) { all.removeView(trouble); trouble = null; }
         if (opening != null) all.removeView(opening);
-        page = new WebView(this);
-        page.setBackgroundColor(DARK);
-        page.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        page.setVerticalScrollBarEnabled(false);
-        WebSettings s = page.getSettings();
+        page = dark();
+        if (bridge != null) bridge.away();
+        bridge = new Bridge(this);
+        page.addJavascriptInterface(bridge, "XenioApp");
+        page.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return elsewhere(r, Keep.host(MainActivity.this)); }
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) stuck("Your server cannot be reached. Is Tailscale on, on this phone?"); }
+            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) { if (r.isForMainFrame()) stuck(e.getStatusCode() == 403 ? "This phone is signed in to Tailscale as somebody else." : "Your server answered " + e.getStatusCode() + "."); }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { load(); return true; }  // Android took its memory back
+        });
+        page.setWebChromeClient(chrome(Keep.host(this)));
+        page.setDownloadListener((url, agent, how, kind, length) -> leave(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+        all.addView(page, 0, new FrameLayout.LayoutParams(-1, -1));  // your Mac's page, when it is open, stays above it
+        if (onMac()) { page.onPause(); page.setVisibility(View.INVISIBLE); }
+        opening = new OrbView(this);
+        opening.setBackgroundColor(DARK);
+        opening.letter(true);
+        opening.setContentDescription("XENIO is opening");
+        all.addView(opening, 1, new FrameLayout.LayoutParams(-1, -1));
+        page.loadUrl("https://" + Keep.host(this) + "/");
+        main.removeCallbacksAndMessages(null);
+        main.postDelayed(() -> { if (!ready) stuck("Your server does not answer. Is Tailscale on, on this phone?"); }, GIVES_UP);
+    }
+
+    /** An empty page, set up as both of them need it: yours only, nothing of this phone's files, sound without a touch. */
+    @SuppressLint("SetJavaScriptEnabled")
+    WebView dark() {
+        WebView v = new WebView(this);
+        v.setBackgroundColor(DARK);
+        v.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        v.setVerticalScrollBarEnabled(false);
+        WebSettings s = v.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -116,20 +163,19 @@ public final class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setTextZoom(Math.round(100 * Math.max(0.9f, Math.min(1.3f, getResources().getConfiguration().fontScale))));  // your phone's own text size
-        if (bridge != null) bridge.away();
-        bridge = new Bridge(this);
-        page.addJavascriptInterface(bridge, "XenioApp");
-        page.setWebViewClient(new WebViewClient() {
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                if (Words.home(r.getUrl().toString(), Keep.host(MainActivity.this))) return false;
-                if (r.isForMainFrame() && r.hasGesture() && java.util.Arrays.asList("https", "mailto", "tel").contains(String.valueOf(r.getUrl().getScheme()))) leave(new Intent(Intent.ACTION_VIEW, r.getUrl()));
-                return true;
-            }
-            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) stuck("Your server cannot be reached. Is Tailscale on, on this phone?"); }
-            @Override public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse e) { if (r.isForMainFrame()) stuck(e.getStatusCode() == 403 ? "This phone is signed in to Tailscale as somebody else." : "Your server answered " + e.getStatusCode() + "."); }
-            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { load(); return true; }  // Android took its memory back
-        });
-        page.setWebChromeClient(new WebChromeClient() {
+        return v;
+    }
+
+    /** A page stays on its own address. A link that you touch opens in the browser. */
+    boolean elsewhere(WebResourceRequest r, String host) {
+        if (Words.home(r.getUrl().toString(), host)) return false;
+        if (r.isForMainFrame() && r.hasGesture() && Arrays.asList("https", "mailto", "tel").contains(String.valueOf(r.getUrl().getScheme()))) leave(new Intent(Intent.ACTION_VIEW, r.getUrl()));
+        return true;
+    }
+
+    /** What a page may ask the phone for: a file that you pick, and the microphone. */
+    WebChromeClient chrome(String host) {
+        return new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> to, FileChooserParams how) {
                 if (picking != null) picking.onReceiveValue(null);
                 picking = to;
@@ -139,23 +185,13 @@ public final class MainActivity extends Activity {
                 try { startActivityForResult(pick, FILE); return true; } catch (ActivityNotFoundException e) { picking = null; return false; }
             }
             @Override public void onPermissionRequest(PermissionRequest r) {
-                boolean mine = Words.home(r.getOrigin().toString(), Keep.host(MainActivity.this)) && r.getResources().length == 1 && r.getResources()[0].equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+                boolean mine = Words.home(r.getOrigin().toString(), host) && r.getResources().length == 1 && r.getResources()[0].equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
                 if (!mine) { r.deny(); return; }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { r.grant(r.getResources()); return; }
                 asking = r;
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC);
             }
-        });
-        page.setDownloadListener((url, agent, how, kind, length) -> leave(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
-        all.addView(page, new FrameLayout.LayoutParams(-1, -1));
-        opening = new OrbView(this);
-        opening.setBackgroundColor(DARK);
-        opening.letter(true);
-        opening.setContentDescription("XENIO is opening");
-        all.addView(opening, new FrameLayout.LayoutParams(-1, -1));
-        page.loadUrl("https://" + Keep.host(this) + "/");
-        main.removeCallbacksAndMessages(null);
-        main.postDelayed(() -> { if (!ready) stuck("Your server does not answer. Is Tailscale on, on this phone?"); }, GIVES_UP);
+        };
     }
 
     void ready() {
@@ -218,18 +254,20 @@ public final class MainActivity extends Activity {
             then.accept(said.length > 0 && said[0] == PackageManager.PERMISSION_GRANTED);
         }
         tell("info");
-        if (bridge != null) bridge.back();
+        if (onMac()) mac.front(); else if (bridge != null) bridge.back();
         EarService.look(this);
     }
 
     /** To the page: what happened, as {"t": what, ...}. */
-    void tell(String what, Object... more) {
+    void tell(String what, Object... more) { script(said(what, more)); }
+
+    static String said(String what, Object... more) {
         JSONObject said = new JSONObject();
         try {
             said.put("t", what);
             for (int i = 0; i + 1 < more.length; i += 2) said.put((String) more[i], more[i + 1]);
-        } catch (JSONException e) { return; }
-        script("window.xenioApp&&window.xenioApp(" + said.toString().replace("\u2028", "").replace("\u2029", "") + ")");
+        } catch (JSONException e) { return ""; }
+        return "window.xenioApp&&window.xenioApp(" + said.toString().replace("\u2028", "").replace("\u2029", "") + ")";
     }
 
     void script(String script) { runOnUiThread(() -> { if (page != null && !isDestroyed()) page.evaluateJavascript(script, null); }); }
@@ -264,6 +302,17 @@ public final class MainActivity extends Activity {
         page.stopLoading();
         page.setVisibility(View.GONE);
         if (opening != null) { opening.letter(false); opening.level(0); opening.setAlpha(0.5f); }
+        trouble = sorry(why, button("Open Tailscale", 0xffe9eaee, 0xff111318, v -> tailscale()), button("Try again", 0xff1d2026, Color.WHITE, v -> load()));
+        all.addView(trouble, all.indexOfChild(page) + 1, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    void tailscale() {
+        Intent t = getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
+        leave(t != null ? t : new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn")));
+    }
+
+    /** Why it does not work, and what you can do about it. */
+    LinearLayout sorry(String why, Button... does) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
@@ -275,16 +324,11 @@ public final class MainActivity extends Activity {
         words.setGravity(Gravity.CENTER);
         words.setPadding(0, 0, 0, dp(24));
         box.addView(words);
-        box.addView(button("Open Tailscale", 0xffe9eaee, 0xff111318, v -> {
-            Intent t = getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
-            leave(t != null ? t : new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.tailscale.ipn")));
-        }));
-        box.addView(button("Try again", 0xff1d2026, Color.WHITE, v -> load()));
-        trouble = box;
-        all.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        for (Button b : does) box.addView(b);
+        return box;
     }
 
-    private Button button(String label, int back, int ink, View.OnClickListener does) {
+    Button button(String label, int back, int ink, View.OnClickListener does) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
@@ -302,17 +346,17 @@ public final class MainActivity extends Activity {
         return b;
     }
 
-    private int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 
     // ---- coming and going ----
 
     @Override protected void onStart() {
         super.onStart();
         front = true;
-        page.onResume();
         tune.front(true);
         if (failed) load();  // you may have switched Tailscale on meanwhile
-        else { tell("info"); tell("back"); bridge.back(); }
+        else tell("info");
+        if (onMac()) mac.front(); else { page.onResume(); if (!failed) { tell("back"); bridge.back(); } }
         EarService.look(this);
     }
 
@@ -323,16 +367,18 @@ public final class MainActivity extends Activity {
         tune.front(false);
         Voice.of(this).hush();
         page.onPause();
+        mac.away();
         EarService.look(this);
         Glance.soon(this);
     }
 
-    @Override public void onBackPressed() { if (!failed && page.canGoBack()) page.goBack(); else moveTaskToBack(true); }
+    @Override public void onBackPressed() { if (mac.back()) return; if (!failed && page.canGoBack()) page.goBack(); else moveTaskToBack(true); }
 
     @Override protected void onDestroy() {
         super.onDestroy();
         main.removeCallbacksAndMessages(null);
         tune.end();
+        mac.end();
         page.destroy();
     }
 }

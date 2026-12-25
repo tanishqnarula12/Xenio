@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.integrations.nabh import SPEECH_A_MINUTE, rupees
+from app.integrations.nabh import SPEECH_A_MINUTE, VOICE_A_LETTER, rupees
 
 
 class OverBudget(RuntimeError):
@@ -45,6 +45,13 @@ class Meter:
         said = self._model.hear(audio, kind, **more)
         self._room.store.spend(month, seconds / 60 * SPEECH_A_MINUTE, self._campaign)
         return said
+
+    def say(self, text: str, voice: str, timeout: float = 30.0) -> bytes:
+        """XENIO's words as sound."""
+        month = self._month()
+        made = self._model.say(text, voice, timeout)
+        self._room.store.spend(month, len(text) * VOICE_A_LETTER, self._campaign)
+        return made
 
 
 __all__ = ["Meter", "OverBudget"]

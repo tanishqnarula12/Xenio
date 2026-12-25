@@ -76,15 +76,19 @@ class Evening:
         self.weather: Callable[..., str] = lambda place, here: ""
         self.ring: Callable[[bool], None] = lambda call: None  # tells you (service.py)
         self._read_at, self._events = 0.0, None
+        self.plan = self.week = None  # your day and your week (app/cloud/dayplan.py, week.py)
 
     # ---- when ----
 
     def settings(self) -> dict:
         kept = self.store.get("evening") or {}
-        return {"on": kept.get("on", True), "at": kept.get("at", AT)}
+        return {"on": kept.get("on", True), "at": kept.get("at", AT), "plan": kept.get("plan", True), "week": kept.get("week", True), "nudge": kept.get("nudge", True)}
 
-    def set(self, on: object = None, at: object = None) -> dict:
-        now = self.settings()
+    def set(self, on: object = None, at: object = None, plan: object = None, week: object = None, nudge: object = None) -> dict:
+        """``plan``: it asks for tomorrow. ``week``: on Sundays it tells the week. ``nudge``: a quiet note when something begins that you gave a time."""
+        now = self.settings() | {k: v for k, v in (("plan", plan), ("week", week), ("nudge", nudge)) if isinstance(v, bool)}
+        if plan is True:
+            self.store.put("plan_asked", [])
         if at:
             m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(at).strip())
             clock = f"{int(m[1]):02d}:{m[2]}" if m else ""
@@ -102,7 +106,11 @@ class Evening:
         return self._time(self.room.now().replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp())
 
     def on(self) -> bool:
-        return self.settings()["on"] and self.watch.rings()
+        return (self.settings()["on"] or self._sunday()) and self.watch.rings()
+
+    def _sunday(self) -> bool:
+        """The week in review comes on Sundays, also when you want no call on other days."""
+        return self.week is not None and self.week.due()
 
     def streak_from(self) -> str:
         """When a note about your open streak comes: an hour after this call, which says it, too."""
@@ -117,6 +125,8 @@ class Evening:
         self.store.put("rounded", now)
         self.store.put("round_rang", now)
         self.room.told_needs()
+        if self.plan is not None and self.plan.asks():
+            self.plan.asked()
 
     def step(self) -> None:
         now, s = self.room.now(), self.settings()
@@ -153,7 +163,11 @@ class Evening:
         fresh = dsa.get("day") == today
         if fresh and dsa.get("today"):
             out.append((f"You solved {_count(int(dsa['today']), 'DSA problem')}" + (f", day {int(dsa['streak'])} of your streak." if dsa.get("done") and dsa.get("streak") else "."), True))
-        if names := self.finished():
+        planned = self.plan.get(self.room.now().date()) if self.plan is not None else None
+        if planned and (went := self.plan.how_it_went()):
+            out.append((went, True))
+        there = {x["title"].lower() for x in planned["items"]} if planned else set()
+        if names := [n for n in self.finished() if n.lower() not in there]:
             out.append((f"You finished {say.and_([say.small(n) for n in names[:3]])}." if len(names) <= 3 else f"You finished {len(names)} things on your list.", True))
         for x in self.store._all("SELECT what, who FROM dates WHERE state='fixed' AND whole=0 AND what!='Due' AND start>=? AND start<? ORDER BY start LIMIT 2", since, self.clock()):
             out.append((f"You had your {say.small(x['what'])} with {x['who']}.", True))
@@ -188,6 +202,10 @@ class Evening:
                 self._events = None
         return self._events
 
+    def _planned(self) -> dict | None:
+        """Tomorrow, when you two have planned it already."""
+        return self.plan.get(self.room.now().date() + timedelta(days=1)) if self.plan is not None else None
+
     def _comes(self) -> list[dict]:
         """What has a time tomorrow, the first one first: {"at", "title", "own": one of your reminders}."""
         day, zone = self.room.now().date() + timedelta(days=1), self.room.now().tzinfo
@@ -218,6 +236,9 @@ class Evening:
             out.append(f"I remind you at {time_(own[0])}: {say.small(own[0]['title']).rstrip('.')}" + (f", and of {_count(len(own) - 1, 'more thing')}." if len(own) > 1 else "."))
         if due := [t["title"].rstrip(".") for t in self.watch.tasks() if t["due"][:10] == day.isoformat()]:
             out.append(f"Due tomorrow: {say.and_(due[:3])}.")
+        if plan := self._planned():
+            items = [x for x in plan["items"] if x["state"] == "open"]
+            out.append(f"It is planned, {self.plan.words(items[0])} first." if items else "It is your chill day.")
         sky = self.store.get("evening_sky") or {}
         return [*out, *([sky["say"]] if sky.get("day") == now.date().isoformat() and sky.get("say") else [])]
 
@@ -234,7 +255,7 @@ class Evening:
 
     def worth(self) -> bool:
         """Is there anything to call you for?"""
-        return bool(self.done() or self._comes() or self.waits())
+        return bool(self.done() or self._comes() or self.waits() or self._sunday() or self.plan is not None and self.plan.asks())
 
     def waits(self) -> int:
         return self.room.state()["digest"]["n"] + (len(self.heard.open()) if self.heard is not None else 0)
@@ -245,6 +266,9 @@ class Evening:
         """The item that offers to wake you, when tomorrow begins early and nothing of yours rings before it."""
         all_, now = self._comes(), self.room.now()
         first = next((x for x in all_ if not x["own"]), None)
+        if (plan := self._planned()) and not plan["chill"] and (mine := next((x for x in plan["items"] if x["state"] == "open"), None)):
+            at = self.plan.stamp(now.date() + timedelta(days=1), mine["at"])
+            first = min([x for x in (first, {"at": at, "title": f"Your plan begins with {self.plan.words(mine)}, which", "own": False}) if x], key=lambda x: x["at"])
         if first is None or not WAKE_FROM <= datetime.fromtimestamp(first["at"], now.tzinfo).hour < WAKE_UNTIL:
             return None
         at = first["at"] - BEFORE * 60
@@ -271,12 +295,15 @@ class Evening:
         return f"Good evening {aloud.YOU}, it's XENIO." if self.room.now().hour >= 17 else f"Hi {aloud.YOU}, it's XENIO."
 
     def lines(self, private: bool = True) -> list[str]:
+        if self._sunday():
+            still = [text for text, _ in self.done() if text.startswith("Your DSA for today")]
+            return ["Here is your week.", *self.week.lines(), *still, *self.ahead()]
         return [*(text for text, open_ in self.done() if open_ or private), *self.ahead()]
 
     def note(self) -> tuple[str, str]:
         """What stands on the screen, also when you missed the call."""
         n = self.waits()
-        return "Your evening", aloud.short(" ".join([*([f"{_count(n, 'thing waits', 'things wait')} for you."] if n else []), *self.lines(private=False)]), 380)
+        return "Your week" if self._sunday() else "Your evening", aloud.short(" ".join([*([f"{_count(n, 'thing waits', 'things wait')} for you."] if n else []), *self.lines(private=False)]), 380)
 
 
 def wants(text: str) -> str:

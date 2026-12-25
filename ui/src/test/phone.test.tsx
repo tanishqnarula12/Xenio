@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpApi } from "../api/client";
 import type { RemoteStatus } from "../api/types";
+import { appRecorder, keepFiles } from "../cloud/app";
 import { onPhone, phoneName, type AskState, type PhoneMe } from "../phone/door";
 import { lateness, records, type LiveEvents } from "../phone/live";
 import { MacScreen } from "../phone/MacScreen";
@@ -84,7 +85,7 @@ describe("XENIO on the phone", () => {
   it("is XENIO and three buttons; everything else is behind the menu, and there is no bar of tabs", async () => {
     await renderPhone();
     const keys = await screen.findByRole("navigation", { name: "XENIO" });
-    expect(within(keys).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Type", expect.stringMatching(/Talk to XENIO|Voice input/), "My Mac"]);
+    expect(within(keys).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Type", expect.stringMatching(/Talk to XENIO|Voice input/), "Screen"]);
     await userEvent.click(screen.getByRole("link", { name: /^Menu/ }));
     expect(await screen.findByRole("heading", { name: "Menu" })).toBeInTheDocument();
     for (const name of ["Inbox", "Tasks", "Reminders", "DSA", "Memory"]) expect(screen.getByRole("link", { name: new RegExp(`^${name}`) })).toBeInTheDocument();
@@ -107,7 +108,7 @@ describe("XENIO on the phone", () => {
     expect(box).toHaveFocus();
     await userEvent.type(box, "open my notes{Enter}");
     await waitFor(() => expect(api.chat).toHaveBeenCalledWith("open my notes", "text", expect.anything()));
-    expect(await screen.findByRole("button", { name: "My Mac" })).toBeInTheDocument(); // sent: the keyboard goes
+    expect(await screen.findByRole("button", { name: "Screen" })).toBeInTheDocument(); // sent: the keyboard goes
     await userEvent.click(screen.getByRole("button", { name: /Turn on Reflex/ }));
     await waitFor(() => expect(hands).toHaveBeenLastCalledWith(true));
     expect(screen.getByRole("button", { name: /Reflex is on/ })).toHaveAttribute("aria-pressed", "true");
@@ -235,16 +236,6 @@ describe("when the Mac says nothing", () => {
     expect(screen.queryByRole("link", { name: /XENIO Mobile/ })).toBeNull();
   });
 
-  /** The page's worker, with its world made up: what it answers a navigation with. */
-  const opens = (answer: Promise<Response>) => {
-    const on: Record<string, (e: unknown) => void> = {};
-    vi.stubGlobal("fetch", vi.fn(() => answer));
-    const kept = { match: vi.fn(async (what: string) => (what === "/away.html" ? "the away page" : null)) };
-    new Function("self", "caches", script("sw.js"))({ addEventListener: (what: string, f: (e: unknown) => void) => { on[what] = f; } }, kept);
-    let said: Promise<unknown> = Promise.resolve();
-    on.fetch!({ request: { url: "https://mac.tail1.ts.net/", mode: "navigate" }, respondWith: (r: Promise<unknown>) => { said = r; } });
-    return said;
-  };
   it("shows its own X, not Android's bell, also while the Mac is off", async () => {
     const shown = async (kept: boolean) => {
       const on: Record<string, (e: unknown) => void> = {}, showNotification = vi.fn();
@@ -258,36 +249,76 @@ describe("when the Mac says nothing", () => {
     expect(await shown(true)).toMatchObject({ badge: `data:image/png;base64,${btoa("X")}`, icon: `data:image/png;base64,${btoa("icon")}` });
     expect(await shown(false)).toMatchObject({ badge: "/badge.png", icon: "/icon-192.png" });
   });
-  it("does not leave you in front of an empty screen for minutes", async () => {
-    vi.useFakeTimers();
-    const page = new Response("XENIO");
-    expect(await opens(Promise.resolve(page))).toBe(page);
-    expect(await opens(Promise.reject(new TypeError("refused")))).toBe("the away page");
-    let shown: unknown = null;
-    void opens(new Promise(() => undefined)).then((s) => { shown = s; });
-    await vi.advanceTimersByTimeAsync(7000);
-    expect(shown).toBeNull(); // a weak line gets its time
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(shown).toBe("the away page");
+});
+
+describe("your Mac, inside XENIO Mobile", () => {
+  /** The phone around the page (MacBridge.java). */
+  const phone = (info: object = {}) => {
+    const native = { ready: vi.fn(), home: vi.fn(), root: vi.fn(), wake: vi.fn(), set: vi.fn(), listen: vi.fn(), enough: vi.fn(), deaf: vi.fn(), save: vi.fn(), info: () => JSON.stringify({ mac: true, name: "OnePlus 12", wake: true, wakes: true, hears: true, ...info }) };
+    vi.stubGlobal("XenioApp", native);
+    return native;
+  };
+  const says = (said: object) => act(() => { (window as unknown as { xenioApp: (s: object) => void }).xenioApp(said); });
+  afterEach(() => { delete (window as { xenioApp?: unknown }).xenioApp; });
+
+  it("goes back to XENIO with its own button and with the phone's way back, and asks for no second app", async () => {
+    const native = phone();
+    await renderPhone();
+    expect(native.root).toHaveBeenLastCalledWith(true);
+    await userEvent.click(screen.getByRole("link", { name: /^Menu/ }));
+    expect(await screen.findByRole("heading", { name: "Menu" })).toBeInTheDocument();
+    expect(native.root).toHaveBeenLastCalledWith(false); // going back leads to its home first
+    expect(screen.queryByText(/Install|Notifications/)).toBeNull();
+    says({ t: "go", place: "home" });
+    await userEvent.click(await screen.findByRole("button", { name: "Back to XENIO" }));
+    expect(native.home).toHaveBeenCalledOnce();
+    says({ t: "go", place: "approvals" });
+    expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument();
   });
 
-  it("goes on to XENIO Cloud by itself once that has answered, but not again when you came back", async () => {
-    const world = async (answers: boolean) => {
-      document.body.innerHTML = '<p id="more" hidden></p><a id="cloud" hidden></a><a id="again"></a>';
-      const place = { href: "" };
-      vi.stubGlobal("fetch", vi.fn(async () => { if (!answers) throw new TypeError("x"); return new Response(null); }));
-      new Function("location", script("away.js"))(place);
-      await new Promise((r) => setTimeout(r, 5));
-      return [place.href, (document.getElementById("cloud") as HTMLAnchorElement).hidden];
-    };
-    expect(await world(true)).toEqual(["", true]); // no server: the page stays as it is
-    localStorage.setItem("xenio.cloud", "https://evil.example/");
-    expect(await world(true)).toEqual(["", true]);
-    localStorage.setItem("xenio.cloud", CLOUD);
-    expect(await world(false)).toEqual(["", false]); // neither of them answers: Tailscale is off
-    expect(await world(true)).toEqual([CLOUD, false]);
-    expect(await world(true)).toEqual(["", false]); // the button is there
-    document.body.innerHTML = "";
+  it("the phone knows the name by itself, and its own recorder takes what you say", async () => {
+    const native = phone();
+    window.location.hash = "#/home";
+    const store = new Store(), api = new FakeApi(), app = new AppController(api, store);
+    app.phone = true;
+    app.recorder = appRecorder()!;
+    await app.init();
+    store.set((s) => ({ snapshot: { ...s.snapshot!, voice: { ...s.snapshot!.voice, stt: true } } }));
+    api.transcribe = vi.fn(async () => ({ text: "open my notes" })) as never;
+    render(<AppProvider store={store} app={app}><PhoneApp first={me} /></AppProvider>);
+    await waitFor(() => expect(native.wake).toHaveBeenLastCalledWith(true));
+    says({ t: "wake" });
+    await waitFor(() => expect(native.listen).toHaveBeenCalled());
+    const id = native.listen.mock.calls[0]![0] as string;
+    says({ t: "ear", id, is: "on" });
+    await waitFor(() => expect(native.wake).toHaveBeenLastCalledWith(false)); // it hears you now, not its name
+    says({ t: "ear", id, is: "done", sound: btoa("....ftyp") });
+    await waitFor(() => expect(api.chat).toHaveBeenCalledWith("open my notes", "voice", expect.anything()));
+    expect((api.transcribe as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toMatchObject({ type: "audio/mp4" });
+    expect(fetched.mock.calls.some(([path]) => String(path).includes("/phone/hear"))).toBe(false); // no sound went to the Mac for it
+  });
+
+  it("stops talking when you go back to XENIO, and offers the way back when the Mac falls asleep", async () => {
+    const native = phone();
+    const { app, store } = await renderPhone();
+    const quiet = vi.spyOn(app, "stopSpeaking");
+    says({ t: "away" });
+    expect(quiet).toHaveBeenCalled();
+    vi.useFakeTimers();
+    act(() => { store.set({ stream: "retrying" }); });
+    act(() => { vi.advanceTimersByTime(5100); });
+    act(() => { screen.getByRole("button", { name: /Your Mac is away. Back to XENIO/ }).click(); });
+    expect(native.home).toHaveBeenCalledOnce();
+  });
+
+  it("puts a file into the phone's downloads", async () => {
+    const native = phone();
+    fetched.mockImplementation(async () => new Response("hello", { headers: { "Content-Type": "text/plain; charset=utf-8" } }));
+    keepFiles();
+    document.body.insertAdjacentHTML("beforeend", '<a id="file" download="notes.txt" href="/api/v1/x">x</a>');
+    act(() => { document.getElementById("file")!.click(); });
+    await waitFor(() => expect(native.save).toHaveBeenCalledWith("notes.txt", "text/plain", btoa("hello")));
+    document.getElementById("file")!.remove();
   });
 });
 

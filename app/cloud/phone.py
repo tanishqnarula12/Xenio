@@ -24,6 +24,7 @@ INTERVIEW = "interview-"
 PRACTICE, OFFER = "practice-", "offer-"  # a practice interview, and "shall we practise?" (app/cloud/practice.py)
 HEARD = "heard-"  # another app's notification that matters (app/cloud/messages.py)
 EVENING = "evening"  # once a day, at your time (app/cloud/evening.py)
+PLAN = "plan-"  # something in your plan begins (app/cloud/dayplan.py)
 ROUND = "roundup"  # one call about everything (app/cloud/agenda.py)
 _ABOUT_MAIL = re.compile(r"L\w+|mail-(?!trouble)\w+")
 _MY_ANSWER = re.compile(r"\s*(?:I answer [^“]{0,60}unless you stop it: “[^”…]*(?:[”…]|$)|My answer (?:waits for your yes|is ready)[^.]*(?:\.|$)|An answer is ready\.)")  # said in better words on the phone
@@ -52,11 +53,10 @@ class Phones:
     def state(self) -> dict:
         key = self.config.get("push_key") or ""
         return {"key": push.public_key(key) if key else "", "apps": [{"id": a["id"], "name": a.get("name") or ""} for a in self.apps()],
-                "others": len(self.config.get("phones") or []), "alone": self.config.get("alone") is True,
                 "name": aloud.first(self.store.settings().get("name"))}
 
     def change(self, body: dict) -> dict:
-        """From the app: its address, that it wants no more notes, or that it is the only one that gets them."""
+        """From the app: its address, or that it wants no more notes."""
         app_id = str(body.get("id") or "")
         if not _ID.fullmatch(app_id):
             raise ValueError("that is not XENIO's app")
@@ -69,8 +69,6 @@ class Phones:
             except push.PushError as exc:
                 raise ValueError(str(exc)) from None
             self.config["apps"] = [*[a for a in rest if a.get("endpoint") != made["endpoint"]], made][-MAX_APPS:]
-        if isinstance(body.get("alone"), bool):
-            self.config["alone"] = body["alone"]
         self._write()
         return self.state()
 
@@ -80,9 +78,9 @@ class Phones:
         self._write()
 
     def to(self) -> list[tuple[dict, bool]]:
-        """Everyone who gets a note, and whether that one is the app. Browsers are left out once you said that the app is enough."""
+        """Everyone who gets a note, and whether that one is the app. A browser is only told while there is no app: nothing comes twice."""
         apps = [(a, True) for a in self.apps()]
-        return apps + ([] if apps and self.config.get("alone") is True else [(p, False) for p in self.config.get("phones") or []])
+        return apps or [(p, False) for p in self.config.get("phones") or []]
 
     # ---- calls ----
 
@@ -135,6 +133,8 @@ class Phones:
 
     def acts(self, tag: str) -> dict:
         """What you can do about a note right on it: {"draft": the letter that waits, "acts": [{"label", "op", "id"}]}. ``op``: one of the mailroom's own; "ask" means that you say how."""
+        if tag.startswith(PLAN) and self.watch.plan is not None:
+            return {"acts": acts} if (acts := self.watch.plan.acts(tag)) else {}
         letters = self.store.letters(("waiting", "holding"), 200)
         letter = next((x for x in letters if x["id"] == tag), None)
         if tag == "mail-waits":
@@ -170,6 +170,8 @@ class Phones:
             if not e.get("all_day") and at > now:
                 coming.append({"title": clip(e.get("title"), 80), "at": at, "what": "event"})
         coming += [{"title": clip(r["text"], 80), "at": r["at"], "what": "reminder"} for r in self.watch.reminders() if now < r["at"] < now + 36 * 3600]
+        if self.watch.plan is not None and (plan := self.watch.plan.get(self.watch.now().date())):
+            coming += [{"title": clip(x["title"], 80), "at": at, "what": "plan"} for x in plan["items"] if x["state"] == "open" and (at := self.watch.plan.stamp(self.watch.now().date(), x["at"])) > now]
         dsa, letters = (self.store.get("mac") or {}).get("dsa") or {}, [c["numbers"] for c in self.room.outreach.state() if c["state"] in ("running", "paused")]
         count = lambda k: sum(n[k] for n in letters)  # noqa: E731
         more = {"out": {"all": count("all") - count("skipped") - count("needs"), "sent": count("written"), "answered": count("answered")}} if letters else {}

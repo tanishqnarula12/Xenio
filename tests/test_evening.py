@@ -9,6 +9,7 @@ from tests.test_phone_round import says
 from tests.test_talk import me  # noqa: F401 - fixture
 
 HOUR, DAY = 3600, 86400
+OTHERS = {"plan": False, "week": False, "nudge": True}
 NIGHT = NOON + 9.5 * HOUR  # 21:30 on 23 December
 
 
@@ -17,6 +18,7 @@ def eve(phone):  # noqa: F811
     """It is 21:29. The Mac was here this evening, and has gone."""
     phone.ask("POST", "/api/mac", {"tz": "Asia/Kolkata", "brief_at": "", "tasks": [], "todo": [{"id": "7", "title": "Send the lab file", "due": "2026-12-24"}],
                                    "dsa": {"streak": 13, "done": True, "goal": 1, "today": 2, "day": "2026-12-23"}, "finished": ["Pay the fees", "Call the bank"], "finished_day": "2026-12-23", "place": {"label": "Jaipur", "lat": 26.9, "lon": 75.8}})
+    phone.ask("POST", "/api/evening", {"plan": False, "week": False})  # those two are in test_dayplan.py
     phone.at.at = NIGHT - 60
     phone.got.clear()
     return phone
@@ -139,16 +141,17 @@ def test_not_while_you_two_talk(eve):
 
 def test_nothing_to_tell_is_no_call(phone):  # noqa: F811
     phone.ask("POST", "/api/mac", {"tz": "Asia/Kolkata", "brief_at": "", "todo": []})
+    phone.ask("POST", "/api/evening", {"plan": False})
     phone.at.at = NIGHT - 60
     assert evenings(phone, 30) == [] and phone.got == []
 
 
 def test_your_time_or_never(eve):
-    assert eve.ask("GET", "/api/state", {})["evening"] == {"on": True, "at": "21:30"}
-    assert eve.ask("POST", "/api/evening", {"at": "22:15"}) == {"on": True, "at": "22:15"}
+    assert eve.ask("GET", "/api/state", {})["evening"] == {**OTHERS, "on": True, "at": "21:30"}
+    assert eve.ask("POST", "/api/evening", {"at": "22:15"}) == {**OTHERS, "on": True, "at": "22:15"}
     assert evenings(eve, 40) == [] and len(evenings(eve, 10)) == 1
     eve.at.at += DAY - HOUR
-    assert eve.ask("POST", "/api/evening", {"on": False}) == {"on": False, "at": "22:15"} and evenings(eve, 90) == []
+    assert eve.ask("POST", "/api/evening", {"on": False}) == {**OTHERS, "on": False, "at": "22:15"} and evenings(eve, 90) == []
     for bad in ("12:00", "25:00", "22:75", "soon", "23:59"):
         with pytest.raises(Refused):
             eve.ask("POST", "/api/evening", {"at": bad})
@@ -156,7 +159,7 @@ def test_your_time_or_never(eve):
 
 def test_you_change_it_by_saying_so(eve):
     m = eve.say("the time of that late call, ten would suit me more", [("evening_call", {"at": "22:00"})], "I call you at 10, sir.")
-    assert m["did"] == ["The evening call comes at 10 PM"] and eve.evening.settings() == {"on": True, "at": "22:00"}
+    assert m["did"] == ["The evening call comes at 10 PM"] and eve.evening.settings() == {**OTHERS, "on": True, "at": "22:00"}
     assert eve.say("I do not like it that you phone so late, leave it", [("evening_call", {"on": False})], "Okay, sir.")["did"] == ["No more evening calls"] and not eve.evening.settings()["on"]
 
 
@@ -166,7 +169,7 @@ def test_you_change_it_by_saying_so(eve):
     ("turn the evening call back on", True, "21:30")])
 def test_the_evening_call_is_changed_without_a_model(eve, words, on, at):
     m = eve.say(words)
-    assert eve.evening.settings() == {"on": on, "at": at} and len(m["did"]) == 1
+    assert eve.evening.settings() == {**OTHERS, "on": on, "at": at} and len(m["did"]) == 1
 
 
 def test_a_single_call_and_a_question_are_something_else(eve):

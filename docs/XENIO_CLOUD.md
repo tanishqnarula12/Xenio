@@ -79,6 +79,10 @@ A campaign can take its companies from a file, from a list you type, or from a l
   calendar goes on or you two are talking, up to 90 minutes; after that you get a note and no call. When there is nothing to
   tell, it does not call. What you spent is said in the call and never stands on the locked screen. No model is involved.
   "How was my day?" and "good night" tell it at any time.
+- **My day:** planned the evening before, in that call or in your own words at any time ("plan tomorrow: …", "you decide", "chill day tomorrow", "what's my plan", "I'm running late", "done with the gym",
+  "gym every day at six"). On Sundays the call is about your week. Planning, the week and the silent notes have a switch each (Menu, This app).
+- **XENIO's voice on the phone itself:** Menu, This app, *My voice on this phone*, *Get it*. 132 MB, once. The app tries how fast your phone speaks with it: quick ones use it in talks and calls too, slower ones
+  for short notes, and one that is too slow takes it off again. It is used when your server cannot be reached or has no voice; to understand and answer you, XENIO still needs the internet.
 - **Later:** the middle button while it rings, or "call me back in half an hour" in the call. XENIO calls again, after 15
   minutes when you name no time.
 - **On the locked phone** a call opens over the lock screen. Android can refuse that, so the app checks each time whether the
@@ -182,5 +186,5 @@ Google does not document this way for apps, so it could stop working one day.
 ## How far it is tried
 
 The app has run on a real Android phone since December 2026: talking, spoken notifications, reminder calls, widgets and the
-chats. The newest parts are tested on a computer only: your other notifications, the evening call, the new interviews, the one call for everything, calling back, calls that end by themselves, calls about interested companies, the
+chats. The newest parts are tested on a computer only: your other notifications, the evening call, planning the day, the voice on the phone itself, the new interviews, the one call for everything, calling back, calls that end by themselves, calls about interested companies, the
 phone's own recorder in the app, and the check whether music is really heard.

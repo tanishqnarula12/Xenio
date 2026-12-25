@@ -17,6 +17,7 @@ import { ask, type CloudState, WORDS } from "./link";
 import { CloudMenu } from "./Menu";
 import { Messages } from "./Messages";
 import { Mouth } from "./mouth";
+import { MyDay } from "./MyDay";
 import { back, chatId, go, home, onPlace, openChat, place } from "./places";
 import { css, TalkHome } from "./Talk";
 import { Talker, type Now } from "./talker";
@@ -110,7 +111,7 @@ function Page({ title, name, onTalk, children }: { title: string; name: string; 
     </>
   );
 }
-const TITLES = { menu: "Menu", today: "Today", reminders: "Reminders", messages: "Messages", mail: "Mail", interviews: "Interviews", chats: "Chats", chat: "Chat", app: "This app" };
+const TITLES = { menu: "Menu", today: "Today", plan: "My day", reminders: "Reminders", messages: "Messages", mail: "Mail", interviews: "Interviews", chats: "Chats", chat: "Chat", app: "This app" };
 
 export function CloudPage() {
   const [state, setState] = useState<CloudState | null>(null);
@@ -158,7 +159,7 @@ export function CloudPage() {
       <div hidden={at !== ""}><TalkHome talker={talker} now={now} state={state} away={away} reduced={reduced} act={act} shown={at === ""} onLook={setLook} onMenu={() => go("menu")} onWords={() => go("said")} onToday={() => go("today")} /></div>
       {at === "said" ? <Conversation talker={talker} now={now} onLetter={read} /> : at !== "" && (
         <Page title={(at === "chat" && title) || TITLES[at]} name={at} onTalk={talk}>
-          {at === "menu" ? <CloudMenu state={state} /> : at === "app" ? <AppSettings /> : at === "messages" ? <Messages /> : at === "chats" ? <Chats now={now.messages} onNow={() => go("said")} onNew={() => { forget(); void talker.clear(); home(); }} />
+          {at === "menu" ? <CloudMenu state={state} /> : at === "app" ? <AppSettings /> : at === "plan" ? <MyDay /> : at === "messages" ? <Messages /> : at === "chats" ? <Chats now={now.messages} onNow={() => go("said")} onNew={() => { forget(); void talker.clear(); home(); }} />
             : at === "chat" ? <ReadChat key={chatId()} id={chatId()} talker={talker} onTitle={setTitle} onGone={(talking) => { if (talking) home(); else go("said"); }} /> : !state ? wait : at === "mail" ? <MailDesk mail={state.mail} act={act} open={open} listed /> : at === "interviews" ? <Interviews mail={state.mail} act={act} calls={app.calls()} /> : at === "reminders" ? <Reminders state={state} onState={setState} /> : (
             <>
               <section className="ph-today cl-today" aria-labelledby="cl-today-h">

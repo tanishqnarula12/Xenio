@@ -18,8 +18,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Says something in XENIO's own voice: your server makes the sound, piece by piece, and this app plays it. When the server is out of reach or slow, or the words are not
- * in Latin letters, the phone's own voice reads the rest. All on the main thread; the app plays every sound itself, so it is also heard while the phone is locked.
+ * Says something in XENIO's own voice: your server makes the sound, piece by piece, and this app plays it. What began in XENIO's voice ends in it: a piece that is late is waited
+ * for and asked for again. When your server cannot be reached or has no voice, the same voice is made on this phone (Mouth), if you have it there; else the phone's own speaks. All on the main thread; the app plays every sound itself, so it is also heard while the phone is locked.
  */
 final class Sound {
     private static int number;
@@ -34,8 +34,11 @@ final class Sound {
     private LoudnessEnhancer more;
     private File playing;
     private AudioFocusRequest focus;
+    private static final int TRIES = 4;
+    private static final long PATIENCE = 20_000;  // in the middle of an answer
     private int turn, at, waitsFor = -1;
     private float[] loud = new float[0];  // of what is playing
+    private boolean mouth;  // XENIO's voice is made here, on the phone
     private boolean own, started;  // own: the phone's own voice reads from here on
 
     /** ``call``: you two are on the phone. ``live``: in the app's talk, where the server is quick or not asked, and the caller has the phone's voice itself. */
@@ -100,13 +103,24 @@ final class Sound {
         this.ear = ear;
         at = 0;
         waitsFor = 0;
-        started = false;
-        own = Words.hindi(text) || Keep.host(app).isEmpty();
+        started = own = mouth = false;
         if (parts.isEmpty()) { over(true); return; }
         talking = this;
-        if (own) { read(); return; }
-        fetch(0, mine);
-        main.postDelayed(() -> { if (mine == turn && !started && !own) read(); }, patience);
+        if (Keep.host(app).isEmpty() || live && !Net.live()) { alone(); return; }
+        fetch(0, mine, 1);
+        main.postDelayed(() -> { if (mine == turn && !started && !own && !mouth) alone(); }, patience);
+    }
+
+    /** Your server has no voice for the rest of it: XENIO's own from this phone, which nobody hears a difference in, or else the phone's. */
+    private void alone() {
+        if (mouth || !Mouth.can(app, call || live, String.join(" ", parts.subList(Math.min(at, parts.size()), parts.size())))) { read(); return; }
+        mouth = true;
+        for (File f : here.values()) drop(f);
+        here.clear();
+        waitsFor = at;
+        int mine = turn, from = at;
+        fetch(at, mine, 1);
+        main.postDelayed(() -> { if (mine == turn && waitsFor == from && !own) read(); }, 45_000);
     }
 
     void stop() {
@@ -130,17 +144,25 @@ final class Sound {
     }
 
     /** One after the other: your small server makes one sound at a time. */
-    private void fetch(int i, int mine) {
+    private void fetch(int i, int mine, int tries) {
         if (i >= parts.size()) return;
         String part = parts.get(i);
         File into = new File(app.getCacheDir(), "x" + ++number % 40 + ".sound");
+        boolean here_ = mouth;
         Net.WORK.execute(() -> {
-            boolean got = Net.sound(app, part, live, into);
+            int came = here_ ? Mouth.make(app, part, into) ? Net.GOT : Net.NEVER : Net.sound(app, part, live, into);
             main.post(() -> {
-                if (mine != turn || own) { drop(into); return; }
-                if (!got) { drop(into); if (waitsFor == i) read(); else { here.put(i, null); if (i == 1 && waitsFor == 0 && here.get(0) != null) play(0, here.get(0)); } return; }
+                if (mine != turn || own || here_ != mouth) { drop(into); return; }
+                boolean got = came == Net.GOT;
+                if (came == Net.LATER && tries < TRIES) {  // the line broke for a moment: XENIO goes on in its own voice
+                    drop(into);
+                    main.postDelayed(() -> { if (mine == turn && !own) fetch(i, mine, tries + 1); }, 400L * tries);
+                    return;
+                }
+                if (!got) { drop(into); if (waitsFor == i) alone(); else { here.put(i, null); if (i == 1 && waitsFor == 0 && here.get(0) != null) play(0, here.get(0)); } return; }
                 here.put(i, into);
-                fetch(i + 1, mine);
+                fetch(i + 1, mine, 1);
+                if (here_ && Mouth.slow(app)) { if (i == parts.size() - 1 && waitsFor >= 0) play(waitsFor, here.get(waitsFor)); return; }
                 if (waitsFor == i && (call || live || started || i > 0 || parts.size() == 1)) play(i, into);
                 else if (i == 1 && waitsFor == 0) play(0, here.get(0));  // a note begins when its second piece is here too: nobody waits for a note, but a gap in it is heard
             });
@@ -151,8 +173,8 @@ final class Sound {
         int mine = turn, i = ++at;
         if (i >= parts.size()) { over(true); return; }
         waitsFor = i;
-        if (here.containsKey(i)) { File f = here.get(i); if (f == null) read(); else play(i, f); return; }
-        main.postDelayed(() -> { if (mine == turn && waitsFor == i && !own) read(); }, 7000);
+        if (here.containsKey(i)) { File f = here.get(i); if (f == null) alone(); else play(i, f); return; }
+        main.postDelayed(() -> { if (mine == turn && waitsFor == i && !own) alone(); }, PATIENCE);
     }
 
     private void play(int i, File file) {

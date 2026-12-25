@@ -255,4 +255,4 @@ def test_no_two_parts_of_the_server_keep_different_things_under_one_name():
             for name in re.findall(r'store\.put\(\s*"(\w+)"', file.read_text(encoding="utf-8")):
                 writes[name].add(file.stem)
     shared = {name for name, files in writes.items() if len(files) > 1}
-    assert shared <= {"also", "callback", "me", "news_n", "round_about", "round_rang", "rounded", "settings", "talk"}, shared
+    assert shared <= {"also", "callback", "me", "news_n", "plan_asked", "round_about", "round_rang", "rounded", "settings", "talk"}, shared

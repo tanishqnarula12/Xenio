@@ -455,6 +455,7 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     ctl.calendar = default_calendar()  # meeting briefings (Phase 9): the user's own Google Calendar, read only
     if getattr(orchestrator, "fast", None) is not None:
         orchestrator.fast.brief = lambda: ctl.daily_brief  # "play today's brief": the brief, never Spotify
+        orchestrator.fast.plan = lambda text: ctl.post.office.about_plan(text)  # "plan tomorrow: …", "I am running late"
         orchestrator.fast.outreach = lambda text: ctl.post.office.about(text)  # "who replied?"
     if engineering is not None:
         engineering.phantom = ctl.phantom

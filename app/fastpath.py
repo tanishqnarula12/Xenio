@@ -147,6 +147,7 @@ class FastPath:
         self.on_tool = None  # tells the orb what a long job is really doing (set by the orchestrator per request)
         self.progress = None  # words to show at once before something that takes a while (set by the orchestrator per request)
         self.outreach = None  # (text) -> the answer to a question about your outreach, or "" (set by app.main, like the brief)
+        self.plan = None  # (text) -> what XENIO says when that was about your plan for the day, or "" (set by app.main)
         self.brief = None  # () -> app.daily_brief.DailyBrief (set by app.main once XENIO's controller exists)
 
     # ---- collaborators (built on first use: importing them costs nothing until a command needs them) ------------
@@ -202,6 +203,8 @@ class FastPath:
         if asked is not None:  # first: "play today's brief" is the brief, never a song on Spotify
             return await self._brief(asked)
         if self.brief is not None and asks_what_matters(text) and (told := await self._told("attention", "what needs you", lambda _text: self.brief().attention(), text)) is not None:
+            return told
+        if self.plan is not None and (told := await self._told("plan", "your plan", self.plan, text, any_language=True)) is not None:
             return told
         if self.outreach is not None and (told := await self._outreach(text)) is not None:
             return told
@@ -522,9 +525,9 @@ class FastPath:
         """"Who replied?", "what did Postman say?" (app/mail/say.py)."""
         return await self._told("outreach", "your outreach", self.outreach, text)
 
-    async def _told(self, action: str, about: str, answer: Callable[[str], str], text: str) -> FastReply | None:
+    async def _told(self, action: str, about: str, answer: Callable[[str], str], text: str, any_language: bool = False) -> FastReply | None:
         """A question answered from what XENIO knows, no model. In English; other languages go to the model, which has the same words."""
-        if detect_language(text).code != "en":
+        if not any_language and detect_language(text).code != "en":
             return None
         started = time.monotonic()
         try:
@@ -561,6 +564,10 @@ class FastPath:
                 return f"Your DSA problems now start in {settings['languages'].get(settings['language'], settings['language'])}.", []
             if action == "status":
                 return describe(dsa.status()), []
+            if action == "pace":
+                from app.teacher.pace import describe_pace, pace
+
+                return describe_pace(pace(dsa)), [{"kind": "dsa_pace", "id": "pace"}]
             if action == "report":  # the Reports page's numbers, in words, and a card that opens the page
                 return describe_report(dsa.report(command["period"])), [{"kind": "dsa_report", "id": command["period"]}]
             if action == "sheet":

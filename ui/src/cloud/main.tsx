@@ -7,6 +7,7 @@ import "../styles/base.css";
 import "../styles/app.css";
 import "../styles/phone.css";
 import "../styles/cloud.css";
+import "../styles/plan.css";
 
 lendVoice();
 document.documentElement.classList.add("phone");

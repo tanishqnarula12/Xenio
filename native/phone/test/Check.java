@@ -22,9 +22,12 @@ final class Check {
                 case "aloud": out = Words.aloud(text(a[1]), text(a[2]), text(a[3])); break;
                 case "pieces": out = String.join("|", Words.pieces(text(a[1]))); break;
                 case "together": out = Words.together(java.util.Arrays.asList(text(a[1]).split("\\|"))); break;
+                case "mac": out = Words.mac(text(a[1]), text(a[2])); break;
                 case "secret": out = "" + Words.secret(text(a[1])); break;
                 case "chat": out = Words.chat(text(a[1])); break;
                 case "hindi": out = "" + Words.hindi(text(a[1])); break;
+                case "said": out = Words.english(text(a[1])) + " " + Words.said(text(a[1])); break;
+                case "unpack": try { out = "" + Unpack.all(new java.io.FileInputStream(text(a[1])), new java.io.File(text(a[2])), f -> !f.endsWith(".not")); } catch (java.io.IOException e) { out = "REFUSED"; } break;
                 case "home": out = "" + Words.home(text(a[1]), text(a[2])); break;
                 case "hush": {  // how loud it was, every 80 ms: when it is over, and whether anybody spoke
                     Words.Hush h = new Words.Hush();

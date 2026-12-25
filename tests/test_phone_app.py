@@ -32,7 +32,7 @@ def phone(me):  # noqa: F811
 
 def test_the_app_says_where_it_is(phone):
     got = phone.ask("GET", "/api/phone", {})
-    assert got["apps"] == [{"id": APP, "name": "Pixel 9"}] and not got["alone"] and len(push.unb64(got["key"])) == 65
+    assert got["apps"] == [{"id": APP, "name": "Pixel 9"}] and len(push.unb64(got["key"])) == 65
     assert "endpoint" not in json.dumps(got)
     phone.ask("POST", "/api/phone", {"id": APP, "name": "Pixel 9", "subscription": phone.phone.raw})
     assert len(phone.config["apps"]) == 1  # the same phone again
@@ -43,16 +43,12 @@ def test_the_app_says_where_it_is(phone):
     assert phone.config["apps"] == []
 
 
-def test_a_note_reaches_the_app_at_once_and_the_browser_only_until_it_is_replaced(phone):
+def test_a_note_reaches_the_app_at_once_and_a_browser_only_while_there_is_no_app(phone):
     browser = a_phone()
     phone.config["phones"] = [push.clean_subscription({**browser.raw, "endpoint": "https://fcm.googleapis.com/fcm/send/browser"})]
     phone._post = lambda url, body, headers: (phone.post.append((url, headers)), 201)[-1]
     phone.tell("Acme", "Thanks", tag="mail-m1")
-    assert [h["Urgency"] for _, h in phone.post] == ["high", "normal"]
-    phone.ask("POST", "/api/phone", {"id": APP, "alone": True})
-    phone.post.clear()
-    phone.tell("Acme", "Thanks", tag="mail-m1")
-    assert len(phone.post) == 1
+    assert [h["Urgency"] for _, h in phone.post] == ["high"]  # nothing comes twice
     phone.ask("POST", "/api/phone", {"id": APP, "off": True})  # the app is gone: the browser gets them again
     phone.post.clear()
     phone.tell("Acme", "Thanks", tag="mail-m1")
@@ -430,14 +426,14 @@ def test_the_mac_tells_the_app_too(tmp_path):
     app = {**push.clean_subscription(phone.raw), "id": APP}
     r.apps = dict
     assert r.notify("Hi", "you", wait=True) and "mac" not in got[-1][0] and len(got) == 1
-    r.apps = lambda: {"apps": [app], "alone": True}
+    r.apps = lambda: {"apps": [app]}
     assert r.notify("Hi", "you", page="inbox", wait=True)
     assert len(got) == 2 and got[-1][0]["mac"] == "https://mac.tail.ts.net/" and got[-1][1] == "high"
-    r.apps = lambda: {"apps": [app], "alone": False}
-    r.notify("Hi", "you", wait=True)
-    assert len(got) == 4
     r.notify("Answer", "you", only="b", wait=True)
-    assert len(got) == 5
+    assert len(got) == 3 and "mac" not in got[-1][0]  # asked in a browser that has notifications: answered there
+    r.kept.devices.append({"id": "m"})  # XENIO Mobile, which opened this Mac's page
+    r.notify("Answer", "you", page="chat", only="m", wait=True)
+    assert len(got) == 4 and got[-1][0]["mac"]
 
 
 def test_the_server_hands_the_app_out(phone, tmp_path, monkeypatch):

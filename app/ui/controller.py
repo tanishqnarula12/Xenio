@@ -2169,6 +2169,8 @@ class UiController:
         try:
             if what == "cloud":
                 return self.post.cloud(op, payload)
+            if what == "plan":
+                return self.post.office.plan(op, payload)
             return self.post.mail(op, payload, phone) if op else self.post.state(phone)
         except MailError as exc:
             raise UiError(str(exc), 409) from None
@@ -2182,6 +2184,7 @@ class UiController:
         now = datetime.now().astimezone()
         sources = {"dsa": lambda: db.dsa_section(self._dsa()), "tasks": lambda: db.tasks_section(self._tasks()),
                    "reminders": lambda: db.reminders_section(self._reminders(), now), "heads_up": self._brief_heads_up, "mail": self._brief_mail}
+        sources["plan"] = lambda: {"line": self.post.office.plan_line()}
         if self.calendar is not None:
             sources["schedule"] = lambda: db.schedule_section(self.calendar, now)
         sources["inbox"] = lambda: db.inbox_section(self._email())
@@ -2385,7 +2388,7 @@ class UiController:
         if len(audio) > MAX_AUDIO_BYTES:
             raise UiError("that recording is too long", 413)
         kind = "audio/wav" if "wav" in (content_type or "") else (content_type or "audio/wav").split(";")[0]
-        name = "speech.wav" if kind == "audio/wav" else "speech.webm"
+        name = {"audio/wav": "speech.wav", "audio/mp4": "speech.m4a", "audio/ogg": "speech.ogg"}.get(kind, "speech.webm")  # XENIO Mobile records in AAC
         from app.voice.stt import STTError
 
         try:
@@ -3200,6 +3203,11 @@ class UiController:
 
     def dsa_day(self, day: str) -> dict:
         return self._dsa().day(day)
+
+    def dsa_pace(self) -> dict:
+        from app.teacher.pace import pace
+
+        return pace(self._dsa())
 
     def dsa_problems(self) -> dict:
         return {"problems": self._dsa().problems()}

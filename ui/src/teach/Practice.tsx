@@ -11,7 +11,7 @@ import { ErrorNote, Loading } from "../components/ui";
 import { useApp } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
-import { highlight, RUN_LINE, Thinking } from "./code";
+import { CodeUnder, RUN_LINE, Thinking } from "./code";
 import { TeachSolve } from "./TeachSolve";
 import { Ring } from "../profile/CodingProfile";
 import { exampleCases, FILE_EXT, KIND_WORDS, PASTE_MAX, SolutionCode, useDsaSession, type DsaSession } from "./Dsa";
@@ -19,6 +19,7 @@ import { ExplainBack } from "./ExplainBack";
 import { DayDetail, dayName } from "./DayDetail";
 import { DsaReports } from "./DsaReports";
 import { DsaRoadmap } from "./DsaRoadmap";
+import { Pace } from "./Pace";
 import { ContestPage } from "./Contest";
 import { ReplayPage } from "./Replay";
 import { SpeedDrillPage } from "./SpeedDrill";
@@ -149,6 +150,7 @@ function ProblemList({ initial = null }: { initial?: string | null }) {
   const reports = current === "reports";
   const resolves = current === "resolve";
   const journal = current === "mistakes";
+  const pace = current === "pace";
   const week = current === "week";
   const queueUp = (items: { title: string; problem: number | null }[]) => saveQueue(items);
 
@@ -183,6 +185,7 @@ function ProblemList({ initial = null }: { initial?: string | null }) {
             ["week", week, Target, "Weekly plan", ""],
             ["resolve", resolves, CalendarClock, "Re-solve", data.due_resolves ? `${data.due_resolves} due` : ""],
             ["mistakes", journal, Bug, "Mistakes", ""],
+            ["pace", pace, Gauge, "Pace", ""],
             ["reports", reports, BarChart3, "Reports", ""],
             ["roadmap", roadmap, MapIcon, "Roadmap & settings", ""],
           ] as const).map(([id, on, Icon, label, due]) => (
@@ -196,7 +199,7 @@ function ProblemList({ initial = null }: { initial?: string | null }) {
         <a className="px-contest" href={href("practice", "speed")}><Zap size={14} aria-hidden="true" /> Speed drill</a>
         <a className="px-contest" href={href("practice", "contest")}><Swords size={14} aria-hidden="true" /> Contest</a>
       </div>
-      {week ? <WeekPlan go={go} /> : resolves ? <ResolveList go={go} queue={queueUp} /> : journal ? <MistakeJournal go={go} queue={queueUp} /> : reports ? <DsaReports initial={initial === "reports-month" ? "month" : "week"} /> : roadmap ? <DsaRoadmap data={data} busy={busy} change={change} /> : current === "teach" ? <TeachSolve start={start} open={go} onFocus={setFocus} /> : <>
+      {week ? <WeekPlan go={go} /> : resolves ? <ResolveList go={go} queue={queueUp} /> : journal ? <MistakeJournal go={go} queue={queueUp} /> : pace ? <Pace /> : reports ? <DsaReports initial={initial === "reports-month" ? "month" : "week"} /> : roadmap ? <DsaRoadmap data={data} busy={busy} change={change} /> : current === "teach" ? <TeachSolve start={start} open={go} onFocus={setFocus} /> : <>
 
       <div className="px-filters">
         <label className="px-search"><Search size={14} aria-hidden="true" /><span className="sr-only">Search problems</span>
@@ -269,6 +272,7 @@ function ProblemList({ initial = null }: { initial?: string | null }) {
               className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""} ${pickedDay === d.day ? "is-picked" : ""} ${saved.has(d.day) ? "is-saved" : ""}`}>{d.solved >= 5 ? <Flame size={10} aria-hidden="true" /> : saved.has(d.day) && <Heart size={9} aria-hidden="true" />}</button>)}
           </div>
           {pickedDay && <DayDetail day={pickedDay} onClose={() => setPickedDay(null)} />}
+          {!pace && <button type="button" className="px-topace" onClick={() => setTab("pace")}><Gauge size={14} aria-hidden="true" /> See your pace and patterns</button>}
         </section>
 
         <section className="px-card">
@@ -1187,7 +1191,7 @@ function Workspace({ first, contest = false }: { first: DsaProblem; contest?: bo
               <div className="term__editor">
                 <div className="term__gutter" aria-hidden="true">{Array.from({ length: s.lines }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
                 <div className="term__edit-area">
-                  <pre className="term__code term__code--under" aria-hidden="true"><code>{highlight(s.code, s.language)}{"\n"}</code></pre>
+                  <CodeUnder code={s.code} language={s.language} />
                   <textarea aria-label="Your code" value={s.code} spellCheck={false} autoCapitalize="off" autoCorrect="off"
                     onChange={(e) => s.edit(e.target.value)} onKeyDown={s.onKey} onPaste={s.onPaste} onDrop={s.onDrop}
                     onScroll={(e) => { const box = e.currentTarget; if (box.scrollTop || box.scrollLeft) { box.scrollTop = 0; box.scrollLeft = 0; } }} />
@@ -1339,7 +1343,7 @@ export function PracticePage({ param }: { param: string | null }) {
   const replay = param ? /^replay-(\d{1,9})(?:-(\d{1,9}))?$/.exec(param) : null;
   if (replay) return <ReplayPage problemId={Number(replay[1])} mockId={replay[2] ? Number(replay[2]) : null} />;
   const id = param && /^\d{1,9}$/.test(param) ? Number(param) : null;
-  if (param === "reports" || param === "reports-month") return <ProblemList key={param} initial={param} />;  // from the chat's report card
+  if (param === "reports" || param === "reports-month" || param === "pace") return <ProblemList key={param} initial={param} />;  // from the cards in the chat
   return id ? <OneProblem id={id} /> : <ProblemList />;
 }
 

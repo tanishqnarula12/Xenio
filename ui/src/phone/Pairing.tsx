@@ -2,6 +2,7 @@ import { Check, Laptop } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Agent } from "../agent/Agent";
 import { agentLook } from "../agent/look";
+import { useAppInfo } from "../cloud/app";
 import type { OrbState } from "../api/types";
 import { Glass } from "../components/Glass";
 import { XenioMark } from "../components/XenioMark";
@@ -27,7 +28,8 @@ export function Pairing({ onIn, door = realDoor }: { onIn: () => void; door?: Pi
   const reduced = usePrefersReducedMotion(); // XENIO's own setting is not known before the phone is in
   const enter = useRef(onIn);
   enter.current = onIn;
-  useEffect(() => { void phoneName().then((n) => setName((was) => was || n)); }, []);
+  const own = useAppInfo()?.name;
+  useEffect(() => { if (own) setName((was) => was || own); else void phoneName().then((n) => setName((was) => was || n)); }, [own]);
 
   const ask = async () => {
     feel();

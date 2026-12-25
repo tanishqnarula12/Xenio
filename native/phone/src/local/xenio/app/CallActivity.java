@@ -258,7 +258,7 @@ public final class CallActivity extends Activity {
         orb.level(0);
         says(text);
         keys(key(R.drawable.mic, 0xff2b2f38, "Answer now", v -> talk()));
-        voice.say(text, 9_000, new Voice.Ear() {
+        voice.say(text, 15_000, new Voice.Ear() {
             @Override public void starts() { if (mine != turn) return; state.setText("Speaking"); orb.state(Shape.SPEAKING); follow(mine); }
             @Override public void ends(boolean said) {
                 if (mine != turn || over) return;

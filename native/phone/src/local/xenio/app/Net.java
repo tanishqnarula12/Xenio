@@ -33,39 +33,54 @@ final class Net {
     /** The server answered, and it was a no. */
     static final class Said extends IOException { Said(String why) { super(why); } }
 
-    private static volatile long slowUntil;
+    private static volatile long mute;
 
-    /** May the server be asked for its voice while you two talk? Not again for a minute after it said that it is too slow for that: with your Mac on, it is not. */
-    static boolean live() { return System.currentTimeMillis() > slowUntil; }
+    /** May the server be asked for its voice while you two talk? Not again for a while after it said that it has none. */
+    static boolean live() { return System.currentTimeMillis() > mute; }
 
-    /** XENIO's own voice saying ``text``, into a file. False: the phone's voice has to do it. */
-    static boolean sound(Context c, String text, boolean live, File into) {
+    /** Does this device of yours answer? */
+    static boolean there(String host) {
+        HttpURLConnection line = null;
+        try {
+            line = (HttpURLConnection) new URL("https://" + host + "/favicon.svg").openConnection();
+            line.setConnectTimeout(5000);
+            line.setReadTimeout(5000);
+            line.setInstanceFollowRedirects(false);
+            return line.getResponseCode() == 200;
+        } catch (IOException e) { return false; } finally { if (line != null) line.disconnect(); }
+    }
+
+    static final int GOT = 1, LATER = 0, NEVER = -1;
+
+    /** XENIO's own voice saying ``text``, into a file. LATER: not this time, so ask again. NEVER: it cannot say this, the phone's voice has to. */
+    static int sound(Context c, String text, boolean live, File into) {
         for (int i = 0; i < (live ? 1 : 2); i++) {  // a line that broke is tried once more: a sentence in the middle is worth it
             HttpURLConnection line = null;
             boolean whole = false;
             try {
                 JSONObject body = new JSONObject().put("text", text);
                 if (live) body.put("live", true);
-                line = post(c, "/api/voice", "application/json", body.toString().getBytes(StandardCharsets.UTF_8), live ? 9000 : 45000);
+                line = post(c, "/api/voice", "application/json", body.toString().getBytes(StandardCharsets.UTF_8), live ? 20000 : 45000);
                 int status = line.getResponseCode();
-                if (status != 200) {
-                    if (live && status != 422) slowUntil = System.currentTimeMillis() + 60_000;
-                    return false;
+                if (status == 422 || status == 503) {
+                    if (live && status == 503) mute = System.currentTimeMillis() + 15_000;
+                    return NEVER;
                 }
+                if (status != 200) return LATER;
                 int all = 0;
                 try (InputStream in = line.getInputStream(); FileOutputStream out = new FileOutputStream(into)) {
                     byte[] some = new byte[8192];
                     for (int n; (n = in.read(some)) > 0; all += n) out.write(some, 0, n);
                 }
                 whole = true;
-                return all > 100;
+                return all > 100 ? GOT : LATER;
             } catch (JSONException e) {
-                return false;
+                return NEVER;
             } catch (IOException e) { /* once more */ } finally {
                 if (line != null && !whole) line.disconnect();  // the next piece comes over the same line, without a new greeting
             }
         }
-        return false;
+        return LATER;
     }
 
     interface Step { void is(JSONObject what); }

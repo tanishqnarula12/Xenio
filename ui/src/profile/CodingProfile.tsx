@@ -1,5 +1,5 @@
 import {
-  Award, Brain, Camera, Check, Copy, Download, Flame, Layers, Map as MapIcon, Pencil, RotateCcw, Share2, ShieldCheck, Target, Trophy, Type, X, Zap,
+  Award, Brain, Camera, Check, Copy, Download, Flame, Heart, Layers, Map as MapIcon, Pencil, RotateCcw, Share2, ShieldCheck, Target, Trophy, Type, X, Zap,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -118,6 +118,7 @@ function YearHeat({ year }: { year: DsaProfile["year"] }) {
     return { cells, months, cols };
   }, [year]);
   const total = year.reduce((n, d) => n + d.solved, 0);
+  const saved = year.filter((d) => d.saved).length;
   const [picked, setPicked] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (scroll.current) scroll.current.scrollLeft = scroll.current.scrollWidth; }, []); // too narrow for a year: now first, not a year ago
@@ -130,14 +131,14 @@ function YearHeat({ year }: { year: DsaProfile["year"] }) {
         </div>
         <div className="cp-heat__grid" role="group" aria-label={`${total} problems solved in the past year: pick a day to see what you did`}>
           {cells.map((d, i) => d
-            ? <button type="button" key={d.day} title={`${d.day}: ${d.solved} solved${d.solved >= 5 ? " · on fire" : ""}`} aria-label={`${dayName(d.day)}: ${d.solved} solved`}
+            ? <button type="button" key={d.day} title={`${d.day}: ${d.solved} solved${d.solved >= 5 ? " · on fire" : ""}${d.saved ? " · covered by a lifeline" : ""}`} aria-label={`${dayName(d.day)}: ${d.solved} solved${d.saved ? ", covered by a lifeline" : ""}`}
                 aria-pressed={picked === d.day} onClick={() => setPicked((v) => v === d.day ? null : d.day)}
-                className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""} ${picked === d.day ? "is-picked" : ""}`}
-                style={{ animationDelay: `${Math.min(i, 400) * 2}ms` }}>{d.solved >= 5 && <Flame size={11} aria-hidden="true" />}</button>
+                className={`cp-heat__day lvl-${Math.min(d.solved, 4)} ${d.solved >= 5 ? "is-fire" : ""} ${d.saved ? "is-saved" : ""} ${picked === d.day ? "is-picked" : ""}`}
+                style={{ animationDelay: `${Math.min(i, 400) * 2}ms` }}>{d.solved >= 5 ? <Flame size={11} aria-hidden="true" /> : d.saved && <Heart size={10} aria-hidden="true" />}</button>
             : <span key={`pad-${i}`} className="cp-heat__day is-pad" />)}
         </div>
       </div>
-      <div className="cp-heat__legend meta" aria-hidden="true">Less {[0, 1, 2, 3, 4].map((n) => <span key={n} className={`cp-heat__day lvl-${n}`} />)} More</div>
+      <div className="cp-heat__legend meta" aria-hidden="true">{saved > 0 && <span className="cp-heat__saved"><span className="cp-heat__day is-saved"><Heart size={10} /></span> {saved} day{saved === 1 ? "" : "s"} saved by a lifeline</span>}Less {[0, 1, 2, 3, 4].map((n) => <span key={n} className={`cp-heat__day lvl-${n}`} />)} More</div>
       {picked && <DayDetail day={picked} onClose={() => setPicked(null)} />}
     </div>
   );

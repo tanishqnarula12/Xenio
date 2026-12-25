@@ -181,7 +181,7 @@ public final class Glance extends JobService {
         v.setImageViewBitmap(R.id.hero, picture(c, x == null ? Dots.panel("FREE", 27, 11, Dots.ON) : Dots.panel(clock(c, at(x)), 27, 11, Dots.ON), 16));
         v.setContentDescription(R.id.hero, x == null ? "Free" : day(c, at(x)) + " at " + clock(c, at(x)));
         if (x != null) counts(c, v, at(x)); else { v.setViewVisibility(R.id.count, View.GONE); v.setViewVisibility(R.id.when, View.GONE); }
-        v.setOnClickPendingIntent(R.id.all, open(c, x != null && x.optString("what").equals("reminder") ? "reminders" : "today", 24));
+        v.setOnClickPendingIntent(R.id.all, open(c, x != null && x.optString("what").equals("reminder") ? "reminders" : x != null && x.optString("what").equals("plan") ? "plan" : "today", 24));
     }
 
     private static void letters(Context c, RemoteViews v, JSONObject now, List<JSONObject> coming) {

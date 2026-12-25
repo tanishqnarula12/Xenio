@@ -3,6 +3,7 @@ import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { agentLook } from "../agent/look";
 import { useAgentPhase } from "../agent/phase";
 import { Page } from "../App";
+import { app as native, inApp, meetMac } from "../cloud/app";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Notices } from "../components/Shell";
 import { Loading } from "../components/ui";
@@ -33,6 +34,7 @@ function Trouble() {
   const [since, setSince] = useState(false);
   useEffect(() => { if (!looking) return; const id = window.setTimeout(() => setSince(true), 5000); return () => { window.clearTimeout(id); setSince(false); }; }, [looking]);
   const cloud = looking && since ? cloudAddress() : "";
+  if (looking && since && inApp()) return <button type="button" className="ph-trouble ph-trouble--go" onClick={() => native.home()}>Your Mac is away. Back to XENIO <ArrowRight size={15} aria-hidden="true" /></button>;
   if (cloud) return <a className="ph-trouble ph-trouble--go" href={cloud}>Your Mac is away. Open XENIO Mobile <ArrowRight size={15} aria-hidden="true" /></a>;
   const text = looking ? "Looking for your Mac" : stream === "connecting" || !connection ? "Connecting" : connection !== "connected" ? "XENIO is waking up" : null;
   return text ? <p className="ph-trouble" role="status"><i aria-hidden="true" />{text}</p> : null;
@@ -65,12 +67,17 @@ export function PhoneApp({ first = null }: { first?: PhoneMe | null }) {
   useEffect(() => { app.act = act; }, [app, act]);
   useEffect(() => { if (mail) rememberCloud(mail.cloud?.address ?? ""); }, [mail]);
   useEffect(() => { void door.me().then(setMe, () => undefined); }, []);
+  const root = tab === "home" && !seeing;
+  useEffect(() => { native.root(root); }, [root]); // the phone's way back then leaves this page
+  useEffect(() => meetMac({ go: (page) => { setSeeing(false); location.hash = `#/${page}`; }, back: () => window.dispatchEvent(new Event("online")), named: () => window.dispatchEvent(new Event("xenio:named")),
+    away: () => { app.cancelListening(); app.stopSpeaking(); } }), [app]);
   useEffect(() => { // a notification was tapped while XENIO was open
     const go = (e: MessageEvent) => { const page = (e.data as { page?: unknown } | null)?.page; if (typeof page === "string") location.hash = `#/${page === "inbox" ? "approvals" : page}`; };
     navigator.serviceWorker?.addEventListener("message", go);
     return () => navigator.serviceWorker?.removeEventListener("message", go);
   }, []);
 
+  const menu = <a className="ph-round" href={href("settings")} aria-label={waiting ? `Menu, ${waiting} waiting` : "Menu"} onClick={() => feel(5)}><Menu size={21} aria-hidden="true" />{waiting > 0 && <i aria-hidden="true">{waiting > 9 ? "9+" : waiting}</i>}</a>;
   let body: ReactNode;
   if (tab === "home") body = <PhoneHome ears={ears} phase={phase} look={look} act={act} onAct={() => setAct((a) => !a)} onScreen={() => setSeeing(true)} />;
   else if (tab === "inbox") body = <Inbox />;
@@ -82,10 +89,10 @@ export function PhoneApp({ first = null }: { first?: PhoneMe | null }) {
       <div className="ph-aura" aria-hidden="true" />
       {tab === "home" ? (
         <header className="ph-top">
-          <a className="ph-round" href={href("settings")} aria-label={waiting ? `Menu, ${waiting} waiting` : "Menu"} onClick={() => feel(5)}><Menu size={21} aria-hidden="true" />{waiting > 0 && <i aria-hidden="true">{waiting > 9 ? "9+" : waiting}</i>}</a>
+          {inApp() ? <button type="button" className="ph-round ph-round--bare" aria-label="Back to XENIO" onClick={() => { feel(5); native.home(); }}><ChevronLeft size={25} aria-hidden="true" /></button> : menu}
           <button type="button" className="ph-reflex" aria-pressed={act} onClick={() => { feel(act ? 6 : [6, 40, 12]); setAct((a) => !a); }}
             aria-label={act ? "Reflex is on: XENIO acts on your Mac at once" : "Turn on Reflex: XENIO acts on your Mac at once"}><Zap size={15} aria-hidden="true" /> Reflex</button>
-          <a className="ph-round" href={href("chat")} aria-label="Chat" onClick={() => feel(5)}><MessageSquare size={20} aria-hidden="true" /></a>
+          <span className="ph-top__two"><a className="ph-round" href={href("chat")} aria-label="Chat" onClick={() => feel(5)}><MessageSquare size={20} aria-hidden="true" /></a>{inApp() && menu}</span>
         </header>
       ) : (
         <header className="ph-top">

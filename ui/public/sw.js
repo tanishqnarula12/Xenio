@@ -1,21 +1,12 @@
-// XENIO on your phone: shows XENIO's notifications (sealed on the Mac, opened only here) and a page that says so when the Mac
-// is out of reach. It keeps no copy of anything XENIO shows, only its own X: while the Mac is off the phone could not fetch that, and Android puts a bell there.
-const AWAY = "/away.html", ICON = "/icon-192.png", BADGE = "/badge.png", KEPT = [AWAY, "/away.js", ICON, BADGE], CACHE = "xenio-away-4";
-const PATIENCE = 8000; // a Mac that sleeps does not refuse you, it says nothing: the browser alone would wait for minutes
+// XENIO's notifications in a browser, for a phone without XENIO Mobile: sealed on the Mac, opened only here. It keeps no copy of anything XENIO shows, only its own X:
+// while the Mac is off the phone could not fetch that, and Android puts a bell there. (Until 2026-12-25 this also made the page an app of its own. XENIO Mobile is the app now.)
+const ICON = "/icon-192.png", BADGE = "/badge.png", KEPT = [ICON, BADGE], CACHE = "xenio-notes-1";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(KEPT.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
-});
-self.addEventListener("fetch", (e) => {
-  if (new URL(e.request.url).pathname === "/away.js") return e.respondWith(fetch(e.request).catch(() => caches.match("/away.js")));
-  if (e.request.mode !== "navigate") return;
-  e.respondWith((async () => {
-    const page = fetch(e.request), late = new Promise((r) => { setTimeout(r, PATIENCE); });
-    return (await Promise.race([page.catch(() => null), late])) || (await caches.match(AWAY)) || page;
-  })());
 });
 
 const PAGES = { inbox: "approvals", chat: "chat", today: "today", home: "home", mail: "mail", reminders: "schedules", practice: "practice" };

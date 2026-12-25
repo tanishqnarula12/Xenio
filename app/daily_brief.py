@@ -191,6 +191,8 @@ def meeting_soon(sections: dict, now: datetime) -> dict | None:
 def headline(sections: dict, now: datetime) -> list[str]:
     """A few short lines, each a fact from a source."""
     out = []
+    if (plan := sections.get("plan") or {}).get("line"):  # what you planned the evening before (app/cloud/dayplan.py)
+        out.append(plan["line"])
     cal = sections.get("schedule") or {}
     if cal.get("available"):
         left = upcoming(_events(sections), now)

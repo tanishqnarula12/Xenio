@@ -188,13 +188,13 @@ export function drawCard(ctx: CanvasRenderingContext2D, p: DsaProfile, name: str
   const hx = 56, hy = 440;
   ctx.fillStyle = "#8b909a";
   ctx.font = `500 15px ${FONT}`;
-  ctx.fillText("Last 6 months", hx, hy - 12);
+  ctx.fillText(days.some((d) => d.saved && !d.solved) ? "Last 6 months · pink: a lifeline" : "Last 6 months", hx, hy - 12);
   days.forEach((d, i) => {
     const slot = i + firstDow;
     const col = Math.floor(slot / 7), row = slot % 7;
     if (col >= weeks + 1) return;
     round(ctx, hx + col * step, hy + row * step, cell, cell, 3);
-    ctx.fillStyle = d.solved >= 4 ? "#a9c8ff" : d.solved === 3 ? "rgba(169,200,255,0.75)" : d.solved === 2 ? "rgba(169,200,255,0.5)"
+    ctx.fillStyle = d.saved && !d.solved ? "rgba(255,93,115,0.55)" : d.solved >= 4 ? "#a9c8ff" : d.solved === 3 ? "rgba(169,200,255,0.75)" : d.solved === 2 ? "rgba(169,200,255,0.5)"
       : d.solved === 1 ? "rgba(169,200,255,0.28)" : "rgba(255,255,255,0.06)";
     ctx.fill();
   });

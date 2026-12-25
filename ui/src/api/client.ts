@@ -4,7 +4,7 @@
 import type { MailOp, MailState } from "../mail/types";
 import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
-  Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaDay, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
+  Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaDay, DsaPace, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
   RunSummary, ScheduledJob, SkillInfo, Snapshot, ToolCall, ToolInfo, UiSettings, UserLocation, BackupOp, BackupStatus, WorkspaceProject, XenioEvent,
 } from "./types";
 
@@ -73,6 +73,7 @@ export interface XenioApi {
   dsaProblems(signal?: AbortSignal): Promise<{ problems: DsaListItem[] }>;
   dsaReport(period: "week" | "month", signal?: AbortSignal): Promise<DsaReport>;
   dsaDay(day: string, signal?: AbortSignal): Promise<DsaDay>;
+  dsaPace(signal?: AbortSignal): Promise<DsaPace>;
   changeLearning(change: Record<string, unknown>): Promise<LearningResult>;
   cancel(): Promise<{ cancelled: boolean }>;
   phantomAnswer(id: string, go: boolean): Promise<{ ok: boolean; go: boolean }>;
@@ -162,6 +163,8 @@ export interface XenioApi {
   cloud(op: "begin" | "update" | "leave", extra?: { line?: string; anyway?: boolean }): Promise<MailState>;
   cloudScript(): Promise<{ script: string }>;
   brief(fresh?: boolean, signal?: AbortSignal): Promise<import("./types").DailyBriefData>;
+  /** your day, which your own server keeps; `on: false` without one */
+  plan(op?: string, extra?: Record<string, unknown>): Promise<import("../plan/types").PlanHere>;
   briefOp(op: import("./types").BriefOp, extra?: Partial<import("./types").BriefSettings>): Promise<import("./types").DailyBriefData | { ok: boolean }>;
   notifications(signal?: AbortSignal): Promise<import("./types").NotificationCentre>;
   notificationsOp(op: "read" | "clear", ids?: number[]): Promise<import("./types").NotificationCentre>;
@@ -261,6 +264,7 @@ export class HttpApi implements XenioApi {
   dsa(signal?: AbortSignal) { return this.request<DsaStatus>("GET", "/learning/dsa", { signal }); }
   dsaProblem(id: number, signal?: AbortSignal) { return this.request<DsaProblem>("GET", `/learning/dsa/${id}`, { signal }); }
   dsaReport(period: "week" | "month", signal?: AbortSignal) { return this.request<DsaReport>("GET", `/learning/dsa/report/${period}`, { signal }); }
+  dsaPace(signal?: AbortSignal) { return this.request<DsaPace>("GET", "/learning/dsa/pace", { signal }); }
   dsaDay(day: string, signal?: AbortSignal) { return this.request<DsaDay>("GET", `/learning/dsa/day/${encodeURIComponent(day)}`, { signal }); }
   dsaProblems(signal?: AbortSignal) { return this.request<{ problems: DsaListItem[] }>("GET", "/learning/dsa/problems", { signal }); }
   dsaProfile(signal?: AbortSignal) { return this.request<DsaProfile>("GET", "/learning/dsa/profile", { signal }); }
@@ -444,6 +448,9 @@ export class HttpApi implements XenioApi {
   brief(fresh = false, signal?: AbortSignal) {
     return this.request<import("./types").DailyBriefData>("GET", `/brief${fresh ? "?fresh=1" : ""}`, { signal, timeout: 30_000 });
   }
+  plan(op = "", extra: Record<string, unknown> = {}) {
+    return op ? this.request<import("../plan/types").PlanHere>("POST", "/plan", { body: { ...extra, op }, timeout: 45_000 }) : this.request<import("../plan/types").PlanHere>("GET", "/plan", { timeout: 15_000 });
+  }
   notifications(signal?: AbortSignal) {
     return this.request<import("./types").NotificationCentre>("GET", "/notifications", { signal });
   }
@@ -473,7 +480,7 @@ export class HttpApi implements XenioApi {
 }
 
 /** Server-Sent Events over fetch (so the token stays in a header, never in a URL), with replay and backoff. */
-const STREAM_SILENT_MS = 40_000;
+const STREAM_SILENT_MS = 40_000, STREAM_LATE_MS = 17_000; // it says something every 15 s
 
 export class EventStream {
   private controller: AbortController | null = null;
@@ -481,6 +488,8 @@ export class EventStream {
   private lastSeq = 0;
   private readonly seen = new Set<string>();
   private attempt = 0;
+  private heard = Date.now();
+  private now = false; // the next try comes without a pause
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly url: string, private readonly token: string | null,
@@ -488,11 +497,20 @@ export class EventStream {
 
   start(since: number): void {
     this.lastSeq = since;
+    if (typeof window !== "undefined") { document.addEventListener("visibilitychange", this.awake); window.addEventListener("online", this.awake); }
     void this.connect();
   }
 
+  /** The page is in front of you again, or the internet is back: a line that broke or fell silent meanwhile is picked up now, not at its next turn. */
+  readonly awake = (): void => {
+    if (this.stopped || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; this.attempt = Math.min(this.attempt, 1); void this.connect(); }
+    else if (Date.now() - this.heard > STREAM_LATE_MS) { this.now = true; this.controller?.abort(); }
+  };
+
   stop(): void {
     this.stopped = true;
+    if (typeof window !== "undefined") { document.removeEventListener("visibilitychange", this.awake); window.removeEventListener("online", this.awake); }
     this.controller?.abort();
     if (this.timer) clearTimeout(this.timer);
     this.onStatus("closed");
@@ -515,6 +533,7 @@ export class EventStream {
     if (this.stopped) return;
     this.onStatus(this.attempt === 0 ? "connecting" : "retrying");
     this.controller = new AbortController();
+    this.heard = Date.now();
     let stall: ReturnType<typeof setInterval> | undefined;
     try {
       const response = await fetch(`${this.url}?since=${this.lastSeq}`, {
@@ -532,12 +551,12 @@ export class EventStream {
       let buffer = "";
       // the server says something at least every 15 s. A connection that went silent (after the Mac slept, say) would leave the orb on its last
       // state for good and never reports an error by itself: it is dropped and picked up again, replaying what was missed
-      let heard = Date.now();
-      stall = setInterval(() => { if (Date.now() - heard > STREAM_SILENT_MS) this.controller?.abort(); }, 5_000);
+      this.heard = Date.now();
+      stall = setInterval(() => { if (Date.now() - this.heard > STREAM_SILENT_MS) this.controller?.abort(); }, 5_000);
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        heard = Date.now();
+        this.heard = Date.now();
         buffer += value;
         let cut: number;
         while ((cut = buffer.indexOf("\n\n")) >= 0) {
@@ -558,8 +577,9 @@ export class EventStream {
       if (this.stopped) return;
       this.attempt += 1;
       this.onStatus("retrying");
-      const wait = Math.min(10_000, 500 * 2 ** Math.min(this.attempt, 5));
-      this.timer = setTimeout(() => void this.connect(), wait);
+      const wait = this.now ? 0 : Math.min(10_000, 500 * 2 ** Math.min(this.attempt, 5));
+      this.now = false;
+      this.timer = setTimeout(() => { this.timer = null; void this.connect(); }, wait);
     } finally {
       clearInterval(stall);
     }

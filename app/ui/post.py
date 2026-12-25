@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.integrations.base import IntegrationError, clip
@@ -25,6 +25,24 @@ FROM_A_PHONE = ("send", "change", "rewrite", "stop", "drop", "write", "look", "s
                 "campaign", *(f"campaign_{op}" for op in ("new", "change", "add", "again", "try", "start", "pause", "end", "delete", "sheet")))
 
 
+def week_of(pace: dict) -> dict:
+    """The Pace page (app/teacher/pace.py) in what the server says of it: {"best": the part of the day in which your answers pass, "week": {...}}."""
+    if not pace.get("started"):
+        return {}
+    parts = {"Morning": "morning", "Afternoon": "afternoon", "Evening": "evening", "Night": "evening"}
+    sent: dict[str, list[int]] = {}
+    for h in pace.get("hours") or []:
+        if part := parts.get(str(h["name"]).split()[0].capitalize()):
+            row = sent.setdefault(part, [0, 0])
+            row[0], row[1] = row[0] + h["sent"], row[1] + h["passed"]
+    enough = {k: (passed / n, n) for k, (n, passed) in sent.items() if n >= 8}
+    weeks = pace.get("weeks") or []
+    now, before = weeks[-1] if weeks else None, weeks[-2] if len(weeks) > 1 else None
+    pattern = next((p["title"] for p in pace.get("patterns") or [] if not p.get("good")), "")
+    return {**({"best": max(enough, key=lambda k: enough[k])} if len(enough) > 1 else {}),
+            **({"week": {"solved": now["solved"], "days": now["days"], "before": before["solved"] if before else None, "score": pace.get("score"), "change": pace.get("change"), "pattern": pattern}} if now else {})}
+
+
 class Post:
     def __init__(self, ctl):
         from app.cloud.setup import Setup
@@ -36,6 +54,7 @@ class Post:
         self.ctl, self.folder = ctl, ctl.settings.data_dir
         self.google = GoogleAuth(self.folder)
         self.allowing = False
+        self._week: tuple[float, dict] = (0.0, {})
         self.office = Office(self.folder, GmailBackend(GoogleClient(self.google)), client, tell=self.tell, changed=self.changed, line=lambda host: Line(host, self._dial),
                              said=self.said, rang=self.rang, adopt=self.adopt, calendar=lambda: self.ctl.calendar, read_pdf=read_pdf, settle=self.settle, spoken=self.spoken, chats=lambda: self.ctl.history)
         if ctl.remote is not None:
@@ -115,6 +134,7 @@ class Post:
         part("tasks", lambda: [t.title for t in self.ctl._tasks().list(status="open", limit=5)])
         part("todo", lambda: [{"id": str(t.id), "title": self.ctl.redact(t.title), "due": t.due or ""} for t in self.ctl._tasks().list(status="open", limit=40)])
         part("finished", lambda: [self.ctl.redact(t) for t in self.ctl._tasks().done_on(datetime.now().date())])
+        part("finished_week", lambda: sum(len(self.ctl._tasks().done_on(datetime.now().date() - timedelta(days=i))) for i in range(7)))
         part("finished_day", lambda: datetime.now().date().isoformat())
         part("about", lambda: self.ctl.redact("\n".join(self.ctl._memory_files().entries("user")))[:1500])
         part("place", _place)
@@ -140,7 +160,18 @@ class Post:
         if not coach.settings().get("started"):
             return {}
         s = coach.streak()
-        return {"streak": s["current"], "done": s["done_today"], "goal": s["goal"], "today": s["today"], "day": datetime.now().date().isoformat()}
+        return {"streak": s["current"], "done": s["done_today"], "goal": s["goal"], "today": s["today"], "day": datetime.now().date().isoformat(), **self._dsa_week(coach)}
+
+    def _dsa_week(self, coach) -> dict:
+        """For the plan (when your head is best) and the call on Sundays. Worked out again after a quarter of an hour."""
+        at, kept = self._week
+        if time.time() - at > 900:
+            try:
+                kept = week_of(coach.pace())
+            except Exception:  # noqa: BLE001 - the streak matters more
+                log.debug("No pace for the server", exc_info=True)
+            self._week = time.time(), kept
+        return kept
 
     def rang(self, ids: list[str]) -> None:
         """The server rang these while the Mac was away: not again here."""

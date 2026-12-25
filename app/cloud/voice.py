@@ -3,7 +3,8 @@
 Two halves. ``python -m app.cloud.voice <model folder>`` is a process of its own (server/voice.sh sets it up): it only listens on 127.0.0.1, knows nothing of your
 mail, takes one piece of text and gives back its sound. The model needs half a gigabyte, so it goes away when nothing was said for a while. ``Voice`` is what XENIO
 Cloud uses: it keeps the last sounds, so a note is spoken the moment it arrives. A small server makes the voice at half the speed that it is spoken (0.53, 2026-12-23), so
-while your Mac is on, the Mac makes it (app/cloud/lend.py). When any of it is missing or slow, the phone reads with its own voice."""
+while your Mac is on, the Mac makes it (app/cloud/lend.py). While it is off, Nabh is asked too, which has the same speakers: whoever is first wins, and both sound the same.
+The phone's own voice is only for when there is none of them: XENIO changed its voice in the middle of an answer before (2026-12-25)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import io
 import json
 import logging
 import os
+import queue
 import secrets
 import subprocess
 import sys
@@ -23,6 +25,8 @@ import time
 import urllib.error
 import urllib.request
 import wave
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -31,12 +35,15 @@ from app.voice import kokoro
 log = logging.getLogger("xenio.cloud")
 
 PORT = 8771
-VOICE = "af_heart"
+VOICE, HINDI = "af_heart", "hf_alpha"  # the same two as on your Mac
 LONGEST = 700  # characters in one piece
-KEEP = 80  # sounds
+KEEP = 400  # sounds, some 15 kB each: what XENIO often says is there at once
 IDLE = 240.0  # seconds after which the model leaves the memory
 LIVE = 1.0  # as fast as it is spoken: then a talk, which is made sentence by sentence, never runs dry
 MAC, MAC_WAIT = 1.6, 25.0  # how fast a Mac is at least, and how long it waits for something to say before it asks again
+HEAD = 2.5  # seconds that Nabh has before this server begins too
+RESTS = 600.0  # seconds without Nabh after it said no: no key, no money, the month's limit
+GAP = 0.5  # the longest pause between two sentences
 LOUD = 0.25  # how strong the voice is while it speaks (1 is the most there is). The model gives 0.07: hard to hear from a phone on the table
 
 
@@ -94,6 +101,34 @@ def sound(samples, rate: int) -> tuple[bytes, str]:
         return out.getvalue(), "audio/wav"
 
 
+def unpacked(data: bytes):
+    """What Nabh sent (Ogg Opus) as samples and their rate."""
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as folder:
+        opus, wav = Path(folder) / "a.opus", Path(folder) / "a.wav"
+        opus.write_bytes(data)
+        subprocess.run(["opusdec", "--quiet", "--rate", "24000", "--force-wav", str(opus), str(wav)], capture_output=True, timeout=30, check=True)
+        with wave.open(str(wav), "rb") as f:
+            rate, channels = f.getframerate(), f.getnchannels()
+            return np.frombuffer(f.readframes(f.getnframes()), dtype="<i2")[::channels].astype(np.float32) / 32768, rate
+
+
+def closer(samples, rate: int):
+    """Without silence at its ends, and with the pauses that XENIO makes itself: Nabh's are twice as long."""
+    import numpy as np
+
+    x, step = np.asarray(samples, dtype=np.float32), max(1, rate // 100)
+    parts = np.abs(x[:len(x) // step * step].reshape(-1, step)).max(axis=1) if len(x) >= step else np.zeros(0)
+    speaks = np.nonzero(parts > max(0.004, float(parts.max(initial=0)) * 0.02))[0]
+    if not len(speaks):
+        return x
+    keep, most = [], round(GAP * 100)
+    for a, b in zip(speaks, [*speaks[1:], None]):
+        keep.append((a, b if b is not None and b - a <= most else a + (most if b is not None else 12)))
+    return np.concatenate([x[a * step:b * step] for a, b in keep])
+
+
 def kind_of(data: bytes) -> str:
     return "audio/ogg" if data[:4] == b"OggS" else "audio/mp4" if data[4:8] == b"ftyp" else "audio/wav" if data[:4] == b"RIFF" else ""
 
@@ -127,6 +162,12 @@ class Speaker:
             self.speed = round(long / took if not self.speed else 0.7 * self.speed + 0.3 * long / took, 2)
         return sound(made.samples, made.sample_rate)
 
+    def finish(self, data: bytes) -> tuple[bytes, str]:
+        """A sound that Nabh made, as loud, as close together and as small as the ones made here."""
+        self.used = self.clock()
+        samples, rate = unpacked(data)
+        return sound(closer(samples, rate), rate)
+
     def idle(self) -> bool:
         return self._engine is not None and self.clock() - self.used > IDLE and not self._lock.locked()
 
@@ -150,10 +191,12 @@ def serve(speaker: Speaker, port: int = PORT) -> ThreadingHTTPServer:
 
         def do_POST(self) -> None:
             try:
-                asked = json.loads(self.rfile.read(min(20_000, int(self.headers.get("Content-Length") or 0))))
+                asked = json.loads(self.rfile.read(min(3_000_000, int(self.headers.get("Content-Length") or 0))))
                 if asked.get("wake"):
                     speaker.wake()
                     return self._answer(200, b"{}")
+                if asked.get("finish"):
+                    return self._answer(200, *speaker.finish(base64.b64decode(asked["finish"])))
                 self._answer(200, *speaker.say(str(asked["text"])[:LONGEST], str(asked.get("voice") or VOICE)))
             except (BrokenPipeError, ConnectionResetError):
                 pass
@@ -170,8 +213,12 @@ def serve(speaker: Speaker, port: int = PORT) -> ThreadingHTTPServer:
 # ---- what XENIO Cloud does with it ----
 
 class Voice:
-    def __init__(self, folder: Path, name=lambda: VOICE, *, url: str = f"http://127.0.0.1:{PORT}", clock=time.monotonic):
+    def __init__(self, folder: Path, name=lambda: VOICE, *, url: str = f"http://127.0.0.1:{PORT}", clock=time.monotonic,
+                 hosted: Callable[[str, str, float], bytes | None] | None = None, may: Callable[[], bool] = lambda: True):
+        """``hosted(text, voice, seconds)``: the sound from Nabh, None when it did not come this time. It raises PermissionError when it is no use to ask again soon.
+        ``may()``: there is a key for it."""
         self.folder, self.name, self.url, self.clock = Path(folder) / "voice", name, url, clock
+        self._hosted, self._may, self._rests = hosted, may, -1e9
         self._lock = threading.Lock()
         self._making: dict[str, threading.Event] = {}
         self._asked, self._speed = -1e9, None  # None: there is none
@@ -195,17 +242,21 @@ class Voice:
         return self._waits > 0 or self.clock() - self._mac_seen < 12
 
     @property
+    def nabh(self) -> bool:
+        return self._hosted is not None and self.clock() > self._rests and self._may()
+
+    @property
     def on(self) -> bool:
-        return self.mac or self._look() is not None
+        return self.mac or self.nabh or self._look() is not None
 
     @property
     def live(self) -> bool:
         """Fast enough for a talk."""
-        return self.mac or (self._look() or 0) >= LIVE
+        return self.mac or self.nabh or (self._look() or 0) >= LIVE
 
     def state(self) -> dict:
         speed = self._look()
-        return {"on": speed is not None, "speed": speed or 0, "live": (speed or 0) >= LIVE, "helps": True}  # helps: your Mac may make sounds for it
+        return {"on": speed is not None, "speed": speed or 0, "live": self.nabh or (speed or 0) >= LIVE, "helps": True}  # helps: your Mac may make sounds for it
 
     def wake(self) -> None:
         """You begin to talk: without your Mac, the model here has to be in the memory soon."""
@@ -260,11 +311,15 @@ class Voice:
         return job["sound"] if kind_of(job["sound"]) else None
 
     def get(self, text: str, wait: float = 40.0) -> tuple[bytes, str] | None:
-        """The sound of ``text`` and what kind it is. None when the phone should read it with its own voice: another script than Latin, or nothing here that speaks."""
+        """The sound of ``text`` and what kind it is. None when the phone should read it with its own voice: letters that XENIO has no voice for, or nothing here that speaks."""
         text = " ".join(str(text or "").split())
-        if not text or len(text) > LONGEST or not kokoro.can_speak(text) or not kokoro.cleaned(text):
+        if not text or len(text) > LONGEST or not kokoro.cleaned(text):
             return None
         name = self.name()
+        if not kokoro.can_speak(text):
+            if not self.nabh or not hindi(text):
+                return None
+            name = HINDI  # only Nabh can say it, as for your Mac
         file = self.folder / hashlib.sha256(f"2\n{name}\n{text}".encode()).hexdigest()[:40]
         with self._lock:
             making = self._making.get(file.name)
@@ -291,7 +346,7 @@ class Voice:
 
     def _make(self, file: Path, text: str, name: str, wait: float) -> tuple[bytes, str] | None:
         until = self.clock() + wait
-        data = self._by_mac(text, name, wait) or self._by_server(text, name, until - self.clock())
+        data = (self._by_mac(text, name, wait) if name != HINDI else None) or self._first(text, name, until - self.clock())
         if data is None:
             return None
         try:
@@ -304,6 +359,50 @@ class Voice:
         except OSError:
             log.info("A sound could not be kept")
         return data, kind_of(data) or "audio/wav"
+
+    def _first(self, text: str, name: str, wait: float) -> bytes | None:
+        """From Nabh or from this server, whichever has it first: Nabh is mostly quicker, and sometimes takes a minute."""
+        mine = name != HINDI and self._look() is not None
+        if not self.nabh:
+            return self._by_server(text, name, wait) if mine else None
+        came: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        until, asked = self.clock() + wait, 1
+        threading.Thread(target=lambda: came.put(self._by_nabh(text, name, wait)), name="xenio-voice", daemon=True).start()
+        try:
+            made = came.get(timeout=min(HEAD, wait) if mine else wait)
+        except queue.Empty:
+            made = None
+        else:
+            asked -= 1
+        if made or not mine:
+            return made
+        threading.Thread(target=lambda: came.put(self._by_server(text, name, max(1.0, until - self.clock()))), name="xenio-voice", daemon=True).start()
+        asked += 1
+        while asked and not made:
+            try:
+                made, asked = came.get(timeout=max(0.05, until - self.clock())), asked - 1
+            except queue.Empty:
+                break
+        return made
+
+    def _by_nabh(self, text: str, name: str, wait: float) -> bytes | None:
+        try:
+            made = self._hosted(kokoro.cleaned(text), name, max(2.0, wait)) if self._hosted else None
+        except PermissionError as exc:
+            log.info("No voice from Nabh for a while: %s", exc)
+            self._rests = self.clock() + RESTS
+            return None
+        except Exception as exc:  # noqa: BLE001 - this server makes it then
+            log.info("The voice from Nabh: %s", type(exc).__name__)
+            return None
+        if not made:
+            return None
+        ask = urllib.request.Request(self.url + "/", json.dumps({"finish": base64.b64encode(made).decode()}).encode(), {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(ask, timeout=15) as r:
+                return r.read()
+        except (OSError, urllib.error.URLError):
+            return made  # quieter than it should be, but XENIO's voice
 
     def _by_server(self, text: str, name: str, wait: float) -> bytes | None:
         if self._look() is None:
@@ -319,20 +418,25 @@ class Voice:
     def ahead(self, parts: list[str], wait: float) -> None:
         """Makes these sounds now, before the phone asks for them. Comes back as soon as so much is there that the rest is made while the phone speaks, or after ``wait`` seconds."""
         enough, long = threading.Event(), [len(p) for p in parts]
-        fast = 0.9 * (MAC if self.mac else self._speed or 0.4)
+        many = not self.mac and self.nabh  # Nabh makes two at a time
+        fast = 0.9 * (MAC if self.mac else 1.3 if many else self._speed or 0.4)
         # so many first: then each later one is made before the ones ahead of it have been read
         need = next((n for n in range(1, len(parts)) if all(sum(long[n:k]) <= fast * sum(long[:k - 1]) for k in range(n + 1, len(parts) + 1))), len(parts))
 
         def make() -> None:
-            for n, part in enumerate(parts, 1):
-                self.get(part, 90)
-                if n >= need:
-                    enough.set()
+            with ThreadPoolExecutor(2 if many else 1, "xenio-ahead") as pool:
+                for n, _ in enumerate(pool.map(lambda part: self.get(part, 90), parts), 1):
+                    if n >= need:
+                        enough.set()
             enough.set()
 
         threading.Thread(target=make, name="xenio-voice", daemon=True).start()
         if wait > 0:
             enough.wait(wait)
+
+
+def hindi(text: str) -> bool:
+    return sum("\u0900" <= c <= "\u097f" for c in text) > len(text) / 4
 
 
 def main() -> int:

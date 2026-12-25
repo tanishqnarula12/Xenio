@@ -50,6 +50,23 @@ final class Words {
         return all.size() < 2 ? String.join("", all) : String.join(", ", all.subList(0, all.size() - 1)) + " and " + all.get(all.size() - 1);
     }
 
+    // ---- for its own voice on the phone: the same as app/voice/kokoro.py ----
+
+    /** Signs in words, and no little pictures. */
+    static String said(String text) {
+        String s = text.replace("\u20b9", " rupees ").replace("\u00a3", " pounds ").replace("\u00a5", " yen ").replace("\u00b0", " degrees ").replace("\u00d7", " times ").replaceAll("[\u2192\u2190\u2022\u00b7]", ", ").replace("\u2026", "...");
+        StringBuilder out = new StringBuilder();
+        s.codePoints().forEach(c -> { if (latin(c) || Character.isLetterOrDigit(c) || marks(c)) out.appendCodePoint(c); else if (Character.isSpaceChar(c)) out.append(' '); });
+        return out.toString().replaceAll("[ \t]{2,}", " ").replaceAll("\\s+([,.!?])", "$1").trim();
+    }
+
+    private static boolean marks(int c) { int t = Character.getType(c); return t == Character.NON_SPACING_MARK || t == Character.COMBINING_SPACING_MARK || t == Character.ENCLOSING_MARK || t == Character.LETTER_NUMBER || t == Character.OTHER_NUMBER; }
+
+    private static boolean latin(int c) { return c < 0x80 || c >= 0xa0 && c <= 0x24f || c >= 0x2010 && c <= 0x203a || c == 0x20ac; }
+
+    /** It only speaks English: Hindi in its own letters needs Android's voice. */
+    static boolean english(String text) { String s = said(text); return !s.isEmpty() && s.codePoints().allMatch(Words::latin); }
+
     static boolean hindi(String text) {
         int n = 0;
         for (int i = 0; i < text.length(); i++) if (text.charAt(i) >= 0x0900 && text.charAt(i) <= 0x097f) n++;
@@ -125,6 +142,13 @@ final class Words {
 
     /** Between eleven at night and seven in the morning. */
     static boolean night(int hour) { return hour >= 23 || hour < 7; }
+
+    /** The name of your Mac out of its address, when it is a device of the same private network as your server; else "". */
+    static String mac(String url, String host) {
+        Matcher m = Pattern.compile("https://([a-z0-9-]{1,63})(\\.[a-z0-9-]{1,63}\\.ts\\.net)/?").matcher(url == null ? "" : url);
+        int dot = host.indexOf('.');
+        return dot > 0 && m.matches() && m.group(2).equals(host.substring(dot)) && !(m.group(1) + m.group(2)).equals(host) ? m.group(1) + m.group(2) : "";
+    }
 
     /** Is this an address of your own private network, and the very server this app was made for? */
     static boolean home(String url, String host) { return url != null && !host.isEmpty() && (url.equals("https://" + host) || url.startsWith("https://" + host + "/")); }

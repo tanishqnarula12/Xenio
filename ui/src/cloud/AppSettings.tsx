@@ -1,13 +1,13 @@
 // The app's own settings: how XENIO tells you things on this phone, and what Android still has to allow.
-import { AudioLines, BatteryCharging, BellRing, Building2, Flame, Ear, Headphones, Layers, LayoutDashboard, LockOpen, Maximize, Mic, Moon, PhoneCall, PhoneIncoming, Smartphone, Sunset, Timer, Volume1, Volume2, type LucideIcon } from "lucide-react";
+import { AudioLines, BatteryCharging, BellRing, Building2, Flame, Ear, Headphones, Layers, LayoutDashboard, LockOpen, Maximize, Mic, Moon, PhoneCall, PhoneIncoming, Smartphone, Sunset, Timer, Volume1, Volume2, Speech, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { feel } from "../phone/door";
-import { app, useAppInfo, type AppInfo, type Every } from "./app";
+import { app, useAppInfo, type AppInfo, type Every, type Mouth } from "./app";
 import { ask } from "./link";
 import { OtherApps } from "./Messages";
 
-interface Evening { on: boolean; at: string }
-interface Phones { apps: { id: string; name: string }[]; others: number; alone: boolean }
+interface Evening { on: boolean; at: string; plan?: boolean; week?: boolean; nudge?: boolean }
+const EVENING: ["plan" | "week" | "nudge", string, string][] = [["plan", "Plan tomorrow with me", "In that call. Three evenings without an answer, and I stop asking"], ["week", "Your week on Sundays", "Two minutes about the week, instead of the day"], ["nudge", "A silent note when it is time", "Only for what you gave a time, a few a day"]];
 
 function Switch({ name, icon: Icon, label, what, info, off = false }: { name: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked"; icon: LucideIcon; label: string; what: string; info: AppInfo; off?: boolean }) {
   return (
@@ -32,6 +32,25 @@ function Everywhere({ info }: { info: AppInfo }) {
   );
 }
 
+const mb = (bytes: number) => Math.round(bytes / 1e6);
+/** The same voice as on your Mac, kept on the phone: for when your server cannot be reached. */
+function OwnVoice({ mouth }: { mouth: Mouth }) {
+  const { is } = mouth, busy = is === "get" || is === "unpack" || is === "try", got = mouth.got ?? 0;
+  useEffect(() => { if (!busy) return; const id = window.setInterval(() => app.hears(), 1000); return () => window.clearInterval(id); }, [busy]);
+  if (!mouth.can) return null;
+  const how = is === "get" ? (mouth.waits ? "Waits for the internet. It goes on by itself, also when you close the app" : `${mb(got)} of ${mb(mouth.size)} MB. You can close the app meanwhile`)
+    : is === "unpack" ? "It is here. Unpacking it, about half a minute" : is === "try" ? "Trying how fast this phone speaks with it"
+    : is === "on" ? (mouth.talks ? "On this phone. I use it whenever your server cannot be reached" : "On this phone, for short notes. In a talk without your server you hear Android's voice: this phone is not quick enough there")
+    : is === "slow" ? "This phone is too slow for it, so I took it off again. Without your server you hear Android's voice"
+    : is === "no" ? mouth.why : `So I sound the same without your server. A download of ${mb(mouth.size)} MB, once. Wi-Fi is best`;
+  return (
+    <li className="ca-mouth"><Speech size={18} aria-hidden="true" /><span><strong>My voice on this phone</strong><span className={is === "no" ? "meta error-text" : "meta"} role="status">{how}</span>
+      {is === "get" && <progress value={got} max={mouth.size} aria-label="Download of the voice" />}</span>
+      {(is === "" || is === "no") && <button type="button" className="ph-pill" aria-label={is ? "Try the voice again" : "Get the voice"} onClick={() => { feel(); app.mouth(true); }}>{is ? "Try again" : "Get it"}</button>}
+      {(is === "on" || is === "get") && <button type="button" className="ph-pill" aria-label={is === "on" ? "Remove the voice" : "Stop the download"} onClick={() => { feel(); app.mouth(false); }}>{is === "on" ? "Remove" : "Stop"}</button>}</li>
+  );
+}
+
 /** Once a day XENIO calls about the day (app/cloud/evening.py). */
 function EveningCall({ off }: { off: boolean }) {
   const [now, setNow] = useState<Evening | null>(null);
@@ -48,6 +67,9 @@ function EveningCall({ off }: { off: boolean }) {
     <li className={`ca-evening ${off ? "is-off" : ""}`}><label className="ca-row"><Sunset size={18} aria-hidden="true" /><span><strong>Evening call</strong><span className="meta">What got done, what is first tomorrow, what still needs you. I can wake you, too</span></span>
       <input type="checkbox" role="switch" checked={now.on} disabled={off} onChange={(e) => { feel(5); void change({ on: e.target.checked }); }} /></label>
       {now.on && !off && <label className="ca-when"><span>Comes at</span><input type="time" min="17:00" max="23:30" value={now.at} onChange={(e) => { if (e.target.value) void change({ at: e.target.value }); }} /></label>}
+      {!off && EVENING.map(([key, label, what]) => now[key] !== undefined && (key === "week" || key === "nudge" || now.on) && (
+        <label key={key} className="ca-row ca-row--in"><span><strong>{label}</strong><span className="meta">{what}</span></span>
+          <input type="checkbox" role="switch" checked={now[key]} onChange={(e) => { feel(5); void change({ [key]: e.target.checked }); }} /></label>))}
       {error && <p className="error-text" role="alert">{error}</p>}</li>
   );
 }
@@ -59,13 +81,9 @@ const WIDGETS: [string, LucideIcon, string, string][] = [
 
 export function AppSettings() {
   const info = useAppInfo();
-  const [phones, setPhones] = useState<Phones | null>(null);
   const [trying, setTrying] = useState<"call" | "note" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => { ask<Phones>("/api/phone").then(setPhones, () => undefined); }, [info?.joined]);
   useEffect(() => { if (!trying) return; const id = window.setTimeout(() => setTrying(null), 6500); return () => window.clearTimeout(id); }, [trying]);
   if (!info) return null;
-  const alone = async (yes: boolean) => { setError(null); try { setPhones(await ask<Phones>("/api/phone", { id: info.id, alone: yes })); } catch (e) { setError((e as Error).message); } };
   const test = (what: "call" | "note") => { feel(); setTrying(what); app.test(what); };
   const every = info.wake === true && info.every !== undefined && info.every !== "off", hidden = info.over === false && (every || info.ring === "hidden"), deaf = info.wake === true && info.wakes === true && info.hears === false;
   const missing = !info.notes || !info.full || !info.battery || !info.joined || hidden || deaf;
@@ -88,6 +106,7 @@ export function AppSettings() {
         <ul className="ph-rows ph-rows--set">
           <Switch name="loud" icon={Volume2} label="Read notifications to me" what="Mail, reminders, your calendar and the briefing at 9, also while locked. Not when the phone is on silent" info={info} />
           {info.louder !== undefined && <Switch name="louder" icon={Volume1} label="Louder" what="While I speak, the volume goes up to three quarters. Then it is as you had it" info={info} off={!info.loud && !info.calls} />}
+          {info.mouth && <OwnVoice mouth={info.mouth} />}
           <Switch name="earphones" icon={Headphones} label="Only with earphones in" what="So that nobody else hears it" info={info} off={!info.loud} />
           <Switch name="night" icon={Moon} label="Quiet at night" what="From 11 pm to 7 am only your reminders speak" info={info} off={!info.loud} />
           <Switch name="calls" icon={PhoneIncoming} label="Call me" what="Before your reminders and your calendar, for urgent mail, and when a company is interested" info={info} />
@@ -115,11 +134,6 @@ export function AppSettings() {
           </ul>
         </section>
       )}
-      {phones && phones.others > 0 && info.joined && (
-        <ul className="ph-rows ph-rows--set"><li><label className="ca-row"><Smartphone size={18} aria-hidden="true" /><span><strong>Only this app tells me things</strong><span className="meta">The XENIO that you added from the browser stays quiet, so nothing comes twice</span></span>
-          <input type="checkbox" role="switch" checked={phones.alone} onChange={(e) => { feel(5); void alone(e.target.checked); }} /></label></li></ul>
-      )}
-      {error && <p className="error-text" role="alert">{error}</p>}
       <p className="meta ca-version">XENIO Mobile {info.version}</p>
     </>
   );

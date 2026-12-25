@@ -739,13 +739,15 @@ class Remote:
 
     def notify(self, title: str, message: str, page: str = "home", ttl: int = 12 * 3600, urgent: bool = False, only: str | None = None,
                tag: str = "", wait: bool = False, say: str = "") -> bool:
-        """To every phone that asked for notifications (or ``only`` one). Works wherever the phone is, Tailscale on or off.
+        """To every phone that asked for notifications (or ``only`` one, for an answer to what was asked there). Works wherever the phone is, Tailscale on or off.
         True when at least one took it (known only with ``wait``)."""
         if not self.kept.on or not self.kept.push_key:
             return False
-        there = self.apps() if only is None else {}
+        with self._lock:
+            one = next((d for d in self.kept.devices if d["id"] == only), {})
+        there = {} if one.get("push") else self.apps()  # XENIO Mobile opens this Mac's page too, and has notifications of its own
         apps = [{"id": a["id"], "push": a, "app": True} for a in there.get("apps") or [] if a.get("endpoint") and a.get("id")]
-        phones = apps + ([] if apps and there.get("alone") else [d for d in self.kept.devices if d.get("push") and only in (None, d["id"])])
+        phones = apps or [d for d in self.kept.devices if d.get("push") and only in (None, d["id"])]  # nothing comes twice
         if not phones:
             return False
         note = {"title": push.clip(title, 80) or "XENIO", "body": push.clip(message, 400), "page": page, "tag": tag, "n": int(time.time() * 1000) % 2_000_000_000}  # each its own: the same reminder comes again tomorrow

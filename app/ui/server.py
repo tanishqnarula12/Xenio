@@ -595,6 +595,8 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.dsa_report(hit.group(1)))
             if method == "GET" and (hit := m(r"/learning/dsa/day/(\d{4}-\d{2}-\d{2})", route)):
                 return self._json(200, ctl.dsa_day(hit.group(1)))
+            if method == "GET" and route == "/learning/dsa/pace":
+                return self._json(200, ctl.dsa_pace())
             if method == "GET" and route == "/learning/dsa/problems":
                 return self._json(200, ctl.dsa_problems())
             if method == "GET" and route == "/learning/dsa/profile":
@@ -635,6 +637,9 @@ def _handler_for(server: UiServer):
             if method == "POST" and route == "/mail":
                 p = self._payload(MAX_MAIL)
                 return self._json(200, ctl.post_op("mail", str(p.get("op") or "?"), p, phone is not None))
+            if route == "/plan" and method in ("GET", "POST"):  # your day, which your server keeps
+                p = self._payload() if method == "POST" else {}
+                return self._json(200, ctl.post_op("plan", str(p.get("op") or ("?" if method == "POST" else "")), p))
             if method == "POST" and route == "/cloud" and phone is None:  # your Mac only
                 p = self._payload()
                 return self._json(200, ctl.post_op("cloud", str(p.get("op") or ""), p))
@@ -717,10 +722,9 @@ def _handler_for(server: UiServer):
             kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             if kind.startswith("text/") or kind in ("application/javascript", "application/json"):
                 kind += "; charset=utf-8"
-            # only the built files carry their own fingerprint in the name; the page, its worker and the manifest are asked for again
+            # only the built files carry their own fingerprint in the name; the page and its worker are asked for again
             built = target.parent.name == "assets"
             cache = "public, max-age=31536000, immutable" if built else "no-cache"
-            csp = CSP.replace("connect-src 'self'", "connect-src 'self' https://*.ts.net") if rel == "away.html" else CSP  # it asks whether XENIO Cloud is there
-            self._send(200, target.read_bytes(), kind, {"Content-Security-Policy": csp, "Cache-Control": cache})
+            self._send(200, target.read_bytes(), kind, {"Content-Security-Policy": CSP, "Cache-Control": cache})
 
     return Handler

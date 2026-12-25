@@ -176,7 +176,7 @@ export interface Message {
   /** what the reply offers to do next: buttons under the newest one */
   next?: string[];
   /** cards made in this turn: a lesson, a picture */
-  attachments?: { kind: "lesson" | "image" | "dsa" | "brief" | "dsa_report"; id: number | string }[];
+  attachments?: { kind: "lesson" | "image" | "dsa" | "brief" | "dsa_report" | "dsa_pace"; id: number | string }[];
   /** files the user added to this message */
   files?: { id: string; name: string; size: number; kind: string }[];
   at: string;
@@ -936,7 +936,7 @@ export interface DsaProfile {
   xp: DsaXp;
   streak: DsaStreak;
   /** the last 365 days, oldest first */
-  year: { day: string; solved: number }[];
+  year: { day: string; solved: number; /** missed, and covered by a lifeline */ saved?: boolean }[];
   active_days: number;
   solved: number;
   tried: number;
@@ -961,7 +961,22 @@ export interface DsaTest {
   id: number; week: string; minutes: number; started: string | null; finished: string | null; seconds_left: number | null; focus: string[];
   problems: { id: number; title: string; level: string; status: string; concept: string; points: number }[]; solved: number; total: number; score: number;
 }
+/** app/teacher/pace.py: how steady, when, and where it leads. `score` is null in the first five days */
+export interface DsaPace {
+  started: boolean; early: boolean; days_needed: number; goal: number; since: string; window: number; score: number | null; level: string;
+  /** against a week ago; null when there was no score then */
+  change: number | null;
+  parts: { key: string; score: number; text: string }[];
+  weeks: { from: string; solved: number; days: number }[];
+  weekday: { name: string; met: number; of: number }[];
+  hours: { name: string; sent: number; passed: number }[];
+  patterns: { kind: string; title: string; text: string; good: boolean | null }[];
+  per_week: number; xp_per_week: number; xp_left: number | null; next_level: number | null;
+  left: { name: string; left: number }[]; next: string;
+}
 export interface DsaDay {
+  /** the day a lifeline was spent on this missed one, or "" */
+  lifeline?: string;
   day: string; empty: boolean; xp: number; minutes: number; submissions: number; accepted: number;
   solved: { id: number; title: string; level: string; concept: string; points: number; seen: boolean; fixes: number; mode: string; at: string }[];
   /** solved on an earlier day and accepted again on this one: it keeps the streak */

@@ -84,7 +84,7 @@ export function PhoneSection() {
               <Code text={st.address!} />
               <ol>
                 <li>On your phone, install <a href={ANDROID} target="_blank" rel="noreferrer">Tailscale</a>, sign in with the same account and switch it on.</li>
-                <li>Point the camera at this code, or open <code>{st.address!.replace(/^https:\/\/|\/$/g, "")}</code> in Chrome.</li>
+                <li>Open XENIO Mobile and touch My Mac. Without the app, point the camera at this code, or open <code>{st.address!.replace(/^https:\/\/|\/$/g, "")}</code> in Chrome.</li>
                 <li>Press Connect there, then allow it here.</li>
               </ol>
               <Button variant="quiet" onClick={() => void act("done")}>Stop adding</Button>

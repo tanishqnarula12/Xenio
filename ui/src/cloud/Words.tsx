@@ -27,7 +27,7 @@ export function Ask({ ask, onAnswer }: { ask: NonNullable<Said["ask"]>; onAnswer
     <div className="cl-ask" role="group" aria-label="XENIO asks you">
       <p>{ask.text}</p>
       <div>
-        <Button variant="quiet" disabled={busy !== null} onClick={() => void go(false)}>Leave it</Button>
+        <Button variant="quiet" disabled={busy !== null} onClick={() => void go(false)}>{ask.no ?? "Leave it"}</Button>
         <Button variant="primary" disabled={busy !== null} onClick={() => void go(true)}>{busy && <Loader2 size={15} className="spin-when-motion" aria-hidden="true" />}{ask.yes}</Button>
       </div>
     </div>

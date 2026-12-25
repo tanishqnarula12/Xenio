@@ -192,7 +192,12 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 - **A real judge:** your code runs against the tests and you get a verdict. A C++ step-through shows what your code does line by line, and a Big-O check compares your complexity with the expected one.
 - **Interview practice:** strict mock interviews by level, a talking interviewer, timed contests with an Elo rating, speed drills, and a replay of each interview.
 - **Habits:** a daily goal, a plan for the week, streaks with **two lifelines a month** to cover missed days, XP and levels, a heat map where each day opens what you did, and weekly and monthly reports.
+- **Pace:** how disciplined you are, from 0 to 100, and what it is made of: showing up, no long breaks, working on your own, re-solving on time. It reads your patterns from your own record (when you work, which weekday slips, whether you got quicker) and says when your sheet is done at this speed. A pattern is only named when enough days are behind it.
+- **An editor that helps you see:** put the cursor at a bracket and it and its partner get a box, with a line between them. One without a partner turns red.
 - **Honest XP:** solving after seeing the solution earns less, and each "fix my code" costs a little.
+
+<img src="docs/media/dsa-pace.png" alt="The Pace page: discipline 79 of 100, called Steady, with four parts; problems week by week, goals met on each weekday, submissions by time of day; and patterns such as: you are a night coder, Tuesdays slip, Easy problems are quicker now" width="100%">
+<sub>Pace, filled with sample data.</sub>
 
 ## XENIO Mobile
 
@@ -217,15 +222,28 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 - **One call for everything.** Several things open? XENIO goes through them one after the other, you answer each, and it does it: sends the letter, puts the interview in your calendar, ticks off the task. Say "call me and tell me what needs me", or let it call by itself when a lot comes at once.
 - **Missed it? Call back.** All missed calls stand in one notification with a *Call back* button: XENIO tells you what you missed and what needs you. Busy? *Later*, or "call me back in half an hour".
 - **"Hey XENIO" works there too.** Say it while the app is open and go straight on: "Hey XENIO, call me in ten minutes". The phone recognises the name by itself; nothing leaves it before you said it. If you switch it on, it works everywhere: in other apps, with the screen off and on the locked phone.
-- **It speaks.** XENIO's notifications are read to you in the same voice as on your Mac, also while the phone is locked. Your briefing comes by itself every morning at nine.
-- **The evening call.** At half past nine XENIO calls once more: what got done, what is first tomorrow, what still needs you. If tomorrow begins early, it offers to wake you.
+- **It speaks.** XENIO's notifications are read to you in the same voice as on your Mac, also while the phone is locked. If you want, that voice is kept on the phone itself (132 MB, once), for when your server cannot be reached. Your briefing comes by itself every morning at nine.
+- **The evening call.** At half past nine XENIO calls once more: what got done, what is first tomorrow, what still needs you, and [what you want to do tomorrow](#my-day). If tomorrow begins early, it offers to wake you.
 - **Your other notifications, sorted.** If you allow it, XENIO goes through WhatsApp, your bank and your college for you, tells you only what matters, and has the answer ready for your yes. Codes for signing in never leave the phone.
 - **Answer from the notification.** A reply that XENIO wrote shows up with *Send it* and *Change it*.
 - **One XENIO on both.** Chats, reminders and tasks stay in sync between the phone and the Mac.
-- **Your Mac from your phone.** While the Mac is on you can also open XENIO there: give it commands, answer approvals, and watch the screen live.
+- **Your Mac from your phone.** **My Mac** in the app opens the XENIO on your Mac: give it commands, answer approvals, and watch the screen live. You allow the phone once, on the Mac. Everything is one app; nothing has to be installed from the browser.
 
 <img src="docs/media/xenio-assistant.webp" alt="Five screens of XENIO Mobile: an interview with four kinds of practice, an answer with a mark and how it could sound, the plan until the interview, the Messages page with a ready answer to Priya, and the settings with the evening call" width="100%">
 <sub>Interview practice, the review of an answer, the plan until then, Messages, and the evening call. Real screens with invented people.</sub>
+
+### My day
+
+**Say in the evening what tomorrow is for, and wake up to a day that is planned.** "Two hours for the assignment, gym at six, call mom." XENIO puts it between what is in your calendar, hard work first, with breaks and room to breathe. "You decide" plans it for you, and "nothing" makes it a chill day: XENIO stays quiet, unless something cannot wait.
+
+<img src="docs/media/my-day.webp" alt="Four screens of My day: planning by writing or with 'You decide' and 'Chill day', with the gym every day but Sunday at six; a planned day with what is on now and how long it still has; the daily things with their streaks, the to-do list and the week; and a chill day with nothing to do" width="100%">
+<sub>Real screens with an invented day. The same plan stands on the Mac's Today page.</sub>
+
+- **The day repairs itself.** "I'm running late", "I need more time", "I'm tired": the rest is moved, and what does not fit any more goes to tomorrow, without a lecture.
+- **"What now?"** always has one answer. "I have half an hour" gets something that fits into it.
+- **What you do every day** is said once: "gym every day but Sunday at six". From then on it has its place in each day, with a streak that a chill day does not break.
+- **Sunday looks back.** Two minutes on a call about the week, and one thing for the next.
+- **It does not nag.** One question in the evening, and it stops asking when you do not answer. At most four silent notes a day, only for what you gave a time, and none after you left two alone. Each part has its own switch.
 
 **Interviews.** XENIO finds them in your mail and calendar, reads up on the company and makes a plan for the days until then. Then it calls you and plays the interviewer: your project, the work itself, the basics, a problem out loud, a design, how you work with others. It asks further into what you say, lets you think, and afterwards goes through every answer with you.
 
@@ -398,7 +416,7 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Figma | The plugin and its bridge are built and tested against a stand-in for Figma; a full design inside the Figma app is not yet proven |
 | DSA coach: lessons, judge, interviews, contests, streaks | Used daily. The judge runs Python, C++ and JavaScript on the Mac against each problem's tests |
 | On-device voice (Kokoro) | Used daily for English replies; other languages use the remote voice |
-| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: going through your other notifications, the evening call, the interviews, the one call for everything and calling back, calls that end by themselves, calls about interested companies, and recording with the phone's own recorder, "Hey XENIO" in the app and everywhere, and calls that open themselves on a locked phone |
+| XENIO Mobile and XENIO Cloud | In use on a real Android phone since December 2026: talking, spoken notifications, reminder calls and widgets. Newest and least tried: going through your other notifications, the evening call, planning the day, the voice that is kept on the phone, the interviews, the one call for everything and calling back, calls that end by themselves, calls about interested companies, and recording with the phone's own recorder, "Hey XENIO" in the app and everywhere, calls that open themselves on a locked phone, and My Mac inside the app |
 | Mail and outreach | Tested end to end against a stand-in for Gmail, with real models, and connected to a real inbox and sheet. The first real campaign is only just starting, so there are no real reply numbers yet |
 | The XENIO charm, a small astronaut that talks | A plan, a drawing, a parts list and its face, tested on a computer ([docs/CHARM.md](docs/CHARM.md)). No hardware yet |
 | Meetings | Capture and live transcription verified on a real Google Meet in Safari; the later phases (minutes, room, whiteboard, briefings) are built and tested, with fewer real meetings behind them |
@@ -473,7 +491,7 @@ CI runs all of this on every pull request, plus a dependency audit and a secret 
 
 ## FAQ
 
-**Is there an iPhone app?** No, the app is for Android. The same page opens in any phone's browser, without the calls, the widgets and the voice on a locked phone.
+**Is there an iPhone app?** No, the app is for Android. The same pages open in any phone's browser, without the calls, the widgets and the voice on a locked phone.
 
 **Does it run on Windows or Linux?** Not yet. XENIO drives macOS itself (apps, windows, Safari, the Keychain, the sandbox), so it needs macOS 26 or later. XENIO Code's terminal agent is the most portable part.
 

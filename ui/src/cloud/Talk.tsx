@@ -105,7 +105,8 @@ export function TalkHome({ talker, now, state, away, reduced, act, shown, onLook
     <section ref={screen} className={`cl-home ${answer && (letter || answer.ask || answer.links?.length) ? "cl-home--full" : ""} ${letter ? "cl-home--letter" : ""} ${long ? "cl-home--long" : ""}`} aria-labelledby="cl-state">
       <header className="ph-top">
         <button type="button" className="ph-round" aria-label="Menu" onClick={() => { feel(5); onMenu(); }}><Menu size={21} aria-hidden="true" /></button>
-        <p className="cl-where">XENIO Mobile</p>
+        {state?.phone && app.macs() ? <button type="button" className="ph-reflex cl-tomac" aria-label={state.mac ? "My Mac, it is on" : "My Mac, it is away"} onClick={() => { feel(); if (now.phase === "speaking") talker.press(); app.mac(state.phone!); }}><i className={state.mac ? "is-on" : undefined} aria-hidden="true" /> My Mac</button>
+          : <p className="cl-where">XENIO Mobile</p>}
         <button type="button" className="ph-round" aria-label="Chat" onClick={() => { feel(5); onWords(); }}><MessagesSquare size={20} aria-hidden="true" /></button>
       </header>
       <div className="ph-stage"><Agent state={phase.state} label={phase.label} look={look} reducedMotion={reduced} level={talker.level} tap={taps} music={music} onPulse={pulse} /></div>

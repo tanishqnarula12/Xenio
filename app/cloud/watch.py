@@ -112,6 +112,7 @@ class Watch:
         self.store, self.room, self.calendar, self.tell, self.clock = store, room, calendar, tell, clock
         self._calendar_at = 0.0
         self.calendar_problem = ""
+        self.plan = None  # your day (app/cloud/dayplan.py)
         self.rings: Callable[[], bool] = lambda: False  # is there a phone that can ring?
         self.ring_round: Callable[..., bool] = lambda back=False: False  # one call about everything (service.py)
 
@@ -134,10 +135,10 @@ class Watch:
         self.store.put("mac_seen", self.clock())
         kept = {"reminders": [{k: clip(r.get(k), 300) for k in ("id", "text", "next_run", "schedule")} | {"once": bool(r.get("once"))}
                               for r in list(said.get("reminders") or [])[:MAX_REMINDERS] if isinstance(r, dict)],
-                "dsa": {k: (said.get("dsa") or {}).get(k) for k in ("streak", "done", "goal", "day", "today")}, "tasks": [clip(t, 160) for t in list(said.get("tasks") or [])[:20]],
+                "dsa": {k: (said.get("dsa") or {}).get(k) for k in ("streak", "done", "goal", "day", "today", "best", "week")}, "tasks": [clip(t, 160) for t in list(said.get("tasks") or [])[:20]],
                 "brief_at": clip(said.get("brief_at", BRIEF_AT), 5), "brief_done": clip(said.get("brief_done"), 10), "tz": clip(said.get("tz"), 60),
                 "todo": [{"id": clip(t.get("id"), 12), "title": clip(t.get("title"), 200), "due": clip(t.get("due"), 20)} for t in list(said.get("todo") or [])[:MAX_TASKS] if isinstance(t, dict)],
-                "finished": [clip(t, 160) for t in list(said.get("finished") or [])[:20]], "finished_day": clip(said.get("finished_day"), 10),
+                "finished": [clip(t, 160) for t in list(said.get("finished") or [])[:20]], "finished_day": clip(said.get("finished_day"), 10), "finished_week": said["finished_week"] if isinstance(said.get("finished_week"), int) else 0,
                 "about": str(said.get("about") or "")[:1500], "place": _place(said.get("place")), "phone": clip(said.get("phone"), 200)}
         before = self.store.get("mac") or {}
         if kept != before:
@@ -389,7 +390,11 @@ class Watch:
         lines += [x for x in (digest["did"], digest["next"]) if x]
         if due:
             lines.append(f"{len(due)} reminder{'s' if len(due) > 1 else ''} today, next: {due[0]['text'].rstrip('.')}.")
-        lines += [f"To do: {t}." for t in list(dict.fromkeys(t["title"] for t in self.tasks()))[:2]]  # the same thing twice on the list is said once
+        planned = self.plan.line(today) if self.plan is not None else ""
+        if planned:
+            lines.insert(0, planned)
+        else:
+            lines += [f"To do: {t}." for t in list(dict.fromkeys(t["title"] for t in self.tasks()))[:2]]  # the same thing twice on the list is said once
         dsa = mac.get("dsa") or {}
         if dsa.get("streak") and not self._dsa_done(dsa):
             lines.append(f"Day {int(dsa['streak']) + 1} of your DSA streak is still open.")

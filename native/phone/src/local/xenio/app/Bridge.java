@@ -9,11 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.util.Base64;
 import android.webkit.JavascriptInterface;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.util.Arrays;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -23,51 +19,29 @@ final class Bridge {
     private final MainActivity app;
 
     private final Sound sound;
-    private final Ears ears;
-    private final Wake wake;
-    private String hears = "";  // which recording it is
+    private final Hearing hearing;
+    private long read;  // when the phone's own voice last said something
 
-    Bridge(MainActivity app) { this.app = app; sound = new Sound(app, true, true); ears = new Ears(app); wake = new Wake(app, false, () -> MainActivity.front, () -> app.tell("wake")); }
+    Bridge(MainActivity app) { this.app = app; sound = new Sound(app, true, true); hearing = new Hearing(app, app::tell, () -> MainActivity.front && !app.onMac()); }
 
-    // ---- your voice: the phone's own recorder loses nothing while the page is busy drawing, and holds no speaker open ----
+    // ---- your voice ----
 
-    @JavascriptInterface public void listen(String id, int nobody) { listen(id, nobody, false); }
+    @JavascriptInterface public void listen(String id, int nobody) { hearing.listen(id, nobody, false); }
 
-    /** ``calm``: you think about this answer. */
-    @JavascriptInterface public void listen(String id, int nobody, boolean calm) {
-        app.runOnUiThread(() -> app.microphone(yes -> {
-            hears = id;
-            if (!yes) { app.tell("ear", "id", id, "is", "denied"); return; }
-            int patience = Math.max(2000, Math.min(20_000, nobody));
-            Ears.Heard to = new Ears.Heard() {
-                @Override public void level(float how) { app.tell("ear", "id", id, "is", "level", "at", Math.round(how * 100) / 100.0); }
-                @Override public void done(File said) {
-                    if (said == null) { app.tell("ear", "id", id, "is", "silent"); return; }
-                    Net.WORK.execute(() -> {
-                        try { app.tell("ear", "id", id, "is", "done", "sound", Base64.encodeToString(Files.readAllBytes(said.toPath()), Base64.NO_WRAP)); } catch (IOException e) { app.tell("ear", "id", id, "is", "failed"); }
-                    });
-                }
-            };
-            boolean on = wake.take(patience, calm, to);
-            if (!on) { wake.aside(); on = ears.listen(patience, calm, to); }
-            app.tell("ear", "id", id, "is", on ? "on" : "failed");
-        }));
-    }
+    @JavascriptInterface public void listen(String id, int nobody, boolean calm) { hearing.listen(id, nobody, calm); }
 
-    /** You touched the button: what was said until now counts. */
-    @JavascriptInterface public void enough(String id) { app.runOnUiThread(() -> { if (hears.equals(id)) { ears.enough(); wake.enough(); } }); }
+    @JavascriptInterface public void enough(String id) { hearing.enough(id); }
 
-    /** Thrown away. */
-    @JavascriptInterface public void deaf(String id) { app.runOnUiThread(() -> { if (hears.equals(id)) { ears.stop(); wake.stop(); } }); }
+    @JavascriptInterface public void deaf(String id) { hearing.deaf(id); }
 
-    /** The app is put away: nobody listens behind your back. */
-    void away() { if (ears.stop() | wake.stop()) app.tell("ear", "id", hears, "is", "silent"); }
+    @JavascriptInterface public void wake(boolean on) { hearing.name(on); }
 
-    /** The app is in front again. */
-    void back() { wake.go(); }
+    void away() { hearing.away(); }
 
-    /** XENIO has nothing to do: it listens for its name, if you want that. */
-    @JavascriptInterface public void wake(boolean on) { app.runOnUiThread(() -> wake.want(on)); }
+    void back() { hearing.back(); }
+
+    /** Your Mac's own page, inside this app. ``place``: where to on it, or "". */
+    @JavascriptInterface public void mac(String address, String place) { app.runOnUiThread(() -> app.mac(address, place)); }
 
     /** The page stands: the opening may end. */
     @JavascriptInterface public void ready() { app.runOnUiThread(app::ready); app.tune().again(); }
@@ -84,8 +58,9 @@ final class Bridge {
 
     @JavascriptInterface public void say(String id, String text, String lang, float rate, float volume) {
         app.runOnUiThread(() -> {
-            if (Words.hindi(text) || lang.startsWith("de") || !Net.live()) { phone(id, text, lang, rate, volume); return; }
-            sound.say(text, 8000, new Voice.Ear() {  // XENIO's own, when your server is quick enough for a talk
+            if (lang.startsWith("de") || !Net.live() && !Mouth.can(app, true, text) || System.currentTimeMillis() - read < 2000) {  // one answer, one voice
+                phone(id, text, lang, rate, volume); return; }
+            sound.say(text, 14_000, new Voice.Ear() {  // XENIO's own; the phone's only when your server has none
                 private boolean began;
                 @Override public void starts() { began = true; app.tell("say", "id", id, "is", "start"); }
                 @Override public void ends(boolean said) { if (said || began) app.tell("say", "id", id, "is", "end"); else phone(id, text, lang, rate, volume); }
@@ -97,7 +72,7 @@ final class Bridge {
         Voice.of(app).say(text, lang, rate, volume, new Voice.Ear() {
             @Override public void starts() { app.tell("say", "id", id, "is", "start"); }
             @Override public void word(int at) { app.tell("say", "id", id, "is", "word", "at", at); }
-            @Override public void ends(boolean said) { app.tell("say", "id", id, "is", said ? "end" : "error"); }
+            @Override public void ends(boolean said) { read = System.currentTimeMillis(); app.tell("say", "id", id, "is", said ? "end" : "error"); }
         });
     }
 
@@ -114,6 +89,7 @@ final class Bridge {
             out.put("joined", !Keep.text(app, "push_key").isEmpty()).put("why", Keep.text(app, "push_why"));
             out.put("ring", Calls.last(app)).put("over", Settings.canDrawOverlays(app));
             out.put("sees", Others.allowed(app)).put("apps", Others.apps(app));
+            out.put("mouth", Mouth.state(app));
             out.put("wakes", Wake.can()).put("every", EarService.how(app)).put("hears", app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
         } catch (JSONException | PackageManager.NameNotFoundException e) { /* said without it */ }
         return out.toString();
@@ -130,6 +106,12 @@ final class Bridge {
 
     /** May XENIO look at the notifications of this app? */
     @JavascriptInterface public void see(String which, boolean yes) { Others.set(app, which, yes); app.tell("info"); }
+
+    /** XENIO's own voice on this phone: true fetches it (132 MB) and tries it, false takes it off again. */
+    @JavascriptInterface public void mouth(boolean yes) { if (yes) Mouth.get(app); else Mouth.drop(app); app.tell("info"); }
+
+    /** How far that is; the page asks again while it goes on. */
+    @JavascriptInterface public String mouth() { try { return Mouth.state(app).toString(); } catch (JSONException e) { return "{}"; } }
 
     /** Opens the phone's own page for something that only you can allow. */
     @JavascriptInterface public void ask(String what) {

@@ -33,6 +33,7 @@ OLDER = "Your server runs an older XENIO: press Update the server in Settings, X
 AWAY = "XENIO Cloud cannot be reached right now"
 HELLO_FOR, AGAIN_IN = 20.0, 5.0  # seconds that one hello may take, and until the next one after it failed
 HELLO_EVERY = 30.0
+PLAN_OPEN = 150.0  # seconds after an answer about your plan
 STEP = 3.0
 FRESH = 600  # a note of the server older than this is not shown on the Mac any more: your phone had it
 
@@ -101,6 +102,8 @@ class Office:
         self._google = ""
         self.moving = False  # while a server is being set up or left, nobody sends
         self.cloud_problem = ""
+        self._plan: dict | None = None  # your day, as the server keeps it
+        self._plan_open = 0.0  # until then, what you say in the chat may still be about it
         self.link = self._read()
         self._copied = 0.0
         self.room.outreach.idle = lambda: self.moving or self.link is not None
@@ -268,7 +271,7 @@ class Office:
                     self._changed()
                 return
             self._google, self.mark = str(back.get("google") or ""), str(back.get("mark") or "")
-            apps = {"apps": [a for a in back.get("apps") or [] if isinstance(a, dict)], "alone": back.get("alone") is True}
+            apps = {"apps": [a for a in back.get("apps") or [] if isinstance(a, dict)]}
             if apps != self.store.get("phone_apps"):  # XENIO's own app on your phone hears from this Mac too
                 self.store.put("phone_apps", apps)
             if back.get("voice") != self.store.get("voice_there"):
@@ -285,6 +288,8 @@ class Office:
                 if self._seen.get(part) != self.store.get(f"{part}_there"):
                     self.store.put(f"{part}_there", self._seen.get(part))
             self._keep_people(back)
+            if isinstance(back.get("plan"), dict) and back["plan"].get("today"):  # a server from before has none
+                self._plan = back["plan"]
             you = {k: v for k, v in (self._seen.get("me") or {}).items() if k != "reads_pdf"}
             if you and you != {k: v for k, v in self.room.outreach.me().items() if k != "reads_pdf"}:
                 self.store.put("me", you)
@@ -328,7 +333,7 @@ class Office:
             log.warning("The chats could not be brought to the server", exc_info=True)
 
     def apps(self) -> dict:
-        """{"apps": their notification addresses, "alone": the browser on your phone gets none}; empty without a server."""
+        """{"apps": their notification addresses}; empty without a server."""
         return (self.store.get("phone_apps") or {}) if self.link else {}
 
     def _keep_people(self, back: dict) -> None:
@@ -345,6 +350,46 @@ class Office:
     def about(self, text: str) -> str:
         """The answer to a question about your outreach, at once. "" when it is about something else."""
         return say.reply(text, lambda: known(self.store, self.room, self.link is not None))
+
+    # ---- your day (app/cloud/dayplan.py): it is kept on the server, so that it is the same on your phone and here ----
+
+    def plan(self, op: str = "", p: dict | None = None) -> dict:
+        """For the page. {"on": False}: there is no server, or one from before that has no plan yet."""
+        if self.link is None:
+            return {"on": False}
+        if op:
+            self._plan = self._ask("POST", "/api/plan", {**(p or {}), "op": op}, 40)
+        elif self._plan is None:  # after that every hello brings it: the page never waits for a weak line
+            try:
+                self._plan = self._ask("GET", "/api/plan", timeout=10.0)
+            except MailError as exc:
+                if self._plan is None:
+                    return {"on": False, "why": str(exc) if str(exc) == AWAY else ""}
+        return {**self._plan, "on": True, "away": bool(self.cloud_problem)}
+
+    def plan_line(self) -> str:
+        """One sentence for the morning, or "" when you planned nothing for today."""
+        kept = self._plan or {}
+        return str(kept.get("line") or "") if (kept.get("today") or {}).get("day") == self.room.now().date().isoformat() else ""
+
+    def about_plan(self, text: str) -> str:
+        """"Plan tomorrow: …", "I am running late", "gym every day at 6", said in the chat here. "" when it is about something else."""
+        from app.cloud import dayplan
+
+        if self.link is None or self._plan is None:
+            return ""
+        today = (self._plan.get("today") or {}).get("planned") is True
+        if not dayplan.about(text, today) and self.clock() > self._plan_open:
+            return ""
+        try:
+            out = self._ask("POST", "/api/plan", {"op": "say", "text": text}, 40)
+        except MailError:
+            return "Your server does not answer right now, so your plan is as it was. Say it again in a moment." if dayplan.about(text, today) else ""
+        self._plan_open = self.clock() + PLAN_OPEN if out.get("open") else 0.0
+        if isinstance(out.get("plan"), dict) and out["plan"].get("today"):
+            self._plan = out["plan"]
+            self._changed()
+        return str(out.get("said") or "")
 
     def _as_text(self, c: dict) -> dict:
         keep = ("id", "name", "goal", "about", "how", "per_day", "follow", "from_time", "to_time")

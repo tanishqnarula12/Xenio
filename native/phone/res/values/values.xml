@@ -29,7 +29,7 @@
     <string name="w_sent">companies</string>
     <string name="w_streak">day streak</string>
     <string name="s_talk">Talk</string>
-    <string name="s_today">Today</string>
+    <string name="s_mac">My Mac</string><string name="s_today">Today</string>
     <string name="s_mail">Mail</string>
     <string name="s_reminders">Reminders</string>
 </resources>

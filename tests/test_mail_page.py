@@ -312,11 +312,6 @@ def test_only_the_line_azure_printed(tmp_path, page, line):
         s.begin(line)
 
 
-def test_the_phones_offline_page_keeps_its_script_outside_as_its_policy_asks():
-    public = setting.ROOT / "ui" / "public"
-    assert not re.search(r"<script(?![^>]*src=)", (public / "away.html").read_text()) and '"/away.js"' in (public / "sw.js").read_text()
-
-
 def test_the_server_scripts_are_valid_bash():
     for name in ("make.sh", "install.sh"):
         assert subprocess.run(["bash", "-n", str(setting.HERE / name)], capture_output=True).returncode == 0

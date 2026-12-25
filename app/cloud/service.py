@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from app.cloud.agenda import LATER
 from app.cloud.chats import Chats
 from app.cloud.messages import TAG as HEARD, Messages
-from app.cloud.phone import AHEAD, ASKED_FOR, EVENING, INTERVIEW, OFFER, PRACTICE, ROUND, Phones
+from app.cloud.phone import AHEAD, ASKED_FOR, EVENING, INTERVIEW, OFFER, PLAN, PRACTICE, ROUND, Phones
 from app.cloud.practice import practise
 from app.cloud.talk import Talk
 from app.cloud.voice import VOICE, Voice
@@ -31,8 +31,9 @@ from app.integrations.base import IntegrationError
 from app.integrations.calendar import CalendarIntegration
 from app.integrations.email import GmailBackend
 from app.integrations.google import GoogleAuth, GoogleClient
-from app.integrations.nabh import Nabh
+from app.integrations.nabh import Nabh, NabhError
 from app.mail import aloud
+from app.mail.meter import OverBudget
 from app.mail.say import and_
 from app.mail.room import MailError, Mailroom
 from app.mail.store import MailStore
@@ -51,6 +52,7 @@ HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"
            "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
            "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}
 PUSH_KEEP = 40
+_CAN_WAIT = re.compile(r"mail|outreach|sheet")  # small news. Important mail and letters that go by themselves have names of their own
 MOVING = "moving.json"  # the mailroom as it was on the Mac, brought once when the server is set up
 
 
@@ -91,7 +93,7 @@ class Cloud:
         self.messages.to_phone = self._order
         self.evening = self.talk.evening
         self.evening.heard, self.evening.ring, self.watch.streak_from = self.messages, self._ring_evening, self.evening.streak_from
-        self.voice = Voice(self.folder, lambda: str(self.config.get("voice") or VOICE))
+        self.voice = Voice(self.folder, lambda: str(self.config.get("voice") or VOICE), hosted=self._by_nabh, may=lambda: bool(self.config.get("nabh_key")))
         self.stop = threading.Event()
         self._zone = ""
         self.started = clock()
@@ -127,17 +129,20 @@ class Cloud:
 
     def tell(self, title: str, message: str, urgent: bool = False, tag: str = "", say: str = "", call: bool = False) -> None:
         """``say``: what is read to you, when that is more than what stands on the screen. ``call``: good news that is worth a call."""
-        page = "reminders" if tag.startswith(("rem-", ASKED_FOR)) else "interviews" if tag.startswith((PRACTICE, OFFER, "prep-")) else "today" if tag.startswith(INTERVIEW) else "messages" if tag.startswith(HEARD) else {"brief": "today", "calendar": "today", ROUND: "today", EVENING: "today", "streak": "practice"}.get(tag, "mail")
+        page = "reminders" if tag.startswith(("rem-", ASKED_FOR)) else "interviews" if tag.startswith((PRACTICE, OFFER, "prep-")) else "today" if tag.startswith(INTERVIEW) else "messages" if tag.startswith(HEARD) else {"brief": "today", "calendar": "today", ROUND: "today", EVENING: "today", "streak": "practice"}.get(tag, "mail") if not tag.startswith(PLAN) else "plan"
         note = {"title": push.clip(title, 80), "body": push.clip(message, 400), "page": page, "tag": tag, "url": self.config.get("address") or "",
-                "say": aloud.short(say) if say else aloud.words(title, message, tag)}
+                **({"quiet": True} if tag.startswith(PLAN) else {}), "say": aloud.short(say) if say else aloud.words(title, message, tag)}
         with self._lock:
             n = self.store.get("note_n", 0) + 1
             note |= {"n": n, "at": int(self.clock()), "call": self.phones.rings(urgent, tag, call)}
             if len(json.dumps({**note, **(acts := self.phones.acts(tag))}, ensure_ascii=False).encode()) < 3700:  # more does not fit into a push
                 note |= acts
+            hold = not (urgent or note["call"]) and bool(_CAN_WAIT.fullmatch(tag)) and self.talk.plan.quiet()  # your chill day: it is told in the evening
             self.store.put("note_n", n)
             self.store.put("notes", [*self.store.get("notes", []), {"n": n, "at": self.clock(), "tag": tag, "title": note["title"], "body": note["body"]}][-PUSH_KEEP:])
             phones, key = self.phones.to(), self.config.get("push_key") or ""
+        if hold:
+            return
         if key and any(app for _, app in phones) and self.voice.on:  # its sound is made first, so that the phone speaks the moment it shows the note
             parts = aloud.pieces(self._first_words(note) if note["call"] else note["say"])
             threading.Thread(target=self._voiced, args=(parts, 12 if urgent or note["call"] or page == "reminders" else 60, note, phones, key, urgent), name="xenio-note").start()
@@ -283,7 +288,14 @@ class Cloud:
                     self.watch.add_reminder(str(body.get("text") or ""), str(body.get("when") or ""))
                 return self.state()
             if (method, path) == ("POST", "/api/evening"):  # when XENIO calls you about the day, or never
-                return self.evening.set(body.get("on"), body.get("at"))
+                return self.evening.set(body.get("on"), body.get("at"), body.get("plan"), body.get("week"), body.get("nudge"))
+            if path == "/api/plan":  # your day (app/cloud/dayplan.py)
+                if body.get("op") in ("goal", "goal_done"):
+                    self.talk.week.tick(body.get("yes") is True) if body["op"] == "goal_done" else self.talk.week.set_goal(str(body.get("text") or "").strip() or "Rest")
+                    body = {}
+                if body.get("op") == "say":
+                    return self.talk.from_the_mac(str(body.get("text") or "")[:1000]) | {"plan": self._plan_for_the_mac()}
+                return self.talk.plan.act(str(body.get("op") or ""), body) | {"goal": self.talk.week.goal()}
             if (method, path) == ("GET", "/api/talk"):
                 return self.talk.state()
             if (method, path) == ("POST", "/api/talk/quiet"):  # on the phone, and you say nothing
@@ -334,11 +346,21 @@ class Cloud:
             return self.talk.carry(str(body.get("id") or ""))
         return {"chats": self.talk.chats_list(str(body.get("q") or ""))}
 
+    def _by_nabh(self, text: str, voice: str, seconds: float) -> bytes | None:
+        try:
+            return self.room.model().say(text, voice, seconds)
+        except OverBudget as exc:
+            raise PermissionError(str(exc)) from None
+        except NabhError as exc:
+            if exc.kind in ("config", "auth", "quota"):
+                raise PermissionError(str(exc)) from None
+            return None
+
     def speak(self, body: dict) -> tuple[bytes, str]:
-        """The sound of one piece of text in XENIO's own voice. ``live``: you are talking to each other, so it is that fast or not at all."""
+        """The sound of one piece of text in XENIO's own voice. ``live``: you are talking to each other."""
         if body.get("live") is True and not self.voice.live:
             raise Refused("too slow for a talk", 503)
-        made = self.voice.get(str(body.get("text") or ""), 8 if body.get("live") is True else 40)
+        made = self.voice.get(str(body.get("text") or ""), 18 if body.get("live") is True else 40)
         if made is None:
             raise Refused("the phone's own voice reads this", 422)
         return made
@@ -383,9 +405,16 @@ class Cloud:
             took = [*took, x["id"]][-300:]
             self.store.put("took", took)
         since, now = int(body.get("notes_after") or 0), self.clock()
-        return {**back, "notes": [n for n in self.store.get("notes", []) if n["n"] > since and not n["tag"].startswith((AHEAD, ROUND, EVENING, PRACTICE, HEARD))], "mail": self.room.state(), "version": VERSION, "took": took, "mark": self.mark, "voice": self.voice.state(), "chats": self.chats.digest(), "apps": self.phones.apps(), "alone": self.config.get("alone") is True,
+        return {**back, "notes": [n for n in self.store.get("notes", []) if n["n"] > since and not n["tag"].startswith((AHEAD, ROUND, EVENING, PRACTICE, HEARD))], "mail": self.room.state(), "version": VERSION, "took": took, "mark": self.mark, "plan": self._plan_for_the_mac(), "voice": self.voice.state(), "chats": self.chats.digest(), "apps": self.phones.apps(),
                 "people": self.room.outreach.people(float(body.get("people_after") or 0)), "people_at": now - 1,
                 "google": print_of(self.google.load()), **({"talk": self.talk.since(int(body["talk_after"]))} if isinstance(body.get("talk_after"), int) else {})}
+
+    def _plan_for_the_mac(self) -> dict:
+        try:
+            return self.talk.plan.state() | {"goal": self.talk.week.goal()}
+        except Exception:  # noqa: BLE001 - the rest of the answer matters more
+            log.warning("Your plan could not be sent to the Mac", exc_info=True)
+            return {}
 
     # ---- all day ----
 
@@ -403,6 +432,7 @@ class Cloud:
         self.talk.left_practice()
         self.messages.step()
         self.evening.step()
+        self.talk.plan.step(self.tell)
 
     def run(self) -> None:
         self.room.recover()
@@ -512,7 +542,7 @@ def make_server(cloud: Cloud, dist: Path, port: int = PORT) -> ThreadingHTTPServ
             target = (root / ("cloud.html" if path in ("/", "/index.html") else path.lstrip("/"))).resolve()
             if not target.is_relative_to(root) or not target.is_file():
                 raise Refused("not found", 404)
-            kind = {".webmanifest": "application/manifest+json", ".apk": "application/vnd.android.package-archive"}.get(target.suffix) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            kind = {".apk": "application/vnd.android.package-archive"}.get(target.suffix) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             self._answer(200, target.read_bytes(), kind, "public, max-age=31536000, immutable" if "/assets/" in path else "no-cache")
 
     class Server(ThreadingHTTPServer):

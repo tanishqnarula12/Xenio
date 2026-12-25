@@ -1,7 +1,8 @@
 import { Check, Copy, Eye, Play, RotateCcw, X } from "lucide-react";
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import type { CodeRun, ExerciseResult } from "../api/types";
 import { useApp } from "../state/context";
+import { brackets, marked, type Mark } from "./brackets";
 
 const KEYWORDS: Record<string, string> = {
   python: "and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass print raise return True try while with yield range len input int str float list dict set",
@@ -43,8 +44,8 @@ export function runnable(language: string): string | null {
   return name in LANGUAGE_NAMES ? name : null;
 }
 
-/** Colours for code, as React elements: the code is only ever text. */
-export function highlight(code: string, language: string): ReactNode[] {
+/** Colours for code, as React elements: the code is only ever text. `marks`: brackets to put a box around. */
+export function highlight(code: string, language: string, marks?: Map<number, Mark>): ReactNode[] {
   const generic = !(language in KEYWORDS);
   const words = new Set((KEYWORDS[language] ?? GENERIC_WORDS).split(" "));
   const comment = COMMENT[language] ?? (generic ? commentFor(language) : undefined);
@@ -58,6 +59,8 @@ export function highlight(code: string, language: string): ReactNode[] {
       if (m) { flush(); out.push(<span key={key++} className="tok-comment">{m[0]}</span>); at += m[0].length; continue; }
     }
     const ch = code[at]!;
+    const mark = marks?.get(at);
+    if (mark) { flush(); out.push(<span key={key++} className={`tok-match tok-match--${mark}`}>{ch}</span>); at += 1; continue; }
     if (ch === '"' || ch === "'" || ch === "`") {
       let end = at + 1;
       while (end < code.length && code[end] !== ch && code[end] !== "\n") end += code[end] === "\\" ? 2 : 1;
@@ -89,6 +92,35 @@ export function highlight(code: string, language: string): ReactNode[] {
   }
   flush();
   return out;
+}
+
+/** The coloured code under an editor's textarea (its sibling), with a box around the bracket at the caret and the one it belongs to. */
+export function CodeUnder({ code, language }: { code: string; language: string }) {
+  const pre = useRef<HTMLPreElement>(null);
+  const [caret, setCaret] = useState(-1);
+  const look = useRef(() => {
+    const box = pre.current?.parentElement?.querySelector("textarea");
+    setCaret(box && document.activeElement === box && box.selectionStart === box.selectionEnd ? box.selectionStart : -1);
+  }).current;
+  useEffect(() => {
+    const box = pre.current?.parentElement?.querySelector("textarea");
+    if (!box) return;
+    const events = ["keyup", "mouseup", "focus", "blur", "select"] as const;
+    events.forEach((e) => box.addEventListener(e, look));
+    document.addEventListener("selectionchange", look);
+    look();
+    return () => { events.forEach((e) => box.removeEventListener(e, look)); document.removeEventListener("selectionchange", look); };
+  }, [look]);
+  useEffect(() => { const t = setTimeout(look, 20); return () => clearTimeout(t); }, [code, look]);  // the editor places the caret just after the code changes
+  const found = useMemo(() => brackets(code, language), [code, language]);
+  const { marks, guide } = useMemo(() => marked(code, found, caret), [code, found, caret]);
+  const shown = useMemo(() => highlight(code, language, marks), [code, language, marks]);
+  return (
+    <pre ref={pre} className="term__code term__code--under" aria-hidden="true">
+      <code>{shown}{"\n"}</code>
+      {guide && <i className="tok-guide" style={{ "--col": guide.column, "--from": guide.from, "--lines": guide.lines } as CSSProperties} />}
+    </pre>
+  );
 }
 
 export function TerminalBar({ label, children }: { label: string; children?: ReactNode }) {
@@ -175,7 +207,7 @@ export function CodeRunner({ language, code: start, stdin: startInput = "", task
         <div className="term__editor">
           <div className="term__gutter" aria-hidden="true">{Array.from({ length: lines }, (_, i) => <span key={i}>{i + 1}</span>)}</div>
           <div className="term__edit-area">
-            <pre className="term__code term__code--under" aria-hidden="true"><code>{highlight(code, language)}{"\n"}</code></pre>
+            <CodeUnder code={code} language={language} />
             <textarea aria-label="Your code" value={code} spellCheck={false} autoCapitalize="off" autoCorrect="off" rows={lines} onChange={(e) => setCode(e.target.value)} onKeyDown={onKey} />
           </div>
         </div>

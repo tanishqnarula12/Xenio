@@ -1,9 +1,10 @@
-import { ArrowUp, Check, Download, Ear, Keyboard, Loader2, Mic, Monitor, Play, Square, X, Zap } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { ArrowUp, Check, Ear, Keyboard, Loader2, Mic, Monitor, Play, Smartphone, Square, X, Zap } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Agent } from "../agent/Agent";
 import type { AgentLook } from "../agent/look";
 import type { useAgentPhase } from "../agent/phase";
 import type { ToolActivity } from "../api/types";
+import { inApp } from "../cloud/app";
 import { PendingApprovals } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
 import { PhantomBanner } from "../components/Phantom";
@@ -14,7 +15,7 @@ import { greeting } from "../pages/greeting";
 import { useSubtitle, VoiceBars } from "../pages/Home";
 import { useApp, useAppState } from "../state/context";
 import { href } from "../state/router";
-import { feel, install } from "./door";
+import { feel, oldIcon } from "./door";
 import type { PhoneEars } from "./useEars";
 
 const QUICK = ["Pause the music", "Next song", "Turn it up", "Open YouTube", "What's on my calendar today?", "Read my new email", "What's left on my list?"];
@@ -43,17 +44,10 @@ export function Steps({ tools }: { tools: ToolActivity[] }) {
   );
 }
 
-function InstallCard() {
-  const canInstall = useSyncExternalStore(install.subscribe, install.ready, () => false);
-  const [later, setLater] = useState(() => { try { return localStorage.getItem("xenio.install-later") === "1"; } catch { return false; } });
-  if (!canInstall || later) return null;
-  return (
-    <div className="ph-card">
-      <Download size={18} aria-hidden="true" /><p><strong>Make XENIO an app</strong><span>Its own icon, full screen</span></p>
-      <button type="button" className="ph-pill ph-pill--main" onClick={() => { feel(); void install.ask(); }}>Install</button>
-      <IconButton label="Not now" icon={X} onClick={() => { setLater(true); try { localStorage.setItem("xenio.install-later", "1"); } catch { /* asked again next time */ } }} />
-    </div>
-  );
+/** The icon from the browser: XENIO Mobile has all of this now. */
+function OldIcon() {
+  if (inApp() || !oldIcon()) return null;
+  return <div className="ph-card"><Smartphone size={18} aria-hidden="true" /><p><strong>Your Mac is in XENIO Mobile now</strong><span>Open it there: Menu, My Mac. You can remove this icon</span></p></div>;
 }
 
 /** Asked once: the phone wants a tap before it lets a page use the microphone. */
@@ -153,7 +147,7 @@ export function PhoneHome({ ears, phase, look, act, onAct, onScreen }: { ears: P
         <PhantomBanner />
         {approvals > 0 && <div className="ph-asks"><GrantChip /><PendingApprovals compact /></div>}
         <PlansToStart />
-        {turn && tools.length > 0 ? <Steps tools={tools} /> : !approvals && !typing && (canHear && ears.state === "ask" ? <HeyCard ears={ears} /> : <InstallCard />)}
+        {turn && tools.length > 0 ? <Steps tools={tools} /> : !approvals && !typing && (canHear && ears.state === "ask" ? <HeyCard ears={ears} /> : <OldIcon />)}
       </section>
       {typing ? (
         <section className="ph-type" aria-label="Type">
@@ -166,7 +160,7 @@ export function PhoneHome({ ears, phase, look, act, onAct, onScreen }: { ears: P
         <nav className="ph-keys" aria-label="XENIO">
           <button type="button" className="ph-key" onClick={() => { feel(); setTyping(true); }}><Keyboard size={24} aria-hidden="true" /><span>Type</span></button>
           <Talk level={phase.level} onPress={() => setTaps((n) => n + 1)} />
-          <button type="button" className="ph-key" onClick={() => { feel(); onScreen(); }}><Monitor size={24} aria-hidden="true" /><span>My Mac</span></button>
+          <button type="button" className="ph-key" onClick={() => { feel(); onScreen(); }}><Monitor size={24} aria-hidden="true" /><span>Screen</span></button>
         </nav>
       )}
     </div>

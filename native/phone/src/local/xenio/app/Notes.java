@@ -35,7 +35,9 @@ final class Notes {
         calls.setSound(ring, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
         calls.setVibrationPattern(new long[]{0, 700, 500, 700, 1200});
         calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        all.createNotificationChannels(Arrays.asList(notes, calls));
+        NotificationChannel quiet = new NotificationChannel("quiet", "Your plan, without a sound", NotificationManager.IMPORTANCE_LOW);
+        quiet.setShowBadge(false);
+        all.createNotificationChannels(Arrays.asList(notes, calls, quiet));
     }
 
     /** One that is here twice (the server and the Mac, or sent again) is shown once. */
@@ -53,6 +55,7 @@ final class Notes {
     static void arrived(Context c, JSONObject note) {
         if (note.has("do")) { Others.answer(c, note); return; }  // nothing to show: an answer of yours that goes out from here
         if (!fresh(c, note)) return;
+        if (MacView.seen && !note.optString("mac").isEmpty() && java.util.Arrays.asList("answer", "approval").contains(note.optString("tag"))) return;  // it is on the page that you look at
         channels(c);
         Glance.soon(c);
         if (note.optBoolean("call") && Keep.is(c, Keep.CALLS)) {
@@ -62,7 +65,7 @@ final class Notes {
             if (!CallActivity.open && c.getSystemService(NotificationManager.class).areNotificationsEnabled()) { Missed.add(c, note, false); return; }  // you were in another call, say
         }
         show(c, note, false);
-        if (SpeakService.may(c, note.optString("tag").startsWith("rem-"))) SpeakService.say(c, words(note));
+        if (!note.optBoolean("quiet") && SpeakService.may(c, note.optString("tag").startsWith("rem-"))) SpeakService.say(c, words(note));
     }
 
     static String words(JSONObject note) { return Words.aloud(note.optString("say"), note.optString("title"), note.optString("body")); }
@@ -85,11 +88,13 @@ final class Notes {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         Intent hear = new Intent(c, SpeakService.class).setAction("say." + id).putExtra("text", words(note));
         Intent talk = new Intent(c, MainActivity.class).setAction("talk." + id).putExtra("place", "talk").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        Notification.Builder made = new Notification.Builder(c, "notes").setSmallIcon(R.drawable.x).setLargeIcon(face(c)).setColor(BLUE).setContentTitle(missed ? "Missed call: " + title : title).setContentText(how.isEmpty() ? body : how)
+        Notification.Builder made = new Notification.Builder(c, note.optBoolean("quiet") ? "quiet" : "notes").setSmallIcon(R.drawable.x).setLargeIcon(face(c)).setColor(BLUE).setContentTitle(missed ? "Missed call: " + title : title).setContentText(how.isEmpty() ? body : how)
                 .setStyle(new Notification.BigTextStyle().bigText(whole)).setAutoCancel(true).setOnlyAlertOnce(again).setShowWhen(true).setCategory(missed ? Notification.CATEGORY_MISSED_CALL : Notification.CATEGORY_MESSAGE)
                 .setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         if (Missed.round(tag)) made.addAction(Missed.action(c, "Go through them"));
-        if (!Acts.on(c, made, note, id)) made.addAction(new Notification.Action.Builder(null, "Say it again", PendingIntent.getForegroundService(c, id, hear, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+        boolean quiet = note.optBoolean("quiet");
+        if (quiet) made.setTimeoutAfter(90 * 60_000);  // it is about right now: an hour and a half later nobody needs it
+        if (!Acts.on(c, made, note, id) && !quiet) made.addAction(new Notification.Action.Builder(null, "Say it again", PendingIntent.getForegroundService(c, id, hear, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         made.addAction(new Notification.Action.Builder(null, "Talk to XENIO", PendingIntent.getActivity(c, id, talk, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         c.getSystemService(NotificationManager.class).notify(id, made.build());
     }

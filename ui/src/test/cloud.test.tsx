@@ -436,8 +436,19 @@ describe("the page", () => {
     server.state = { ...server.state, mac: true, phone: "https://mac.tail1.ts.net/" };
     render(<CloudPage />);
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));
-    expect(await screen.findByText("Your Mac is on")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "https://mac.tail1.ts.net/");
+    expect(await screen.findByRole("link", { name: /^My Mac\s*On\./ })).toHaveAttribute("href", "https://mac.tail1.ts.net/"); // in a browser: its own page
+  });
+
+  it("opens your Mac inside the app: on the first screen and in the menu", async () => {
+    const native = { ready: vi.fn(), voices: () => "en-IN", say: vi.fn(), hush: vi.fn(), wake: vi.fn(), mac: vi.fn(), info: () => "{}" };
+    vi.stubGlobal("XenioApp", native);
+    server.state = { ...server.state, mac: false, phone: "https://mac.tail1.ts.net/" };
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "My Mac, it is away" }));
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^My Mac\s*Away/ }));
+    expect(native.mac.mock.calls).toEqual([["https://mac.tail1.ts.net/", ""], ["https://mac.tail1.ts.net/", ""]]);
+    delete (window as { xenioApp?: unknown }).xenioApp;
   });
 
   it("has only XENIO on the first screen, and the rest behind its menu", async () => {

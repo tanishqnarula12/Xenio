@@ -22,7 +22,7 @@ import org.json.JSONObject;
 public final class Acts extends BroadcastReceiver {
     private static final class Done extends IOException { }
 
-    private static final List<String> KNOWN = Arrays.asList("send", "stop", "rewrite", "date_in", "date_out", "heard");
+    private static final List<String> KNOWN = Arrays.asList("send", "stop", "rewrite", "date_in", "date_out", "heard", "plan_done", "plan_later");
 
     /** The buttons of a note. False when it has none, or when this Android cannot make sure that it is you: then you open the note. */
     static boolean on(Context c, Notification.Builder made, JSONObject note, int id) {
@@ -34,7 +34,7 @@ public final class Acts extends BroadcastReceiver {
             boolean asks = !a.optString("ask").isEmpty();
             Intent does = new Intent(c, Acts.class).setAction("act." + id + "." + i).putExtra("note", note.toString()).putExtra("act", a.toString()).putExtra("shown", id);
             Notification.Action.Builder b = new Notification.Action.Builder(null, a.optString("label"),
-                    PendingIntent.getBroadcast(c, id * 31 + i, does, PendingIntent.FLAG_UPDATE_CURRENT | (asks ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE))).setAuthenticationRequired(true);
+                    PendingIntent.getBroadcast(c, id * 31 + i, does, PendingIntent.FLAG_UPDATE_CURRENT | (asks ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE))).setAuthenticationRequired(!a.optString("op").startsWith("plan_"));  // your own plan needs no finger
             if (asks) b.addRemoteInput(new RemoteInput.Builder("how").setLabel(a.optString("ask")).build());
             made.addAction(b.build());
         }
@@ -63,7 +63,12 @@ public final class Acts extends BroadcastReceiver {
         PendingResult until = goAsync();
         Net.WORK.execute(() -> {
             String problem = "";
+            String[] told = {""};
             try {
+                if (op.startsWith("plan_")) {  // something in your plan for the day
+                    told[0] = Net.ask(c, "/api/plan", new JSONObject().put("op", op.substring(5)).put("id", act.optString("id"))).optString("said");
+                    throw new Done();
+                }
                 if (op.equals("heard")) { Net.ask(c, "/api/heard", new JSONObject().put("op", "send").put("chat", act.optString("id")).put("text", words)); throw new Done(); }
                 JSONObject state = Net.ask(c, "/api/mail", new JSONObject().put("op", op).put("id", act.optString("id")).put("how", how));
                 if (op.equals("rewrite")) note.put("draft", draft(state, act.optString("id"), note.optString("draft")));
@@ -72,6 +77,7 @@ public final class Acts extends BroadcastReceiver {
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (!no.isEmpty()) Notes.show(c, note, false, true, no);
                 else if (op.equals("rewrite")) Notes.show(c, note, false, true, "Written again");
+                else if (op.startsWith("plan_")) plain(c, at, note.optString("title").replaceFirst("^Now: ", ""), told[0].isEmpty() ? "Done." : told[0], 30_000);
                 else plain(c, at, note.optString("title"), op.equals("send") || op.equals("heard") ? "Sent." : op.equals("stop") ? "Stopped. It waits in your mail." : op.equals("date_in") ? "It is in your calendar." : "Left out.", 60_000);
                 Glance.soon(c);
                 until.finish();
@@ -87,7 +93,7 @@ public final class Acts extends BroadcastReceiver {
 
     /** The same note, with only how far it is. ``gone``: milliseconds after which it leaves by itself, 0: it stays. */
     private static void plain(Context c, int id, String title, String text, long gone) {
-        Notification.Builder b = new Notification.Builder(c, "notes").setSmallIcon(R.drawable.x).setColor(Notes.BLUE).setContentTitle(title).setContentText(text).setOnlyAlertOnce(true).setAutoCancel(true);
+        Notification.Builder b = new Notification.Builder(c, "notes").setSmallIcon(R.drawable.x).setColor(Notes.BLUE).setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setOnlyAlertOnce(true).setAutoCancel(true);
         if (gone > 0) b.setTimeoutAfter(gone); else b.setProgress(0, 0, true);
         c.getSystemService(NotificationManager.class).notify(id, b.build());
     }

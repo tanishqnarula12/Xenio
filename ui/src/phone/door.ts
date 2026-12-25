@@ -80,28 +80,5 @@ export async function notesOff(): Promise<void> {
   await (await worker?.pushManager.getSubscription())?.unsubscribe();
 }
 
-// ---- installing ------------------------------------------------------------------------------------------------------------------
-
-interface InstallEvent extends Event { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> }
-let offered: InstallEvent | null = null;
-const watchers = new Set<() => void>();
-const tell = () => watchers.forEach((w) => w());
-
-export function watchInstall(): void {
-  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); offered = e as InstallEvent; tell(); });
-  window.addEventListener("appinstalled", () => { offered = null; tell(); });
-}
-export const install = {
-  subscribe: (w: () => void) => { watchers.add(w); return () => { watchers.delete(w); }; },
-  ready: () => offered !== null,
-  /** opened from its icon already */
-  done: () => window.matchMedia?.("(display-mode: standalone)").matches === true,
-  ask: async () => {
-    const event = offered;
-    if (!event) return;
-    await event.prompt();
-    await event.userChoice;
-    offered = null; // a prompt can be used once
-    tell();
-  },
-};
+/** The icon that was made from the browser before XENIO Mobile had everything. */
+export const oldIcon = (): boolean => window.matchMedia?.("(display-mode: standalone)").matches === true;

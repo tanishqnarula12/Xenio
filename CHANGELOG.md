@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **My day:** say in the evening call (or the chat, or on the page) what tomorrow is for, and XENIO plans it round your calendar. "You decide" and a chill day are there too, and the
+  day repairs itself when you are late, tired or need longer. On the phone and on the Mac's Today page.
+- **Daily things:** "gym every day but Sunday at six" once, and it has its place in each day, with a streak.
+- **Your week on Sundays:** a short call about how it went, and one thing for the next week.
+- **XENIO's own voice kept on the phone**, if you want it (132 MB): fetched once, checked, and used when your server cannot be reached and the phone is quick enough.
+- **Pace** in the DSA coach: a discipline score with its four parts, your own patterns (when you work, which weekday slips, speed, first tries, breaks), and when your
+  sheet is done at this speed. Also in the chat: "what's my DSA pace".
+- **The bracket at the cursor and its partner get a box** in every code editor of the coach, with a line between them; one without a partner is red.
+- **My Mac inside XENIO Mobile:** the Mac's page opens in the app itself, with its microphone, "Hey XENIO", downloads and the way back. The phone is allowed once on the Mac.
 - **Ordinary mail that is worth it:** XENIO tells you of kind words, good news and invitations, and answers a nice mail from a real person with a few words (three a day to people
   you do not know yet; a second model reads each one first). Placement mail is always read and told, also over a college list, and what cannot wait is a call.
   Advertising, newsletters and frauds stay silent.
@@ -40,7 +49,14 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - **The XENIO charm:** a plan, a drawing and a face for a small astronaut that talks ([docs/CHARM.md](docs/CHARM.md)).
 - **Mark and ask** in lessons, and solutions in the language you are coding in.
 
+### Removed
+- The web app for the phone (installing XENIO from the browser): XENIO Mobile does all of it. The pages still open in a browser.
+
 ### Fixed
+- One voice on the phone: with the Mac off, answers no longer change between XENIO's voice and the phone's own. The same voice at Nabh helps when the small server is
+  too slow, a late sentence is waited for, and an answer that began in one voice ends in it. Hindi has its own voice there, too.
+- The heat map on the profile shows the days that a lifeline saved, like the one on the DSA page, and such a day says so when you open it.
+- In the lesson editor the coloured code was smaller than what you type, so the cursor stood beside its letter.
 - A call about a mail no longer writes over the reminders' own note, which made the server refuse the Mac; a server with that damage repairs itself.
 - A server that answers with an error says so, and can be updated from the page.
 - Mail opens at once with what it last knew, also when the server answers slowly, and a Mac that is newer than its server says so.

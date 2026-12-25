@@ -206,6 +206,7 @@ export class DemoApi implements XenioApi {
   async lesson(): Promise<never> { throw new Error("lessons are not available in demo mode"); }
   async dsa(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaReport(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
+  async dsaPace(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaDay(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaProblems(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
   async dsaProfile(): Promise<never> { throw new Error("the DSA coach is not available in demo mode"); }
@@ -251,6 +252,7 @@ export class DemoApi implements XenioApi {
   async brief(): Promise<import("./types").DailyBriefData> {
     throw new Error("the daily brief reads your real calendar, mail and coach: not available in demo mode");
   }
+  async plan(): Promise<import("../plan/types").PlanHere> { return { on: false }; }
   async notifications(): Promise<import("./types").NotificationCentre> {
     return { items: this.demoNotes, unread: this.demoNotes.filter((n) => !n.read).length, available: true };
   }

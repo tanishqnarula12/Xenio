@@ -1,7 +1,7 @@
 // What one day on the heat map holds (2026-12-14: "if I click on a particular day it must show which lesson and whatever progress was
 // completed that day"). Everything comes from the coach's own record for that date: solves, attempts, time, lesson steps, drills,
 // interviews, contests, weekly tests and badges. Lesson steps answered before 2026-12-14 have no time, so those days say "opened".
-import { BookOpen, CheckCircle2, CircleDashed, Clock, Medal, Mic, RotateCcw, Swords, Trophy, X, Zap } from "lucide-react";
+import { BookOpen, CheckCircle2, CircleDashed, Clock, Heart, Medal, Mic, RotateCcw, Swords, Trophy, X, Zap } from "lucide-react";
 import type { DsaDay } from "../api/types";
 import { ErrorNote } from "../components/ui";
 import { useApp } from "../state/context";
@@ -40,7 +40,8 @@ export function DayDetail({ day, onClose }: { day: string; onClose: () => void }
         </div>
         <button type="button" className="dd__close" onClick={onClose} aria-label="Close the day"><X size={15} aria-hidden="true" /></button>
       </header>
-      {res.error ? <ErrorNote message={res.error} /> : !d ? <p className="meta">Loading…</p> : d.empty ? <p className="meta">Nothing recorded on this day.</p> : (
+      {d?.lifeline && <p className="dd__life"><Heart size={13} aria-hidden="true" /> Covered by a lifeline{d.lifeline !== day ? `, used on ${new Date(`${d.lifeline}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long" })}` : ""}</p>}
+      {res.error ? <ErrorNote message={res.error} /> : !d ? <p className="meta">Loading…</p> : d.empty ? <p className="meta">{d.lifeline ? "Nothing solved. A lifeline kept your streak." : "Nothing recorded on this day."}</p> : (
         <div className="dd__body">
           {d.solved.length > 0 && <Group icon={<CheckCircle2 size={14} aria-hidden="true" />} title="Solved">
             {d.solved.map((p) => <li key={p.id}><a href={href("practice", String(p.id))}>{p.title}</a>

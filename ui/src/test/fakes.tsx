@@ -78,6 +78,7 @@ export class FakeApi implements XenioApi {
   async foundryFile(): Promise<ArrayBuffer> { return new ArrayBuffer(0); }
   post: MailState = mailState();
   mail = vi.fn(async (_s?: AbortSignal): Promise<MailState> => this.post);
+  plan = vi.fn(async (_op?: string, _extra?: Record<string, unknown>): Promise<import("../plan/types").PlanHere> => ({ on: false }));
   mailOp = vi.fn(async (_op: MailOp, _extra?: Record<string, unknown>): Promise<MailState> => this.post);
   cloud = vi.fn(async (_op: "begin" | "update" | "leave", _extra?: { line?: string; anyway?: boolean }): Promise<MailState> => this.post);
   cloudScript = vi.fn(async () => ({ script: "bash" }));
@@ -158,6 +159,7 @@ export class FakeApi implements XenioApi {
   upload = vi.fn(async (f: File): Promise<import("../api/types").UploadedFile> => ({ id: "f1", name: f.name, size: f.size, kind: "text", mime: "" }));
   dsa = vi.fn(async (): Promise<import("../api/types").DsaStatus> => { throw new Error("no DSA in this test"); });
   dsaReport = vi.fn(async (_p: "week" | "month"): Promise<import("../api/types").DsaReport> => { throw new Error("no DSA in this test"); });
+  dsaPace = vi.fn(async (): Promise<import("../api/types").DsaPace> => { throw new Error("no DSA in this test"); });
   dsaDay = vi.fn(async (_d: string): Promise<import("../api/types").DsaDay> => { throw new Error("no DSA in this test"); });
   dsaProblems = vi.fn(async (): Promise<{ problems: import("../api/types").DsaListItem[] }> => { throw new Error("no DSA in this test"); });
   dsaProfile = vi.fn(async (): Promise<import("../api/types").DsaProfile> => { throw new Error("no DSA in this test"); });

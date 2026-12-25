@@ -1,5 +1,6 @@
 """How notifications sound (app/mail/aloud.py), and the morning brief on the phone: at its time, once, with your name."""
 
+import threading
 import asyncio
 from datetime import datetime
 from types import SimpleNamespace
@@ -135,6 +136,7 @@ def test_a_reminder_of_the_mac_comes_again_the_next_day(monkeypatch):
     from app.ui import remote as r
     sent = []
     one = r.Remote.__new__(r.Remote)
+    one._lock = threading.RLock()
     one.kept, one.tailnet, one._post, one.apps = SimpleNamespace(on=True, push_key="k", devices=[]), SimpleNamespace(host=""), None, lambda: {"apps": [{"id": "a", "endpoint": "https://x"}]}
     monkeypatch.setattr(r.push, "send", lambda sub, note, *a, **k: sent.append((note, a)))
     for at in (1000.0, 87400.0):

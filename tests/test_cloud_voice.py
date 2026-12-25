@@ -150,6 +150,104 @@ def test_over_the_line(phone, speaks, tmp_path):  # noqa: F811
     server.server_close()
 
 
+# ---- while your Mac is off: Nabh and this server, and one voice (2026-12-25: "sometimes it's XENIO's voice, sometimes another") ----
+
+class Hosted:
+    """Nabh's voice, made up."""
+
+    def __init__(self, slow=0.0, gives=b"OggS nabh"):
+        self.slow, self.gives, self.asked = slow, gives, []
+
+    def __call__(self, text, name, seconds):
+        self.asked.append((text, name))
+        time.sleep(self.slow)
+        if isinstance(self.gives, Exception):
+            raise self.gives
+        return self.gives
+
+
+@pytest.fixture
+def two(speaks, monkeypatch):
+    monkeypatch.setattr(voice, "HEAD", 0.15)
+    monkeypatch.setattr(voice, "unpacked", lambda data: (np.array([0.05, -0.05] * 24000, dtype=np.float32), 24000))
+    speaks.speaker.speed = 0.5  # as slow as the real one
+    speaks.voice._hosted = speaks.hosted = Hosted()
+    return speaks
+
+
+def test_a_slow_server_talks_with_xenio_s_voice_too_when_nabh_helps(two, phone):  # noqa: F811
+    phone.voice = two.voice
+    assert two.voice.live and phone.speak({"text": "Good evening, sir.", "live": True})[1] in ("audio/ogg", "audio/mp4", "audio/wav")
+    assert two.hosted.asked == [("Good evening, sir.", "af_heart")] and not two.engine.said  # the same speaker as on the Mac
+    phone.speak({"text": "Good evening, sir."})
+    assert len(two.hosted.asked) == 1  # kept
+
+
+def test_whoever_is_first_wins_and_a_no_from_one_is_not_the_end(two):
+    two.hosted.slow = 0.8
+    assert two.voice.get("Nabh is slow today.") and [t for t, _ in two.engine.said] == ["Nabh is slow today."]
+    two.hosted.slow, two.engine.slow = 0.3, 1.5
+    assert two.voice.get("Now the server is slow.") and len(two.hosted.asked) == 2
+    two.hosted.gives, two.engine.slow = None, 0.0
+    assert two.voice.get("Nabh fails.") and two.voice.nabh  # asked again the next time
+    two.engine.broken = True
+    assert two.voice.get("Both fail.") is None
+
+
+def test_no_money_and_no_key_are_not_asked_about_every_sentence(two):
+    two.hosted.gives = PermissionError("this month's limit is reached")
+    assert two.voice.get("One.") and two.voice.get("Two.") and len(two.hosted.asked) == 1 and not two.voice.live
+    two.voice._rests = -1e9
+    two.hosted.gives = b"OggS"
+    assert two.voice.live
+
+
+def test_hindi_has_the_voice_that_it_has_on_the_mac(two):
+    assert two.voice.get("नमस्ते सर") and two.hosted.asked == [("नमस्ते सर", "hf_alpha")] and not two.engine.said
+    two.hosted.gives = None
+    assert two.voice.get("फिर मिलेंगे") is None and not two.engine.said  # the server's own model cannot say it
+    assert two.voice.get("你好你好") is None and len(two.hosted.asked) == 2
+
+
+def test_sounds_are_made_ahead_two_at_a_time(two):
+    two.hosted.slow = 0.1
+    monkey, now, most = two.hosted.__class__.__call__, [0], [0]
+
+    def counted(text, name, seconds):
+        now[0] += 1
+        most[0] = max(most[0], now[0])
+        try:
+            return monkey(two.hosted, text, name, seconds)
+        finally:
+            now[0] -= 1
+
+    two.voice._hosted = counted
+    two.voice.ahead([f"Sentence number {i}." for i in range(4)], 5)
+    end = time.time() + 5
+    while len(list(two.voice.folder.glob("*"))) < 4 and time.time() < end:
+        time.sleep(0.02)
+    assert most[0] == 2 and len(two.hosted.asked) == 4
+
+
+def test_what_nabh_made_sounds_like_what_is_made_here():
+    rate = 24000
+    word, still = 0.03 * np.sin(np.arange(rate) / 20), np.zeros(rate)
+    made = voice.closer(np.concatenate([still, word, still, still, word, still]), rate)
+    assert 2.4 < len(made) / rate < 2.8  # both words, and half a second between them
+    assert len(voice.closer(np.zeros(rate), rate)) == rate and len(voice.closer(np.zeros(0), rate)) == 0
+
+
+def test_the_cost_of_the_voice_is_counted_and_stops_at_the_limit(phone):  # noqa: F811
+    phone.config["nabh_key"] = "k"
+    phone.room._model = lambda: SimpleNamespace(say=lambda text, name, seconds: b"OggS")
+    assert phone._by_nabh("x" * 1000, "af_heart", 5) == b"OggS"
+    spent = phone.store.get("spent", {})[phone.room.now().strftime("%Y-%m")]
+    assert abs(spent - 0.15) < 1e-6
+    phone.store.put("spent", {phone.room.now().strftime("%Y-%m"): 1e6})
+    with pytest.raises(PermissionError):
+        phone._by_nabh("Hello", "af_heart", 5)
+
+
 def test_the_mac_says_which_voice_it_is(phone):  # noqa: F811
     back = phone.ask("POST", "/api/mac", {"tz": "Asia/Kolkata", "voice": "bf_emma"})
     assert phone.voice.name() == "bf_emma" and back["voice"] == {"on": False, "speed": 0, "live": False, "helps": True}

@@ -2,7 +2,7 @@
 // figure moves by the words themselves: open sounds are loud, stops are quiet, and each word the phone reports sets the time right again.
 
 const A_LETTER = 66, A_STOP = 260; // milliseconds, at the voice's normal pace
-const STARTS_WITHIN = 3500, MADE_WITHIN = 11000; // a phone without a voice says nothing, not even that it failed. In the app your server makes the sound first
+const STARTS_WITHIN = 3500, MADE_WITHIN = 26000; // a phone without a voice says nothing, not even that it failed. In the app your server makes the sound first
 
 const loud = (c: string): number => (/[aeiouyàáâäèéêëìíîïòóôöùúûü\u0904-\u0914\u093e-\u094c]/i.test(c) ? 0.8 : /[\s.,!?;:।\-–]/.test(c) ? 0 : /[bdgjlmnrvwz\u0915-\u0939]/i.test(c) ? 0.42 : 0.2);
 

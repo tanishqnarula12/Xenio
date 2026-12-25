@@ -255,3 +255,5 @@ html.phone :is(button, [role="button"], .ph-tab, .ph-chip) { user-select: none; 
 .hd-money { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: 18px; background: var(--surface-1); color: var(--ink-2); } .hd-money svg { flex: none; }
 .hd-rest li > span:nth-of-type(1) { flex: 1; min-width: 0; } .hd-rest li > span .meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ph-rows.hd-rest li > span.meta { flex: none; }
 .ph-rows .ca-row.hd-app { padding-left: 34px; min-height: 44px; }
+.ph-top__two { display: flex; gap: 8px; }
+button.ph-trouble { border: 0; font-family: inherit; cursor: pointer; }
