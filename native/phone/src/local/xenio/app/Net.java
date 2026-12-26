@@ -67,6 +67,8 @@ final class Net {
                     return NEVER;
                 }
                 if (status != 200) return LATER;
+                int voice = line.getHeaderFieldInt("X-Voice", -1);  // the one that you chose: this phone's own mouth speaks with it too
+                if (voice >= 0 && voice != Keep.at(c).getInt("voice_sid", Speaker.HEART)) Keep.at(c).edit().putInt("voice_sid", voice).apply();
                 int all = 0;
                 try (InputStream in = line.getInputStream(); FileOutputStream out = new FileOutputStream(into)) {
                     byte[] some = new byte[8192];

@@ -14,6 +14,7 @@ VOICES = ("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_n
           "bm_lewis ef_dora em_alex ff_siwis hf_alpha hf_beta hm_omega hm_psi if_sara im_nicola jf_alpha jf_gongitsune jf_nezumi "
           "jf_tebukuro jm_kumo pf_dora pm_alex pm_santa zf_xiaobei zf_xiaoni zf_xiaoxiao zf_xiaoyi zm_yunjian zm_yunxi zm_yunxia "
           "zm_yunyang em_santa").split()
+ENGLISH = tuple(v for v in VOICES if v[0] in "ab")  # American and British: those you can choose in Settings (the others are for other languages)
 LATIN_ONLY = re.compile(r"^[\x00-\x7F -ɏ‐-›€]*$")  # English and Latin text, punctuation, quotes, dashes
 # 2026-12-16 ("still the old voice playing"): one ₹ or emoji sent a whole English sentence to the remote voice. Symbols are now
 # said or dropped here; only letters of another script (Hindi, Chinese...) still go to the remote voice.

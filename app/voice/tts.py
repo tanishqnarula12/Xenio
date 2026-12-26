@@ -13,6 +13,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from urllib.parse import urlsplit
 
 import httpx
@@ -58,6 +59,18 @@ class TTSProvider(ABC):
     def warm(self) -> None:
         """Get ready for a request that is about to come (e.g. open the network connection)."""
         return None
+
+    def current_voice(self) -> str:
+        """Its name, as the model calls it. "" when there is nothing to choose."""
+        return ""
+
+    def use_voice(self, voice: str) -> None:
+        """From the next sentence on (Settings, Voice)."""
+        return None
+
+    async def sample(self, text: str, voice: str) -> bytes:
+        """``text`` once in another voice, as WAV. The voice that XENIO speaks with stays as it is."""
+        raise TTSError("this speech service has one voice only")
 
     async def aclose(self) -> None:
         return None
@@ -149,12 +162,21 @@ class OpenAICompatibleTTS(TTSProvider):
     def host(self) -> str:
         return urlsplit(self._settings.api_url).netloc
 
-    async def synthesize(self, text: str) -> bytes:
+    def current_voice(self) -> str:
+        return self._settings.voice
+
+    def use_voice(self, voice: str) -> None:
+        self._settings = replace(self._settings, voice=voice)
+
+    async def sample(self, text: str, voice: str) -> bytes:
+        return await self.synthesize(text, voice)
+
+    async def synthesize(self, text: str, voice: str = "") -> bytes:
         text = text.strip()
         if not text:
             raise TTSError("Nothing to synthesize")
         s = self._settings
-        voice = self.voice_for(text) or s.voice
+        voice = voice or self.voice_for(text) or s.voice
         body = {"model": s.model, "input": text, "voice": voice, "response_format": s.response_format}
         event(log, "TTS started", host=self.host, model=s.model, voice=voice, chars=len(text))
         started = time.monotonic()
@@ -220,6 +242,12 @@ class OpenAICompatibleTTS(TTSProvider):
     async def aclose(self) -> None:
         self._warmer.cancel()
         await self._client.aclose()
+
+
+def voice_of(tts, settings: TTSSettings) -> str:
+    """The voice that XENIO speaks with now: the one chosen in Settings, else the one in .env."""
+    now = getattr(tts, "current_voice", None)
+    return (now() if now is not None else "") or settings.voice
 
 
 def create_tts(settings: TTSSettings) -> TTSProvider | None:

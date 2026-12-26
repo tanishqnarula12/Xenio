@@ -34,6 +34,7 @@ from app.safety.policy import secret_env_values
 from app.ui.approvals import WebConfirmer
 from app.ui.assistant import AssistantState
 from app.ui.events import EventHub
+from app.voice.kokoro import ENGLISH as ENGLISH_VOICES
 
 log = logging.getLogger("xenio.ui")
 
@@ -47,13 +48,15 @@ SETTINGS_DEFAULTS = {"motion": "system", "speak_replies": True, "orb_detail": "a
                      "orb_overlay": True, "orb_overlay_mode": "active", "summon_shortcut": "triple_space",
                      "summon_interval_ms": 450, "device_location": False, "orb_summon_mode": "choose",
                      "activity_retention_days": 90, "text_size": "default", "speak_notifications": True,
-                     "talk_back": False, "realtime_model": "deepseek-v4-1-flash", "read_notices": "off", "notice_apps": {}}
+                     "talk_back": False, "realtime_model": "deepseek-v4-1-flash", "read_notices": "off", "notice_apps": {},
+                     "voice": ""}  # "": the one in .env (TTS_VOICE)
 SETTINGS_SCHEMA = {"motion": ("system", "full", "reduced"), "speak_replies": bool, "orb_detail": ("auto", "low", "high"),
                    "notifications": bool, "transcript_lines": int, "wake_word": bool, "desktop_notifications": bool,
                    "voice_approvals": bool, "orb_overlay": bool, "orb_overlay_mode": ("active", "always"),
                    "summon_shortcut": ("triple_space", "ctrl_option_space", "off"), "summon_interval_ms": int,
                    "device_location": bool, "orb_summon_mode": ("choose", "chat", "talk"),
                    "activity_retention_days": (7, 30, 90, 365), "text_size": ("default", "large"),
+                   "voice": ("", *ENGLISH_VOICES),
                    "speak_notifications": bool, "talk_back": bool, "read_notices": ("off", "names", "all"),
                    "notice_apps": dict,  # app -> False when its notifications are not read out (app/notices.py)
                    "realtime_model": ("auto", "llama-3-70b-instruct", "deepseek-v4-1-flash", "qwen2-5-vl-72b",
@@ -169,6 +172,8 @@ class UiController:
         self._request_now = ""
         self.timings: dict[str, list[int]] = {}  # measured latencies (ms) reported by the orb, newest last
         self.voice_problem = ""  # why the talk engine is not running, in words
+        self._phrases_task: asyncio.Task | None = None  # XENIO's quick phrases, made again in the voice you chose
+        self._use_voice(self.ui_settings()["voice"])
         self.startup_notes: list[tuple[str, str]] = []  # recoveries done while XENIO started (recorded in Activity)
 
     # ---- loop plumbing ------------------------------------------------------------------------------------------
@@ -2066,7 +2071,8 @@ class UiController:
         engine = self.voice
         return {"stt": self.stt is not None, "tts": self.tts is not None, "engine": engine is not None,
                 "wake": bool(engine is not None and engine.wake_available and engine.wake_enabled),
-                "wake_phrase": self.settings.voice.wake_phrase, "problem": self.voice_problem or None}
+                "wake_phrase": self.settings.voice.wake_phrase, "problem": self.voice_problem or None,
+                "default_voice": self.settings.tts.voice, "voices": list(ENGLISH_VOICES) if getattr(self.tts, "current_voice", None) else []}
 
     # ---- backups to Google Drive (app/backup.py): sealed here, the passphrase never leaves the Mac ----------------------
 
@@ -2399,7 +2405,28 @@ class UiController:
             raise UiError("speech recognition did not answer in time", 504) from None
         return {"text": str(text or "").strip()}
 
-    def speak(self, text: str) -> bytes:
+    def speaking_voice(self) -> str:
+        """The voice of every word that XENIO says, also on your server and your phone."""
+        from app.voice.tts import voice_of
+
+        return voice_of(self.tts, self.settings.tts)
+
+    def _use_voice(self, name: str) -> None:
+        """From the next sentence on. ``name``: "" for the one in .env."""
+        use = getattr(self.tts, "use_voice", None)
+        if use is None:
+            return
+        use(name or self.settings.tts.voice)
+        fillers = getattr(getattr(self, "voice", None), "fillers", None)
+        if fillers is not None and self.loop is not None:
+            def again() -> None:
+                fillers.use_voice(self.speaking_voice())
+                self._phrases_task = asyncio.ensure_future(fillers.warm())
+
+            self.loop.call_soon_threadsafe(again)
+
+    def speak(self, text: str, voice: str = "") -> bytes:
+        """``voice``: a sample of another one than XENIO's own."""
         if self.tts is None:
             raise UiError("XENIO's voice is not set up yet: run `xenio setup`", 503)
         from app.voice.speech_text import to_speakable
@@ -2407,12 +2434,14 @@ class UiController:
         words = to_speakable(text or "")
         if not words.strip():
             raise UiError("there is nothing to say", 422)
+        if voice and voice not in ENGLISH_VOICES:
+            raise UiError("there is no such voice", 422)
         if self.voice is not None:  # the page is about to play this: XENIO stops talking first, never two voices at once
             self.loop.call_soon_threadsafe(self.voice.hush)
         from app.voice.tts import TTSError
 
         try:
-            return self.run(self.tts.synthesize(words[:3000]), timeout=60)
+            return self.run(self.tts.sample(words[:200], voice) if voice else self.tts.synthesize(words[:3000]), timeout=60)
         except TTSError as exc:
             raise UiError(f"speech output failed: {exc}", 502) from None
         except TimeoutError:
@@ -3703,6 +3732,8 @@ class UiController:
                              name="xenio-orb-toggle", daemon=True).start()
         if self.voice is not None:
             self.voice.talk_back = bool(current["talk_back"])
+        if "voice" in changed:
+            self._use_voice(current["voice"])
         if "realtime_model" in (payload or {}):
             self._lock_realtime(current["realtime_model"])
         if self.voice is not None and self.voice.wake_enabled != current["wake_word"]:

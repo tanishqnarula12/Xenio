@@ -156,6 +156,10 @@ export interface VoiceInfo {
   wake?: boolean;
   wake_phrase?: string;
   problem?: string | null;
+  /** those that you can choose from, by the model's own names; empty when the speech service has one only */
+  voices?: string[];
+  /** the one in .env, until you choose */
+  default_voice?: string;
 }
 
 export interface ChatSummary { id: string; title: string; created: string; updated: string; messages: number; imported: boolean; pinned?: boolean; kind?: "chat" | "phantom"; }
@@ -686,6 +690,8 @@ export interface UiSettings {
   orb_summon_mode?: "choose" | "chat" | "talk";
   activity_retention_days?: 7 | 30 | 90 | 365;
   text_size?: "default" | "large";
+  /** "": the one in .env */
+  voice?: string;
 }
 
 // ---- The Foundry -----------------------------------------------------------------------------------------------------

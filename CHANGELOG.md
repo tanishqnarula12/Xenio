@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **Choose XENIO's voice:** 28 voices in Settings, Voice, each with a button to hear it. It is used from the next reply on, without a restart, and your server and your phone
+  speak with the same one ([#1](https://github.com/tanishqnarula12/Xenio/issues/1)).
 - **My day:** say in the evening call (or the chat, or on the page) what tomorrow is for, and XENIO plans it round your calendar. "You decide" and a chill day are there too, and the
   day repairs itself when you are late, tired or need longer. One line takes everything in your own words; each thing can be changed, moved or deleted, with Undo. On the phone and on the
   Mac, under My day in the menu; on a weak line it shows the day as it was, and it says so when the server is away or too old.

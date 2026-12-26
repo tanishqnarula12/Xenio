@@ -9,7 +9,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
-/** XENIO's own voice, made on this phone: the same Kokoro model and the same speaker as on your Mac and your server (app/voice/kokoro.py). Nothing of Android in here. */
+/** XENIO's own voice, made on this phone: the same Kokoro model and the same voice as on your Mac and your server (app/voice/kokoro.py). Nothing of Android in here. */
 final class Speaker {
     static final int HEART = 3;  // "af_heart"
     private static final String TRY = "Good morning. It is a quarter past nine, your calendar is clear until noon, and the first thing for today is your assignment.";
@@ -28,17 +28,17 @@ final class Speaker {
     }
 
     /** As a WAV. Empty when nothing came. */
-    byte[] say(String text) {
-        GeneratedAudio made = model.generate(text, HEART, 1f);
+    byte[] say(String text, int voice) {
+        GeneratedAudio made = model.generate(text, voice >= 0 && voice < model.getNumSpeakers() ? voice : HEART, 1f);
         float[] all = made == null ? null : made.getSamples();
         return all == null || all.length == 0 ? new byte[0] : wav(louder(all), made.getSampleRate());
     }
 
     /** Seconds of speech in one second of work: above 1 it can talk without gaps. The first words are slower, so they do not count. */
     float speed() {
-        say("Hello.");
+        say("Hello.", HEART);
         long began = System.nanoTime();
-        byte[] made = say(TRY);
+        byte[] made = say(TRY, HEART);
         double took = (System.nanoTime() - began) / 1e9;
         return made.length == 0 ? 0 : (float) (seconds(made) / Math.max(0.01, took));
     }

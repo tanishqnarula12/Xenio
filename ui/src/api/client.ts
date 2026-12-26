@@ -151,7 +151,8 @@ export interface XenioApi {
   settings(signal?: AbortSignal): Promise<UiSettings>;
   saveSettings(changes: Partial<UiSettings>): Promise<UiSettings>;
   transcribe(wav: Blob): Promise<{ text: string }>;
-  speak(text: string, signal?: AbortSignal): Promise<ArrayBuffer>;
+  /** `voice`: a sample of another one than XENIO's own */
+  speak(text: string, signal?: AbortSignal, voice?: string): Promise<ArrayBuffer>;
   voiceListen(): Promise<{ listening: boolean }>;
   voiceFinish(): Promise<{ finished: boolean }>;
   voiceHands(on: boolean): Promise<{ hands: boolean }>;
@@ -438,8 +439,8 @@ export class HttpApi implements XenioApi {
   transcribe(wav: Blob) {
     return this.request<{ text: string }>("POST", "/voice/transcribe", { raw: wav, type: wav.type || "audio/wav", timeout: 70_000 });
   }
-  speak(text: string, signal?: AbortSignal) {
-    return this.request<ArrayBuffer>("POST", "/voice/speak", { body: { text }, binary: true, signal, timeout: 70_000 });
+  speak(text: string, signal?: AbortSignal, voice?: string) {
+    return this.request<ArrayBuffer>("POST", "/voice/speak", { body: voice ? { text, voice } : { text }, binary: true, signal, timeout: 70_000 });
   }
   voiceListen() { return this.request<{ listening: boolean }>("POST", "/voice/listen", { body: {} }); }
   voiceFinish() { return this.request<{ finished: boolean }>("POST", "/voice/finish", { body: {} }); }

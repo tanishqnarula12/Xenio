@@ -662,7 +662,8 @@ def _handler_for(server: UiServer):
                     said = {**said, "text": after_wake_words(said["text"], ctl.settings.name)}
                 return self._json(200, said)
             if method == "POST" and route == "/voice/speak":
-                audio = ctl.speak(str(self._payload().get("text") or ""))
+                p = self._payload()
+                audio = ctl.speak(str(p.get("text") or ""), str(p.get("voice") or ""))
                 return self._send(200, audio, "audio/wav", {"Cache-Control": "no-store"})
             raise UiError("not found", 404)
 

@@ -67,7 +67,7 @@ final class Mouth {
     private static boolean say(Context c, String text, File into) {
         try {
             LATER.removeCallbacks(REST);
-            byte[] made = load(c).say(Words.said(text));
+            byte[] made = load(c).say(Words.said(text), Keep.at(c).getInt("voice_sid", Speaker.HEART));
             LATER.postDelayed(REST, RESTS);
             if (made.length == 0) return false;
             Files.write(into.toPath(), made);

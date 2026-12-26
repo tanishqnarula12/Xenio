@@ -221,21 +221,31 @@ class FillerBank:
         return self._dir / (hashlib.sha1(f"{self._voice}|{text}".encode()).hexdigest()[:16] + ".wav")
 
     async def warm(self) -> int:
-        """Load cached phrases and synthesize missing ones (in the background at start-up)."""
+        """Load cached phrases and synthesize missing ones (in the background at start-up, and when you choose another voice)."""
         self._dir.mkdir(parents=True, exist_ok=True)
+        voice = self._voice
         for text in self._phrases:
+            if self._voice != voice:
+                break  # another voice was chosen meanwhile: that round makes them all
             path = self._path(text)
             try:
                 if path.is_file():
                     pcm, rate = decode_wav(path.read_bytes())
                 else:
                     data = await self._tts.synthesize(text)
+                    if self._voice != voice:
+                        break
                     path.write_bytes(data)
                     pcm, rate = decode_wav(data)
                 self._audio[text] = (pcm[:, 0] if pcm.ndim == 2 else pcm, rate)
             except Exception as exc:  # a missing filler only means silence there
                 log.debug("Filler not available: %s (%s)", text, exc)
         return len(self._audio)
+
+    def use_voice(self, voice: str) -> None:
+        """What was made in the old voice is not said any more. ``warm`` makes it in the new one."""
+        if voice != self._voice:
+            self._voice, self._audio = voice, {}
 
     def get(self, text: str) -> tuple[np.ndarray, int] | None:
         return self._audio.get(text)

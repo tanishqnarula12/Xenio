@@ -58,6 +58,22 @@ class LocalKokoroTTS(TTSProvider):
     def can_speak(self, text: str) -> bool:
         return kokoro.can_speak(text)
 
+    def current_voice(self) -> str:
+        return self.voice
+
+    def use_voice(self, voice: str) -> None:
+        if voice in VOICES:
+            self.voice = voice
+
+    async def sample(self, text: str, voice: str) -> bytes:
+        try:
+            made = await asyncio.to_thread(self.say_as, text, voice)
+        except Exception as exc:  # noqa: BLE001 - a broken model
+            raise TTSError(f"local voice failed: {type(exc).__name__}: {str(exc)[:120]}") from exc
+        if made is None or not len(made[0]):
+            raise TTSError("the local voice made no audio")
+        return wav_bytes((np.clip(made[0], -1.0, 1.0) * 32767).astype(np.int16), made[1])
+
     def _load(self):
         if self._engine is None:
             started = time.monotonic()
@@ -142,6 +158,18 @@ class RoutedTTS(TTSProvider):
     def voice_for(self, text: str) -> str | None:
         voice_for = getattr(self.remote, "voice_for", None)
         return self.local.voice if self._pick(text) is self.local or voice_for is None else voice_for(text)
+
+    def current_voice(self) -> str:
+        return self.local.voice
+
+    def use_voice(self, voice: str) -> None:
+        """Both: a sentence that the remote one has to say keeps the same voice."""
+        self.local.use_voice(voice)
+        if self.remote is not None:
+            self.remote.use_voice(voice)
+
+    async def sample(self, text: str, voice: str) -> bytes:
+        return await (self.remote if self._local_broken and self.remote is not None else self.local).sample(text, voice)
 
     def _failed(self, exc: Exception) -> bool:
         """The local voice broke: from now on the remote one speaks (said once in the log)."""
