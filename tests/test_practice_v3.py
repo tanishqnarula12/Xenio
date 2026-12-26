@@ -4,6 +4,7 @@ import pytest
 
 from app.teacher import bigo
 from tests.test_judge import PY, two_sum_problem, world  # noqa: F401 - fixture
+from tests.where import walled
 
 
 @pytest.mark.parametrize("mine,expected,verdict", [
@@ -26,6 +27,7 @@ def _accepted(world):
     return coach, nabh, p
 
 
+@walled
 def test_slower_than_expected_comes_back_as_a_re_solve_tomorrow(world):
     coach, nabh, p = _accepted(world)
     nabh.chat = lambda messages, **kw: "TIME: O(n^2)\nSPACE: O(1)\nWHY: two nested loops."
@@ -41,6 +43,7 @@ def test_slower_than_expected_comes_back_as_a_re_solve_tomorrow(world):
     assert item["optimise"] is False
 
 
+@walled
 def test_as_fast_as_expected_changes_no_schedule(world):
     coach, nabh, p = _accepted(world)
     before = {r["id"]: r["due"] for r in coach.resolves()["upcoming"]}

@@ -17,6 +17,8 @@ import statistics
 import time
 from pathlib import Path
 
+from app import host
+
 STAGES = ("capture", "perception", "model", "action", "verification", "task")
 FILE = "desktop-metrics.jsonl"
 MAX_BYTES = 1_000_000  # then the older half is dropped
@@ -47,11 +49,7 @@ def record(stage: str, ms: float, folder: Path | None = None, **fields) -> None:
         path = _path(folder)
         path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps({"t": round(time.time(), 1), "stage": stage, "ms": round(float(ms), 1), **fields}) + "\n"
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)  # one small append: processes do not interleave
-        try:
-            os.write(fd, line.encode())
-        finally:
-            os.close(fd)
+        host.add_line(path, line.encode())
         if path.stat().st_size > MAX_BYTES:
             _prune(path)
     except Exception:  # noqa: BLE001

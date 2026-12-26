@@ -444,7 +444,14 @@ def restore(data_dir: Path, blob: bytes, passphrase: str, clock: Callable[[], fl
 
     def move(here: Path, there: Path) -> None:
         # On Windows a move that cannot be a rename would copy and then delete only half of a folder that is in use
-        (os.rename if host.WINDOWS else shutil.move)(str(here), str(there))
+        for left in range(20, -1, -1):
+            try:
+                (os.rename if host.WINDOWS else shutil.move)(str(here), str(there))
+                break
+            except PermissionError:  # a virus scanner looks at every new file for a moment
+                if not host.WINDOWS or not left:
+                    raise
+                time.sleep(0.1)
         moved.append((here, there))
 
     try:

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { OrbState } from "../api/types";
+import { useAgain } from "../orb/again";
 import { AgentEngine } from "./engine";
 import type { AgentLook } from "./look";
 import { followSong, Song } from "./song";
@@ -32,6 +33,7 @@ export function Agent({ state, label, look, reducedMotion, detail = "auto", leve
   const song = useRef<Song | null>(null);
   const measured = useRef<(() => void) | null>(null);
   const [drawable, setDrawable] = useState(true);
+  const [life, lost] = useAgain();
   const now = useRef({ look, level, size, onPulse });
   now.current = { look, level, size, onPulse };
 
@@ -61,9 +63,10 @@ export function Agent({ state, label, look, reducedMotion, detail = "auto", leve
       glow.style.opacity = String(next);
       glow.style.transform = `scale(${0.82 + next * 0.3})`;
     };
-    const made = AgentEngine.create(el, { reduced: reducedMotion, grains, onVoice });
+    const made = AgentEngine.create(el, { reduced: reducedMotion, grains, onVoice, onLost: lost });
     engine.current = made;
     setDrawable(made !== null);
+    if (life && !made) lost(); // not yet: later once more
     const above = () => Math.max(0, el.clientHeight - host.clientHeight); // how far the canvas reaches over the box (app.css)
     const measure = () => made?.resize(host.clientWidth, host.clientHeight, now.current.size, above());
     made?.show(now.current.look);
@@ -93,7 +96,7 @@ export function Agent({ state, label, look, reducedMotion, detail = "auto", leve
       glow.remove();
       engine.current = null;
     };
-  }, [reducedMotion, detail]);
+  }, [reducedMotion, detail, life, lost]);
 
   useEffect(() => { engine.current?.show(look); }, [look]);
   useEffect(() => { engine.current?.listen(level); }, [level]);

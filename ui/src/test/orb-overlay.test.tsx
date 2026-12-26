@@ -44,8 +44,9 @@ describe("the floating orb", () => {
     api.snap = engineSnap();
     await renderOrb(api);
     act(() => api.emit("assistant.state", { ...assistant({ state: "LISTENING" }), voice: "listening", voice_since: Date.now() - 120 }));
-    await waitFor(() => expect(last("show")).toMatchObject({ width: 400 }));
+    await waitFor(() => expect(last("show")).toMatchObject({ width: 232, height: 222 }));  // the orb itself, never the old dark card
     expect(await screen.findByText("Listening")).toBeInTheDocument();
+    expect(last("surface")).toEqual({ type: "surface", glass: true });
     const [name, ms] = api.overlayMetric.mock.calls[0]!;
     expect(name).toBe("listening_to_orb_ms");
     expect(ms).toBeGreaterThanOrEqual(120);
@@ -135,7 +136,8 @@ describe("the floating orb", () => {
     act(() => window.xenioNative!.receive({ type: "closeChat" }));  // Command-W
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     act(() => api.emit("assistant.state", { ...assistant({ state: "LISTENING" }), voice: "listening", voice_since: Date.now() }));
-    await userEvent.click(await screen.findByRole("button", { name: "Open the chat" }));  // voice -> chat
+    await userEvent.click(await screen.findByRole("button", { name: "Chat" }));  // voice -> chat
+    await userEvent.click(await screen.findByRole("button", { name: "Open the whole chat" }));
     expect(await screen.findByRole("textbox", { name: "Message XENIO" })).toBeInTheDocument();
   });
 
@@ -148,6 +150,27 @@ describe("the floating orb", () => {
     expect(last("openApp")).toEqual({ type: "openApp" });
     await userEvent.click(await screen.findByRole("link", { name: "See the plan" }));
     expect(last("openApp")).toEqual({ type: "openApp", route: "/orchestration/run-7" });
+  });
+
+  it("is one orb the whole time: hidden, listening, working and back, it is never built again and never a box", async () => {
+    const api = new FakeApi();
+    api.snap = engineSnap();
+    await renderOrb(api);
+    const canvas = document.querySelector(".pet .orb canvas");
+    expect(canvas).not.toBeNull();  // there before it is ever shown, so it cannot come late
+    act(() => api.emit("assistant.state", { ...assistant({ state: "LISTENING" }), voice: "listening", voice_since: Date.now() }));
+    await waitFor(() => expect(last("show")).toBeTruthy());
+    act(() => api.emit("assistant.state", { ...assistant({ state: "THINKING" }), turn: "t9" }));
+    act(() => api.emit("assistant.state", { ...assistant({ state: "IDLE" }) }));
+    expect(document.querySelector(".pet .orb canvas")).toBe(canvas);
+    expect(posted.filter((m) => m.type === "surface").every((m) => m.glass === true)).toBe(true);
+  });
+
+  it("says a problem under the orb for a moment", async () => {
+    const { store } = await renderOrb(new FakeApi());
+    act(() => { store.notify({ tone: "danger", title: "Music mode is off", message: "Your Mac did not allow it." }); });
+    expect(await screen.findByRole("button", { name: "Open XENIO" })).toHaveTextContent("Your Mac did not allow it.");
+    expect(last("show")).toMatchObject({ width: 340 });
   });
 
   it("asks for approval right in the orb", async () => {

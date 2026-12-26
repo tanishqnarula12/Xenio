@@ -10,6 +10,7 @@ import pytest
 from app.foundry.messages import TEAM, XENIO, YOU
 from tests.test_foundry_engine import Gate, Thinker, _reach_a_running_writer, build, finished, repo, status, until, working  # noqa: F401
 from tests.test_foundry_runtime import Scripted, call, root, session  # noqa: F401
+from tests.where import walled
 
 
 class SlowModel:
@@ -419,6 +420,7 @@ class TestOrdersAreObeyed:
         wf, thinker = asyncio.run(go())
         assert wf["orders"][0]["state"] == "done" and any("has to say whether each order" in a for a in thinker.asked)
 
+    @walled  # the order is asked about after the tests ran; there none run, and that is what the outcome says
     def test_it_is_not_verified_while_an_order_is_unconfirmed(self, tmp_path, repo):
         gate = Gate()
 

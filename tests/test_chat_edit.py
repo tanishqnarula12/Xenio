@@ -151,7 +151,7 @@ class TestSharing:
         def runner(argv, cwd, writable, network=True, **kw):
             seen.update(argv=argv, writable=writable, network=network)
             page = Path(url2pathname(urlsplit(argv[-1]).path))
-            seen["page"] = page.read_text()
+            seen.update(page=page.read_text(), folder=page.parent)
             out = next(a for a in argv if a.startswith("--print-to-pdf=")).split("=", 1)[1]
             Path(out).write_bytes(b"%PDF-1.4 " + b"x" * 200)
             return SimpleNamespace(output="", returncode=0)
@@ -161,8 +161,8 @@ class TestSharing:
         saved = tmp_path / "Downloads" / out["name"]
         assert out["format"] == "pdf" and saved.suffix == ".pdf" and saved.read_bytes().startswith(b"%PDF")
         assert seen["network"] is False and "default-src 'none'" in seen["page"]
-        assert all(str(w).startswith(str(Path(seen["argv"][-1].removeprefix("file://")).parent)) for w in seen["writable"])
-        assert not Path(seen["argv"][-1].removeprefix("file://")).parent.exists()  # the work folder is gone
+        assert all(Path(w).is_relative_to(seen["folder"]) for w in seen["writable"])
+        assert not seen["folder"].exists()  # the work folder is gone
 
     def test_no_pdf_says_why_and_saves_nothing(self, stack, tmp_path, monkeypatch):  # noqa: F811
         from types import SimpleNamespace

@@ -1,5 +1,5 @@
 import { ModelPicker } from "./ModelPicker";
-import { ArrowUp, Check, Copy, FileText, GitBranch, Globe, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, FileText, GitBranch, Globe, ListChecks, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
 import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Message, ToolActivity, UploadedFile } from "../api/types";
@@ -18,13 +18,50 @@ import { Status } from "./ui";
 import { useOrbState } from "./useOrbState";
 import { XenioMark } from "./XenioMark";
 
-function ActionLine({ line }: { line: string }) {
+function ActionLine({ line, times = 1 }: { line: string; times?: number }) {
   const m = /^\s*\[(done|FAILED|declined|NOT CONFIRMED)\]\s*(.*)$/i.exec(line);
   if (!m) return <li className="meta">{line}</li>;
   const kind = m[1]!.toLowerCase();
   const tone = kind === "done" ? "ok" : kind === "failed" ? "danger" : kind === "not confirmed" ? "attention" : "neutral";
   const word = kind === "done" ? "Done" : kind === "failed" ? "Failed" : kind === "not confirmed" ? "Not confirmed" : "Declined";
-  return <li><Status tone={tone}>{word}</Status> <span className="action-text">{m[2]}</span></li>;
+  return <li><Status tone={tone}>{word}</Status> <span className="action-text">{stepWords(m[2]!)}{times > 1 && <span className="action-times"> ×{times}</span>}</span></li>;
+}
+
+/** A step in people's words: "browser_exec: Reading the docs" is "Reading the docs", "web_extract: https://…" is "Reading a web page: https://…". */
+export function stepWords(step: string): string {
+  const m = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+|terminal|process|patch|memory):\s*(.+)$/s.exec(step);
+  if (!m) return step;
+  const [, tool, rest] = m as unknown as [string, string, string];
+  const words = rest.replace(new RegExp(`\\b${tool} failed: `), "");
+  const known = friendlyTool(tool);
+  return known === tool.replace(/^xenio_/, "").replace(/_/g, " ") ? words : `${known.charAt(0).toUpperCase()}${known.slice(1)}: ${words}`;
+}
+
+const STEPS_SHOWN = 3; // more than these fold into one line: a long job covered the whole page with its steps (2026-12-26)
+
+/** What XENIO did for an answer: a few steps as they are, many as one quiet line that opens. What did not work is said on that line too. */
+function Steps({ steps }: { steps: string[] }) {
+  const rows = steps.reduce<{ line: string; times: number }[]>((all, line) => {
+    const before = all.at(-1);
+    if (before?.line === line) before.times += 1;
+    else all.push({ line, times: 1 });
+    return all;
+  }, []);
+  const list = <ul className="actions" aria-label="What XENIO did">{rows.map((r, i) => <ActionLine key={i} line={r.line} times={r.times} />)}</ul>;
+  if (rows.length <= STEPS_SHOWN) return list;
+  const count = (kind: RegExp) => steps.filter((s) => kind.test(s)).length;
+  const notes = [[count(/^\s*\[failed\]/i), "didn't work"], [count(/^\s*\[not confirmed\]/i), "not confirmed"], [count(/^\s*\[declined\]/i), "declined"]] as const;
+  return (
+    <details className="sources steps">
+      <summary className="sources__summary">
+        <ListChecks size={13} aria-hidden="true" />
+        <span>{steps.length} steps</span>
+        {notes.map(([n, words]) => n > 0 && <span key={words} className="sources__sites">{n} {words}</span>)}
+        <ChevronDown size={13} className="steps__open" aria-hidden="true" />
+      </summary>
+      {list}
+    </details>
+  );
 }
 
 // Looking something up is how an answer was found, not something XENIO did for them: the sources say it (2026-12-07).
@@ -159,7 +196,7 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
         : card.kind === "brief" ? <BriefCard key={`b${card.id}`} />
         : card.kind === "dsa_pace" ? <DsaPaceCard key="pace" />
         : card.kind === "dsa_report" ? <DsaReportCard key={`r${card.id}`} period={card.id === "month" ? "month" : "week"} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
-      {!writing && !!actions.length && <ul className="actions" aria-label="What XENIO did">{actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
+      {!writing && !!actions.length && <Steps steps={actions} />}
       {!writing && !!message.sources?.length && <Sources sources={message.sources} searched={searched} />}
       {!writing && <AnswerTools message={message} last={last} busy={busy} />}
       </div>

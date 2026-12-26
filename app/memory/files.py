@@ -24,7 +24,7 @@ from app.config import default_hermes_home
 
 try:
     import fcntl
-except ImportError:  # Windows: Hermes uses msvcrt there; XENIO's memory editing is macOS/Linux only
+except ImportError:  # Windows: Hermes uses msvcrt there, and so does _locked_on_windows
     fcntl = None  # type: ignore[assignment]
 
 ENTRY_DELIMITER = "\n§\n"

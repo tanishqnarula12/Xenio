@@ -63,6 +63,9 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - The web app for the phone (installing XENIO from the browser): XENIO Mobile does all of it. The pages still open in a browser.
 
 ### Fixed
+- **The floating orb is always there.** macOS can take the graphics away from a program (after sleep, or when memory is short), and then its box came without the orb. It now draws
+  itself again at once. The old dark card that sometimes took its place is gone: listening, working and problems are all shown by the orb and the glass under it.
+- **A long job no longer covers the whole chat with its steps.** They are one line, "24 steps, 4 didn't work", which opens into a short list in plain words.
 - The coach's Format button for Python works on a one-line install: its formatter came only with the developers' tools.
 - **New installs get XENIO's voice again.** The makers of the voice model replaced their file on 26 December 2026, so it no longer matched the fingerprint that XENIO checks, and the
   set-up went on without a voice. The new file is the better one: a faint whistle in the voices is gone. The set-up now also says why a download failed.

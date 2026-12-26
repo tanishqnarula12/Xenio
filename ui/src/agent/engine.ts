@@ -73,6 +73,8 @@ export interface AgentOptions {
   grains: number;
   /** every frame: how loud the voice is while one is heard (0..1), and its latest syllable (1, dying away) */
   onVoice?: (loud: number, beat: number) => void;
+  /** the graphics chip took the drawing away: only a new canvas can draw again */
+  onLost?: () => void;
 }
 
 export class AgentEngine {
@@ -272,7 +274,7 @@ export class AgentEngine {
     this.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
-  private readonly onLost = () => { this.alive = false; this.sync(); };
+  private readonly onLost = () => { this.alive = false; this.sync(); this.options.onLost?.(); };
 
   private readonly sync = () => {
     const want = this.alive && this.seen && !document.hidden && !this.options.reduced;

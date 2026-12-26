@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OrbState } from "../api/types";
+import { useAgain } from "./again";
 import { lookFor, OrbRenderer } from "./renderer";
 
 export interface OrbProps {
@@ -37,12 +38,15 @@ export function Orb({ state, label, size, detail = "auto", reducedMotion, level 
   const dots = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<OrbRenderer | null>(null);
   const [drawable, setDrawable] = useState(true);
+  const [life, lost] = useAgain();
+  const onLost = useCallback(() => { setDrawable(false); lost(); }, [lost]); // the still orb, at once, until the new one draws
 
   useEffect(() => {
     if (!halo.current || !dots.current) return;
-    const orb = new OrbRenderer(halo.current, dots.current, { particles: particlesFor(size, detail), reducedMotion, interactive, vivid, scale });
+    const orb = new OrbRenderer(halo.current, dots.current, { particles: particlesFor(size, detail), reducedMotion, interactive, vivid, scale, onLost });
     renderer.current = orb;
     setDrawable(orb.drawable);
+    if (life && !orb.drawable) lost(); // not yet: later once more
     orb.setState(state);
     orb.start();
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => orb.resize()) : null;
@@ -52,16 +56,16 @@ export function Orb({ state, label, size, detail = "auto", reducedMotion, level 
       orb.destroy();
       renderer.current = null;
     };
-    // the renderer is created once per mount; later changes are passed in below
+    // the renderer is created once per canvas; later changes are passed in below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [life]);
 
   useEffect(() => { renderer.current?.setState(state); }, [state]);
   useEffect(() => { renderer.current?.setOptions({ particles: particlesFor(size, detail), reducedMotion, interactive, vivid, scale }); },
     [size, detail, reducedMotion, interactive, vivid, scale]);
-  useEffect(() => { renderer.current?.setLevelSource(level); }, [level]);
-  useEffect(() => { renderer.current?.setIdle(idle); }, [idle]);
-  useEffect(() => { renderer.current?.setAgents(agents); }, [agents]);
+  useEffect(() => { renderer.current?.setLevelSource(level); }, [level, life]);
+  useEffect(() => { renderer.current?.setIdle(idle); }, [idle, life]);
+  useEffect(() => { renderer.current?.setAgents(agents); }, [agents, life]);
   useEffect(() => (moves ? moves((dx, dy) => renderer.current?.move(dx, dy)) : undefined), [moves]);
   useEffect(() => (beats ? beats(() => renderer.current?.pulse()) : undefined), [beats]);
 
@@ -69,8 +73,8 @@ export function Orb({ state, label, size, detail = "auto", reducedMotion, level 
   return (
     <div className={`orb ${size >= 100 ? "orb--glow" : ""} ${className ?? ""}`} style={{ width: size, height: size, color: `rgb(${r},${g},${b})` }} role="img"
       aria-label={`XENIO: ${label}`} data-state={state}>
-      <canvas ref={halo} className="orb__layer" aria-hidden="true" />
-      <canvas ref={dots} className="orb__layer" aria-hidden="true" />
+      <canvas key={`halo${life}`} ref={halo} className="orb__layer" aria-hidden="true" />
+      <canvas key={`dots${life}`} ref={dots} className="orb__layer" aria-hidden="true" />
       {!drawable && (
         <span className="orb__still" aria-hidden="true"
           style={{ background: `radial-gradient(circle at 50% 45%, rgba(${r},${g},${b},0.95) 0 18%, rgba(${r},${g},${b},0.28) 42%, rgba(${r},${g},${b},0) 70%)` }} />

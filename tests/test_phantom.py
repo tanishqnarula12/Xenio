@@ -83,6 +83,10 @@ async def until(cond, rounds=400):
         if cond():
             return True
         await asyncio.sleep(0)
+    for _ in range(1000):  # what runs in a thread takes real time, on a busy machine more of it
+        if cond():
+            return True
+        await asyncio.sleep(0.005)
     return False
 
 

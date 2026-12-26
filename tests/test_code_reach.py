@@ -73,7 +73,7 @@ class FakeProc:
 def test_background_commands_run_report_and_stop(tmp_path, monkeypatch):
     root = project(tmp_path)
     killed = []
-    monkeypatch.setattr("app.host.end_tree" if WINDOWS else "os.killpg", lambda pid, *_: killed.append(pid))
+    monkeypatch.setattr("app.host.end_tree" if WINDOWS else "os.killpg", lambda pid, *_, **__: killed.append(pid))
 
     def spawner(argv, cwd, writable, **kw):
         kw["log"].write_text("ready on http://localhost:5173\n")

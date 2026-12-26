@@ -6,6 +6,7 @@ The Mac is where XENIO was built, and its own paths stay where they were. What i
 from __future__ import annotations
 
 import base64
+import contextlib
 import functools
 import os
 import re
@@ -13,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -168,13 +170,36 @@ def apart() -> dict:
 
 def end_tree(pid: int, gently: bool = False) -> None:
     """Ends a program started with ``apart()``, and everything that it started."""
-    if WINDOWS:
-        if gently:
-            subprocess.run(["taskkill", "/T", "/PID", str(pid)], capture_output=True, timeout=10, creationflags=NO_WINDOW, check=False)
-            return
+    if WINDOWS:  # there is no gentle way for a program without a window: taskkill without /F asks it nothing and ends nothing
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=10, creationflags=NO_WINDOW, check=False)
         return
     os.killpg(pid, signal.SIGTERM if gently else signal.SIGKILL)
+
+
+def add_line(path: Path, line: bytes) -> None:
+    """One line at the end of a file that several programs write to. On a Mac and Linux one small append is whole by itself; on Windows two at once write over
+    each other, so there each waits for its turn (a lock on a byte far behind the end)."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        if not WINDOWS:
+            os.write(fd, line)
+            return
+        import msvcrt
+
+        far = 1 << 30
+        for _ in range(400):
+            os.lseek(fd, far, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+                break
+            except OSError:
+                time.sleep(0.005)
+        os.write(fd, line)
+        os.lseek(fd, far, os.SEEK_SET)
+        with contextlib.suppress(OSError):  # it never got its turn in two seconds: the line is written all the same
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+    finally:
+        os.close(fd)
 
 
 def end_own_children() -> None:

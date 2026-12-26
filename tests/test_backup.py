@@ -120,7 +120,7 @@ class FakeDrive:
 def data(tmp_path):
     d = tmp_path / "xenio"
     d.mkdir()
-    with sqlite3.connect(d / "learning.db") as c:
+    with sqlite3.connect(d / "learning.db", factory=Database) as c:
         c.execute("create table solves (title text)")
         c.execute("insert into solves values ('Two Sum')")
     (d / "model_choice.json").write_text('{"model": [1]}')

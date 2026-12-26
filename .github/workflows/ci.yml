@@ -187,10 +187,12 @@ jobs:
           XENIO_CI: "1"
           PYTHONUTF8: "1"
           XENIO_SHARD: ${{ matrix.part }}/4
-        # Some tests are written in India's time, and on Windows only the whole machine has a time zone. A test that hangs for 5 minutes says where
+        # Some tests are written in India's time, and on Windows only the whole machine has a time zone. Every test is named as it starts, and the
+        # step ends by itself after 25 minutes: a test that hangs is then the last name in the log
+        timeout-minutes: 25
         run: |
           tzutil /s "India Standard Time"
-          python -m pytest -q -p no:cacheprovider -rfE -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true
+          python -m pytest -v -p no:cacheprovider -rfE -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true
 
   ui:
     name: Interface (type check, tests, build)

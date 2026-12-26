@@ -12,6 +12,7 @@ import pytest
 
 from app.foundry import limits, sandbox
 from app.foundry import sandbox_linux as linux
+from tests.where import not_on_windows
 
 ROOT = Path(__file__).resolve().parent.parent
 on_linux = pytest.mark.skipif(not (linux.supported() and sandbox.available()), reason="needs Linux with bubblewrap")
@@ -86,6 +87,7 @@ class TestTheCommand:
         git.write_text("gitdir: x")
         assert pairs(self.build(places, protected=[git]), "--ro-bind")[-1] == (str(git), str(git))
 
+    @not_on_windows("its top folder is C:, not /")
     def test_no_home_folder_no_sandbox(self, places):
         with pytest.raises(OSError):
             linux.command(["/bin/true"], places, [places], home=Path("/"))
