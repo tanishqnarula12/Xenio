@@ -173,7 +173,9 @@ Your coding agent, in the terminal and in your editor. XENIO's own coding loop, 
 curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh -s -- --code-only    # or ./install.sh --code-only in a clone
 ```
 
-You get `xenio code` in any project folder, and the extension in VS Code, Cursor, Antigravity or Windsurf (the X in the sidebar). It uses the model keys in XENIO's `.env`.
+You get `xenio code` in any project folder, and the extension in VS Code, Cursor, Antigravity or Windsurf (the X in the sidebar). It uses the model keys in XENIO's `.env`; `xenio code --setup` asks for one.
+
+**On Linux too:** the same line installs the terminal agent there. Commands run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with the same rules as on the Mac: no network, your home folder out of reach, limits on memory and processes. [Installing it on Linux](docs/INSTALLATION.md#xenio-code-on-linux).
 
 - **Modes** (Shift+Tab): Manual, Accept edits, Plan and Auto. Diffs to accept or reject, and `/rewind` to go back.
 - **Context:** `@files`, your selection, and pasted screenshots, which XENIO's vision model reads.
@@ -409,7 +411,7 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Voice, chat through Hermes, fast path, desktop control | Used daily on macOS |
 | Reflex (real-time control of your Mac) | **Verified in XENIO's test app** (10/10 short tasks, 6/6 long ones). Now in daily use on real apps; a few flows (like comparing prices across a shop's pages) still need work |
 | War Room: full-stack apps (backend, database, page, tests) | **Verified in real runs** with real models, then checked by hand. Not every run ends verified: when the checks still fail after three rounds, XENIO says so plainly instead of calling it done. |
-| XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
+| XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The terminal agent is tested on Linux in CI. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
 | Tests of agent-written code in the macOS sandbox | Verified, including escape attempts (home folder, SSH keys, network, secrets), a fork bomb and runaway memory |
 | Token limits, GitHub push and pull requests | Verified |
 | MCP connectors | Verified against a real MCP server over stdio and HTTP; tokens in the Keychain |
@@ -496,7 +498,7 @@ CI runs all of this on every pull request, plus a dependency audit and a secret 
 
 **Is there an iPhone app?** No, the app is for Android. The same pages open in any phone's browser, without the calls, the widgets and the voice on a locked phone.
 
-**Does it run on Windows or Linux?** Not yet. XENIO drives macOS itself (apps, windows, Safari, the Keychain, the sandbox), so it needs macOS 26 or later. XENIO Code's terminal agent is the most portable part.
+**Does it run on Windows or Linux?** Its coding agent, `xenio code`, [runs on Linux](docs/INSTALLATION.md#xenio-code-on-linux). XENIO itself drives macOS (apps, windows, Safari, the Keychain), so it needs macOS 26 or later.
 
 **Which models does it use? Does it cost money?** You choose. The chat runs through Hermes Agent with the model you set, and XENIO has a model picker that can switch to a fallback when one is slow. Free models on OpenRouter work for chat; speech and some War Room work use the keys in your `.env`. The War Room lets you set a token limit for a whole job and for each agent's task.
 

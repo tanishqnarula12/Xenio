@@ -44,6 +44,32 @@ jobs:
           XENIO_CI: "1"
         run: python -m pytest -q -p no:cacheprovider -rfE
 
+  linux:
+    name: XENIO Code on Linux
+    # XENIO itself needs a Mac; its coding agent does not. Installed with the real install line, then tested with bubblewrap as the sandbox.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: bubblewrap, allowed as docs/SANDBOX.md says
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q bubblewrap
+          sed -n '/^printf .abi /,/^sudo apparmor_parser/p' docs/SANDBOX.md > allow.sh
+          test "$(wc -l < allow.sh)" = 2 && bash -ex allow.sh
+      - name: Install (install.sh)
+        run: |
+          ./install.sh --code-only --no-editor --no-questions
+          ~/.local/bin/xenio code --version
+          ! ~/.local/bin/xenio health
+      - name: Tests (pytest)
+        env:
+          XENIO_CI: "1"
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          .venv/bin/python -m pip install -q $(grep -E '^(pytest|pytest-asyncio)==' requirements.lock)
+          .venv/bin/python -c "from app.foundry import sandbox; print(sandbox.why_not() or 'the sandbox works'); raise SystemExit(not sandbox.available())"
+          .venv/bin/python -m pytest -q -p no:cacheprovider -rfEs tests/test_code_*.py tests/test_sandbox_linux.py tests/test_sandbox_limits.py tests/test_foundry_sandbox.py tests/test_engineering_verify.py tests/test_engineering_core.py tests/test_firstrun.py
+
   ui:
     name: Interface (type check, tests, build)
     runs-on: ubuntu-latest

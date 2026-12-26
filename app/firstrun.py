@@ -179,9 +179,18 @@ def _free_models() -> list[str]:
     return [m for m in first if m in live] + [m for m in live if m not in first]
 
 
+def _open_page(url: str) -> None:
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/open", url], check=False)
+    elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):  # over ssh a browser in the terminal would only be in the way
+        import webbrowser
+
+        webbrowser.open(url)
+
+
 def ask_for_key(read=input, secret=getpass.getpass, open_page=None, check=check_key) -> Brain | None:
     """The one question. None: later."""
-    open_page = open_page or (lambda url: subprocess.run(["/usr/bin/open", url], check=False))
+    open_page = open_page or _open_page
     say("XENIO needs a brain. Both of these are free to start and need no card:")
     say()
     say("  1  OpenRouter   free models, works everywhere (about 50 requests a day)")
@@ -200,7 +209,7 @@ def ask_for_key(read=input, secret=getpass.getpass, open_page=None, check=check_
             continue
         if not given:
             open_page(KEY_PAGES[provider])
-            say(f"Its page is open in your browser ({KEY_PAGES[provider]}). Sign in, make a key, copy it.")
+            say(f"Its page, in your browser: {KEY_PAGES[provider]} . Sign in, make a key, copy it.")
         for _ in range(4):
             key = said if given else secret("  Paste the key here (it stays hidden), then Return: ").strip()
             if not key:
@@ -397,6 +406,28 @@ def has_brain(settings: Settings, home: Path) -> bool:
 
     return bool(settings.hermes.nabh and settings.hermes.nabh.api_key) or saved_brain() is not None or (
         bool(read_model_setup(home).model) and not (home / OURS).exists())
+
+
+def run_code() -> int:
+    """Only the terminal agent (`xenio code --setup`, and `xenio setup` on Linux): its key, and whether it can run code here."""
+    from app.foundry import sandbox
+
+    title("The key for XENIO Code")
+    if not sys.stdin.isatty():
+        warn("This asks one question, so it needs a terminal")
+        return 2
+    if saved_brain() is None or input("  There is a key already. Press Return to keep it, or type c to change it: ").strip().lower() == "c":
+        brain = ask_for_key()
+        if brain is not None:
+            write_env(DEFAULT_ENV_FILE, env_for(brain))
+            good(f"Saved in {DEFAULT_ENV_FILE}, readable only by you")
+    if sandbox.why_not():
+        warn(f"It can read and edit, but not run anything yet: {sandbox.why_not()}")
+    if saved_brain() is None:
+        say("One thing is left: a free key. Run `xenio code --setup` when you have two minutes.")
+        return 1
+    say("In a project folder: xenio code")
+    return 0
 
 
 async def run(ask: bool = True, open_it: bool = False, talk: bool = True) -> int:

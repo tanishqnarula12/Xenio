@@ -64,6 +64,7 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("--continue", dest="cont", action="store_true")
     p.add_argument("--stdio", action="store_true", help="run the engine for an editor (JSON-RPC over stdio)")
     p.add_argument("--models", action="store_true")
+    p.add_argument("--setup", action="store_true", help="set or change the model key: one question")
     p.add_argument("--sessions", action="store_true")
     p.add_argument("--trust", action="store_true", help="apply this folder's hooks, MCP servers and allow rules (headless)")
     return p
@@ -71,7 +72,7 @@ def parser() -> argparse.ArgumentParser:
 
 async def headless(args, store, out=sys.stdout) -> int:
     from app.code.loop import Agent
-    from app.code.models import DEFAULT_MODEL
+    from app.code.models import first_model
     from app.code.permissions import Permissions, Rules
     from app.code.server import DEFAULT_FALLBACKS
 
@@ -79,9 +80,9 @@ async def headless(args, store, out=sys.stdout) -> int:
     if args.resume:
         session = store.load(args.resume)
     elif args.cont:
-        session = store.latest(cwd) or store.new(cwd, args.model or DEFAULT_MODEL, args.mode)
+        session = store.latest(cwd) or store.new(cwd, args.model or first_model(), args.mode)
     else:
-        session = store.new(cwd, args.model or DEFAULT_MODEL, args.mode)
+        session = store.new(cwd, args.model or first_model(), args.mode)
     if args.model:
         session.model = args.model
     session.mode = args.mode
@@ -141,6 +142,10 @@ async def headless(args, store, out=sys.stdout) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    if args.setup:
+        from app.firstrun import run_code
+
+        return run_code()
     data = _data_dir()
     _quiet_logging(data / "logs")
     from app.code.sessions import SessionStore
@@ -157,9 +162,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{s['id']}  {s['messages']:3d} messages  {s['model']}  {s['title']}")
         return 0
     if args.stdio:
+        from app.code.models import first_model
         from app.code.server import Engine, serve_stdio
 
-        asyncio.run(serve_stdio(Engine(store)))
+        asyncio.run(serve_stdio(Engine(store, default_model=first_model())))
         return 0
     if args.prompt:
         return asyncio.run(headless(args, store))
@@ -167,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         print("xenio code needs a terminal for the interactive mode; use -p \"your request\" in scripts, or --stdio for an editor.",
               file=sys.stderr)
         return 2
-    from app.code.models import DEFAULT_MODEL
+    from app.code.models import first_model
     from app.code.permissions import Rules
     from app.code.tui import run_terminal
 
@@ -175,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cwd = Path(args.cwd).expanduser().resolve()
     conf = settings_mod.load(cwd)
-    return run_terminal(store, model=args.model or conf.model or DEFAULT_MODEL,
+    return run_terminal(store, model=args.model or conf.model or first_model(),
                         mode=args.mode if args.mode != "default" else (conf.mode or "default"), cwd=cwd,
                         rules=Rules(allow=list(args.allow), deny=list(args.deny)), resume=args.resume or "", cont=args.cont,
                         history=data / "code" / "history", settings=conf)

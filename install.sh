@@ -11,7 +11,7 @@
 #
 # Options: --no-questions  ask nothing (add the key later with `xenio setup`)
 #          --code-only     only XENIO Code instead: the `xenio` command and the extension for VS Code, Cursor, Antigravity and Windsurf
-#                          (--no-editor: without the extension)
+#                          (--no-editor: without the extension). This one also works on Linux.
 #          --upgrade       pull the newest XENIO first       --uninstall   take it off this Mac again
 # XENIO_HOME: where the one-line install keeps XENIO (default ~/.local/share/xenio-app).
 #
@@ -25,7 +25,8 @@ DOWNLOADS="${XENIO_DOWNLOADS:-https://github.com/tanishqnarula12/Xenio/releases/
 RELEASE_VSIX="https://github.com/tanishqnarula12/Xenio/releases/latest/download/xenio-code.vsix"
 HERMES_INSTALLER="https://hermesagent.com/install.sh"
 BIN_DIR="$HOME/.local/bin"
-LOG="${XENIO_INSTALL_LOG:-$HOME/Library/Logs/XENIO-install.log}"
+LOGS="$HOME/Library/Logs"; [ "$(uname -s)" = Darwin ] || LOGS="${XDG_STATE_HOME:-$HOME/.local/state}/xenio"
+LOG="${XENIO_INSTALL_LOG:-$LOGS/XENIO-install.log}"
 STEP=0; STEPS=6; BUILDING=""
 
 say() { printf '  %s\n' "$*"; }
@@ -94,7 +95,6 @@ unique_clis() {  # the same editor reached two ways (a PATH link and its app bun
 # ---- the parts -----------------------------------------------------------------------------------------------------------
 
 check_mac() {
-  [ "$(uname -s)" = Darwin ] || fail "XENIO lives on a Mac. (Only XENIO Code runs elsewhere: add --code-only)"
   [ "$(uname -m)" = arm64 ] || fail "XENIO needs a Mac with Apple silicon (M1 or newer)"
   _os="$(sw_vers -productVersion)"; _major="${_os%%.*}"
   [ "$_major" -ge 14 ] || fail "XENIO needs macOS 26, and this Mac has $_os: update it in System Settings > General"
@@ -135,7 +135,7 @@ get_code() {
     ROOT="$HERE"
   else
     ROOT="${XENIO_HOME:-$HOME/.local/share/xenio-app}"
-    git_works || fail "git is needed (xcode-select --install)"
+    git_works || fail "git is needed ($(if [ "$(uname -s)" = Darwin ]; then echo "xcode-select --install"; else echo "for example: apt install git"; fi))"
     if [ -d "$ROOT/.git" ]; then
       UPGRADE=1
     else
@@ -155,9 +155,8 @@ get_code() {
 
 get_python() {
   if [ ! -x "$ROOT/.venv/bin/python" ] || ! version_ok "$ROOT/.venv/bin/python"; then
-    if PY="$(find_python)"; then
-      quietly "making XENIO's own Python" "$PY" -m venv --clear "$ROOT/.venv" || fail "Python could not make an environment"
-    else  # a new Mac has none that is new enough: a private one, inside XENIO's folder
+    if PY="$(find_python)" && quietly "making XENIO's own Python" "$PY" -m venv --clear "$ROOT/.venv"; then :
+    else  # none that is new enough (a new Mac), or one without venv (Debian, Ubuntu): a private one, inside XENIO's folder
       if [ ! -x "$ROOT/.tools/uv" ]; then
         mkdir -p "$ROOT/.tools"
         quietly "getting uv, which brings Python" sh -c "curl -fsSL --retry 5 https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL='$ROOT/.tools' sh" \
@@ -167,12 +166,15 @@ get_python() {
         --python-preference only-managed "$ROOT/.venv" || fail "Python could not be downloaded"
     fi
   fi
-  _want="$(cat "$ROOT/requirements.lock" | cksum)"
+  LOCK="$ROOT/requirements.lock"
+  if [ "$CODE_ONLY" = 1 ]; then LOCK="$ROOT/requirements-code.lock"; fi
+  _want="$(cat "$LOCK" | cksum)"
   if [ "$(cat "$ROOT/.venv/.xenio-packages" 2>/dev/null)" != "$_want" ]; then
-    quietly "installing XENIO's packages" "$ROOT/.venv/bin/python" -m pip install --disable-pip-version-check --retries 8 --timeout 30 -r "$ROOT/requirements.lock" \
+    quietly "installing XENIO's packages" "$ROOT/.venv/bin/python" -m pip install --disable-pip-version-check --retries 8 --timeout 30 -r "$LOCK" \
       || fail "XENIO's packages did not install"
     echo "$_want" >"$ROOT/.venv/.xenio-packages"
   fi
+  if [ "$CODE_ONLY" = 1 ] && [ ! -d "$ROOT/ui/dist" ]; then : >"$ROOT/.venv/.code-only"; else rm -f "$ROOT/.venv/.code-only"; fi
   good "$("$ROOT/.venv/bin/python" --version) and XENIO's packages"
 }
 
@@ -238,9 +240,20 @@ get_command() {
 
 path_hint() {
   case ":$PATH:" in *":$BIN_DIR:"*) return 0 ;; esac
-  if [ -f "$HOME/.zshrc" ] && grep -q '\.local/bin' "$HOME/.zshrc"; then return 0; fi  # a new terminal has it
+  _rc=.zshrc
+  case "${SHELL:-}" in */bash) _rc=.bashrc ;; esac
+  if [ -f "$HOME/$_rc" ] && grep -q '\.local/bin' "$HOME/$_rc"; then return 0; fi  # a new terminal has it
   say "To use 'xenio' in every terminal, run this once:"
-  say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
+  say "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/$_rc"
+}
+
+get_key() {  # XENIO Code's one question, and whether its sandbox works here
+  if [ "$(uname -s)" != Darwin ]; then
+    _box="$(cd "$ROOT" && ./.venv/bin/python -c 'from app.foundry import sandbox; print(sandbox.why_not())' 2>>"$LOG")" || _box="the sandbox could not be tried (see $LOG)"
+    if [ -n "$_box" ]; then warn "XENIO Code can read and edit, but not run anything yet: $_box"; else good "the sandbox (bubblewrap)"; fi
+  fi
+  if [ "$ASK" = 1 ] && (: </dev/tty) 2>/dev/null; then "$BIN_DIR/xenio" code --setup </dev/tty || true
+  else say "Its key (one question, free to start): xenio code --setup"; fi
 }
 
 get_hermes() {
@@ -312,18 +325,22 @@ main() {
       *) fail "unknown option $a" ;;
     esac
   done
+  if [ "$(uname -s)" != Darwin ]; then CODE_ONLY=1; fi  # the rest of XENIO drives a Mac
+  if [ "$UPGRADE" = 1 ] && [ -f "$(dirname "$0")/.venv/.code-only" ]; then CODE_ONLY=1; fi  # `xenio update` brings no more than was asked for
   mkdir -p "$(dirname "$LOG")"; : >"$LOG"
   [ "$(id -u)" != 0 ] || fail "run it as yourself, without sudo"
   if [ "$UNINSTALL" = 1 ]; then uninstall; fi
 
   if [ "$CODE_ONLY" = 1 ]; then
-    STEPS=3
+    STEPS=4
+    if [ "$(uname -s)" != Darwin ]; then printf '\n'; say "XENIO itself lives on a Mac. This installs XENIO Code, its coding agent for the terminal."; fi
     step "XENIO Code"; get_code; get_python
     step "The xenio command"; get_command
     step "Your editor"; if [ "$EDITOR_TOO" = 1 ]; then get_extension; fi
+    step "Your key"; get_key
     printf '\n'; good "Done. In a project folder: xenio code"
     path_hint
-    say "XENIO itself (its voice, its hands on your Mac): the same line without --code-only"
+    if [ "$(uname -s)" = Darwin ]; then say "XENIO itself (its voice, its hands on your Mac): the same line without --code-only"; fi
     return 0
   fi
 

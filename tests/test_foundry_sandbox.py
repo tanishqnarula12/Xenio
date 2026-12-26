@@ -1,4 +1,4 @@
-"""The wall itself, tested for real with sandbox-exec: home unreadable, writes contained, network off, environment clean, time limited. And what goes through it."""
+"""The wall itself, tested for real with sandbox-exec, or with bubblewrap on Linux: home unreadable, writes contained, network off, environment clean, time limited. And what goes through it."""
 
 import json
 import os
@@ -12,7 +12,8 @@ from app.foundry import sandbox
 from app.foundry.deps import Dependencies, find_manifests, in_words, missing_packages, plain_packages, refused
 from app.foundry.sandbox import SandboxResult, SandboxUnavailable
 
-needs_mac = pytest.mark.skipif(not sandbox.available(), reason="needs macOS sandbox-exec")
+needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="needs a sandbox")
+needs_mac = pytest.mark.skipif(sys.platform != "darwin" or not sandbox.available(), reason="needs macOS sandbox-exec")  # a preview is opened from outside
 
 
 @pytest.fixture
@@ -26,12 +27,12 @@ def box(tmp_path):
     return home, work
 
 
-@needs_mac
+@needs_sandbox
 class TestTheWall:
     def test_your_home_folder_cannot_be_read(self, box):
         home, work = box
         out = sandbox.run(["/bin/cat", str(home / ".ssh" / "id_rsa")], work, [work], home=home)
-        assert not out.ok and "PRIVATE KEY" not in out.output and "not permitted" in out.output
+        assert not out.ok and "PRIVATE KEY" not in out.output and ("not permitted" in out.output or "No such file" in out.output)
 
     def test_its_own_folder_can(self, box):
         home, work = box
@@ -46,10 +47,13 @@ class TestTheWall:
         assert sandbox.run(["/bin/cat", str(lib / "a.txt")], work, [work], readable=[lib], home=home).ok
         assert not sandbox.run(["/usr/bin/touch", str(lib / "b.txt")], work, [work], readable=[lib], home=home).ok and not (lib / "b.txt").exists()
 
-    @pytest.mark.parametrize("target", ["/tmp/xenio-escape-test", "/private/var/tmp/xenio-escape-test"])
+    @pytest.mark.parametrize("target", ["/tmp/xenio-escape-test", "/var/tmp/xenio-escape-test", "/usr/local/xenio-escape-test", "~/xenio-escape-test"])
     def test_it_cannot_write_outside(self, box, target):
         home, work = box
-        assert not sandbox.run(["/usr/bin/touch", target], work, [work], home=home).ok and not os.path.exists(target)
+        target = target.replace("~", str(home))
+        out = sandbox.run(["/usr/bin/touch", target], work, [work], home=home)
+        assert not os.path.exists(target)
+        assert not out.ok or (sys.platform != "darwin" and "tmp/" in target)  # on Linux a run has a /tmp of its own
 
     def test_it_can_write_inside(self, box):
         home, work = box
@@ -82,8 +86,9 @@ class TestTheWall:
                 "socket.create_connection(('127.0.0.1', port), 3); print('talked')\n")
         out = sandbox.run(["/usr/bin/python3", "-c", code], work, [work], home=home, timeout=20, localhost=True)
         assert "talked" in out.output, out.output
-        blocked = sandbox.run(["/usr/bin/python3", "-c", code], work, [work], home=home, timeout=20)
-        assert "talked" not in blocked.output
+        if sys.platform == "darwin":  # on Linux a run always has a network of its own, which reaches only itself
+            blocked = sandbox.run(["/usr/bin/python3", "-c", code], work, [work], home=home, timeout=20)
+            assert "talked" not in blocked.output
 
     def test_the_rule_for_the_network_when_it_is_on_is_really_on(self, box):
         assert "(deny network" not in sandbox.profile([box[1]], network=True)
@@ -372,7 +377,7 @@ class TestWhatItBuiltRuns:
 
     def test_a_failure_to_start_is_remembered_with_its_reason(self, tmp_path):
         from app.foundry.preview import Previews
-        if not sandbox.available():
+        if not sandbox.available() or sys.platform != "darwin":
             pytest.skip("needs macOS sandbox-exec")
         source = tmp_path / "src"
         source.mkdir()

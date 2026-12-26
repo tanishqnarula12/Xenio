@@ -22,7 +22,7 @@ again: it goes on where it was.
 | Option (after `sh -s --`) | |
 |---|---|
 | `--no-questions` | the key later, with `xenio setup` |
-| `--code-only` | only [XENIO Code](../README.md#xenio-code): the terminal command and the editor extension |
+| `--code-only` | only [XENIO Code](../README.md#xenio-code): the terminal command and the editor extension. **Also on Linux**, where the same line brings it without this option ([details](#xenio-code-on-linux)) |
 | `--upgrade` | the newest version first (the same as `xenio update`) |
 | `--uninstall` | takes XENIO off; your key, chats and memory stay until you delete the two folders |
 
@@ -33,6 +33,19 @@ and speaks with its own voice, both on your Mac. Change the key at any time with
 
 **Something is not right?** `xenio health` names it in plain words. The installer's log is `~/Library/Logs/XENIO-install.log`.
 
+## XENIO Code on Linux
+
+XENIO itself drives a Mac. Its coding agent for the terminal also runs on Linux (tested in CI on Ubuntu 24.04):
+
+```bash
+sudo apt install bubblewrap git curl     # the sandbox commands run in (Fedora: dnf, Arch: pacman -S)
+curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
+```
+
+It asks for one key, and then `xenio code` works in any project folder. On Ubuntu 23.10 and later bubblewrap needs one
+permission first: [two lines, and why](SANDBOX.md#linux). Without a working sandbox XENIO Code still reads and edits, but refuses
+to run commands, and says what is missing. `/team` needs the War Room, so a Mac. Log: `~/.local/state/xenio/XENIO-install.log`.
+
 # Step by step
 
 The same by hand, for developers and for a look at each part. ## What is supported
@@ -40,6 +53,7 @@ The same by hand, for developers and for a look at each part. ## What is support
 | | Supported | Notes |
 |---|---|---|
 | **Operating system** | macOS 26 or later, Apple silicon | Everything is built and tested here. The sandbox, desktop control, Safari scripting and the native helpers are macOS-only. |
+| | Linux, for [XENIO Code](#xenio-code-on-linux) only | The terminal agent, with bubblewrap as its sandbox. Tested in CI on Ubuntu 24.04. |
 | | Windows 11 | The voice assistant and the chat ran on Windows earlier. The War Room, desktop control and the sandbox do not; Windows is not tested in CI. |
 | **Python** | 3.11 or later | CI tests 3.12 and 3.14. Development uses 3.14. |
 | **Node.js** | 22 | Only to build the interface (`ui/`). |

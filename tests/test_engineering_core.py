@@ -11,6 +11,7 @@ from app.engineering import security as S
 from app.engineering import verify as V
 from app.engineering.graph import PlanError, TaskGraph, in_scope, normalize_scope, scopes_overlap
 from app.engineering.roles import FORBIDDEN_TOOLS, RoleError, RoleRegistry
+from app.foundry import sandbox
 
 # ---- roles --------------------------------------------------------------------------------------------------------
 
@@ -158,7 +159,7 @@ def test_missing_dependencies_and_timeouts_are_reported_as_such(tmp_path):
     assert gone.status == "blocked"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec is macOS")
+@pytest.mark.skipif(not sandbox.available(), reason="needs a sandbox")
 def test_tests_cannot_write_outside_their_worktree(tmp_path):
     target = Path.home() / "xenio-sandbox-probe.txt"
     run = V.run(pytest_cmd(None), project(tmp_path, f"def test_escape():\n    open({str(target)!r}, 'w').write('x')\n"))

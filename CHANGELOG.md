@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **XENIO Code runs on Linux.** The same install line brings the terminal agent, and commands run in a bubblewrap sandbox with the same rules as on the Mac
+  ([#4](https://github.com/tanishqnarula12/Xenio/issues/4), [how](docs/INSTALLATION.md#xenio-code-on-linux)). `xenio code --setup` asks for its key.
 - **Sandboxed code has limits on memory and processes.** A runaway allocation or a fork bomb in code an agent wrote (or in your own DSA solution) is stopped with all it
   started, and says why; also when it tries to slip away ([#3](https://github.com/tanishqnarula12/Xenio/issues/3), [how](docs/SANDBOX.md#memory-and-processes)).
 - **Choose XENIO's voice:** 28 voices in Settings, Voice, each with a button to hear it. It is used from the next reply on, without a restart, and your server and your phone
@@ -58,6 +60,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - The web app for the phone (installing XENIO from the browser): XENIO Mobile does all of it. The pages still open in a browser.
 
 ### Fixed
+- XENIO Code with only a free OpenRouter key, or Nabh's free plan, began on a model that the key cannot use.
+- `xenio update` on a `--code-only` install brings only XENIO Code.
 - A tool installed in `~/bin` opened your whole home folder to sandboxed code for reading, and one in `~/.local/bin` everything in `~/.local`. Now only the tool itself.
 - One voice on the phone: with the Mac off, answers no longer change between XENIO's voice and the phone's own. The same voice at Nabh helps when the small server is
   too slow, a late sentence is waited for, and an answer that began in one voice ends in it. Hindi has its own voice there, too.

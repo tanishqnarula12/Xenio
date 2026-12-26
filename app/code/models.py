@@ -12,6 +12,7 @@ has seen it make a real tool call: one that cannot call tools would break the lo
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 import urllib.error
@@ -19,6 +20,7 @@ import urllib.request
 from dataclasses import dataclass, field
 
 DEFAULT_MODEL = "nabh:deepseek-v4-pro"
+FREE_MODEL = "openrouter:nvidia/nemotron-3.5-super-vl:free"
 PROVIDERS = {"nabh": "https://api.nabh.cloud/v1", "openrouter": "https://openrouter.ai/api/v1"}
 STALL = 90.0  # seconds without a piece of the answer: given up
 
@@ -52,7 +54,8 @@ def key_for(provider: str) -> str:
     if provider == "nabh":
         from app.config import load_settings
 
-        return load_settings().hermes.nabh.api_key.reveal()
+        nabh = load_settings().hermes.nabh
+        return nabh.api_key.reveal() if nabh else ""
     if provider == "openrouter":
         if os.environ.get("OPENROUTER_API_KEY"):
             return os.environ["OPENROUTER_API_KEY"]
@@ -61,8 +64,21 @@ def key_for(provider: str) -> str:
         from app.config import DEFAULT_ENV_FILE
         from app.foundry.mcp import Keychain
 
-        return str(dotenv_values(DEFAULT_ENV_FILE).get("OPENROUTER_API_KEY") or "") or Keychain().get("openrouter")
+        return str(dotenv_values(DEFAULT_ENV_FILE).get("OPENROUTER_API_KEY") or "") or (Keychain().get("openrouter") if sys.platform == "darwin" else "")
     return ""
+
+
+def first_model() -> str:
+    """What to begin with when nobody chose a model: one that the key which is there can use. A free OpenRouter key alone used to begin on a Nabh model."""
+    from app.config import ConfigError, load_settings
+
+    try:
+        nabh = load_settings().hermes.nabh
+        if nabh and nabh.api_key:
+            return f"nabh:{nabh.only_model}" if nabh.only_model else DEFAULT_MODEL
+        return FREE_MODEL if key_for("openrouter") else DEFAULT_MODEL
+    except (ConfigError, OSError):
+        return DEFAULT_MODEL
 
 
 class OpenAICompatible:
@@ -78,8 +94,7 @@ class OpenAICompatible:
     def stream(self, messages: list[dict], tools: list[dict], on_text=None, cancelled: threading.Event | None = None,
                max_tokens: int = 8000, temperature: float = 0.2, on_reasoning=None) -> Reply:
         if not self._key:
-            raise ModelError(f"no API key for {self.provider}" + (": set OPENROUTER_API_KEY or add it to the Keychain as 'openrouter'"
-                                                                 if self.provider == "openrouter" else ""), "auth")
+            raise ModelError(f"no API key for {self.provider}: run `xenio code --setup`", "auth")
         body = {"model": self.model, "messages": messages, "stream": True, "max_tokens": max_tokens, "temperature": temperature,
                 "stream_options": {"include_usage": True}}
         if tools:
@@ -167,4 +182,4 @@ def _open(req, timeout):
     return urllib.request.urlopen(req, timeout=timeout, context=_ssl_context())
 
 
-__all__ = ["OpenAICompatible", "ModelError", "Reply", "split", "DEFAULT_MODEL", "PROVIDERS"]
+__all__ = ["OpenAICompatible", "ModelError", "Reply", "split", "DEFAULT_MODEL", "PROVIDERS", "first_model"]
