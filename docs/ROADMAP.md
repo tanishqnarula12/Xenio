@@ -28,9 +28,9 @@ Where XENIO stands against its engineering roadmap. **Done** means built and che
 | Files limited to approved folders | **Done**. Fixed 2026-11-14: the test runner's sandbox let agent-written tests read the home folder. |
 | Network off by default | **Done** |
 | No SSH keys, secrets or credentials | **Done**, with tests that try |
-| CPU, memory, process and time limits | **Partly**: CPU, time and file size are limited; memory and process count are not |
+| CPU, memory, process and time limits | **Done** (memory and processes 2026-12-26, with tests that run a real fork bomb): [SANDBOX.md](SANDBOX.md#memory-and-processes) |
 | Fail closed | **Done**. Fixed 2026-11-14: agent-written tests ran unsandboxed when the sandbox was missing. |
-| Security regression tests, malicious scripts, path traversal | **Done** (`tests/test_foundry_sandbox.py`, `tests/test_engineering_verify.py`) |
+| Security regression tests, malicious scripts, path traversal | **Done** (`tests/test_foundry_sandbox.py`, `tests/test_sandbox_limits.py`, `tests/test_engineering_verify.py`) |
 
 ### 3. Public documentation
 

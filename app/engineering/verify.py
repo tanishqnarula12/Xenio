@@ -11,7 +11,7 @@ run's worktree, and classifies the result from the runner's own output:
 * ``error``     anything else unexpected; ``not_run`` when no test command exists.
 
 Tests execute repository code with the user's rights, so on macOS XENIO runs them under ``sandbox-exec``: writes only
-inside the worktree and temporary folders, no network except localhost. The environment is reduced to the basics
+inside the worktree and temporary folders, no network except localhost, and limits on memory and processes. The environment is reduced to the basics
 (no API keys or tokens from XENIO's or the user's shell). Output kept for the report is redacted and clipped.
 """
 
@@ -28,6 +28,9 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+from app.foundry import limits as bounds
+from app.foundry.sandbox import install_of
 
 DEFAULT_TIMEOUT = 600
 _KEEP_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ")
@@ -164,9 +167,8 @@ def _sandbox_profile(worktree: Path, program: str = "") -> str:
     if program:
         exe = Path(os.path.abspath(shutil.which(program) or program))
         for found in {exe, exe.resolve()}:
-            if len(found.parents) > 1:
-                readable.add(str(found.parents[1]))  # the venv or install it belongs to: bin/python -> the folder above bin
-                readable.add(str(found.parents[1].resolve()))  # and where it really is, when the venv is a link (pyvenv.cfg is read through it)
+            for folder in install_of(found) if found.is_relative_to(home.resolve()) else found.parents[1:2]:  # the venv or install it belongs to: bin/python -> the folder above bin
+                readable |= {str(folder), str(folder.resolve())}  # and where it really is, when the venv is a link (pyvenv.cfg is read through it)
     quote = lambda p: '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'  # noqa: E731
     reads = " ".join(f"(subpath {quote(p)})" for p in sorted(readable))
     writes = " ".join(f"(subpath {quote(p)})" for p in sorted(writable))
@@ -188,15 +190,16 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     label = ("python " + label) if cmd.name == "pytest" else label
     if not (os.path.isabs(argv[0]) and os.path.exists(argv[0])) and not shutil.which(argv[0]):
         return TestRun(label, "blocked", detail=f"{argv[0]} is not installed")  # checked first: the sandbox hides it
-    sandboxed = sandbox and sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec")
+    sandboxed = sandbox and sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec") and bounds.available()
     if sandbox and not sandboxed:  # fail closed: code XENIO did not write never runs without its wall, it is not quietly run anyway
-        return TestRun(label, "blocked", detail="this machine has no sandbox (macOS sandbox-exec), so XENIO will not run code it did not write")
-    profile = None
+        return TestRun(label, "blocked", detail="this machine has no sandbox (macOS sandbox-exec) with limits, so XENIO will not run code it did not write")
+    profile, mark, limits, watch = None, None, bounds.default(), None
     if sandboxed:
+        mark = bounds.Mark()
         fd, profile = tempfile.mkstemp(suffix=".sb")
-        os.write(fd, _sandbox_profile(worktree, argv[0]).encode())
+        os.write(fd, (_sandbox_profile(worktree, argv[0]) + mark.rule).encode())
         os.close(fd)
-        argv = ["/usr/bin/sandbox-exec", "-f", profile, *argv]
+        argv = ["/usr/bin/sandbox-exec", "-f", profile, *bounds.shell(argv, limits)]
     started = time.monotonic()
     try:
         proc = subprocess.Popen(argv, cwd=str(worktree), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -204,17 +207,24 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     except FileNotFoundError:
         return TestRun(label, "blocked", detail=f"{cmd.argv[0]} is not installed", sandboxed=sandboxed)
     try:
+        watch = bounds.Watch(proc, mark, limits).start() if mark else None
         output, _ = proc.communicate(timeout=timeout)
         code = proc.returncode
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)  # the whole tree: a test runner's workers too
+        if watch:
+            watch.end()
         output, _ = proc.communicate()
         return TestRun(label, "timeout", exit_code=None, seconds=round(time.monotonic() - started, 1),
                        sandboxed=sandboxed, detail=f"did not finish within {timeout:.0f} s; stopped",
                        tail=redact(_tail(output)))
     finally:
+        if watch:
+            watch.close()
         if profile:
             os.unlink(profile)
+    if watch and watch.stopped:  # whatever it printed before: a run that was cut off proves nothing
+        return TestRun(label, "error", exit_code=code, seconds=round(time.monotonic() - started, 1), sandboxed=True, detail=limits.words(watch.stopped), tail=redact(_tail(output)))
     result = parse(cmd.name, output, code)
     result.command, result.seconds, result.sandboxed = label, round(time.monotonic() - started, 1), sandboxed
     result.tail = redact(_tail(output))

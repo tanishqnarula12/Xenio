@@ -1,5 +1,5 @@
 """Running a learner's code (V4 phase 3). Only ever because they pressed Run, on their own Mac, in a macOS sandbox that denies the network,
-everything in their home folder and any write outside a throwaway folder, with limits on CPU time, output and file size.
+everything in their home folder and any write outside a throwaway folder, with limits on CPU time, memory, processes, output and file size.
 
 Measured: inside it, reading and listing the home folder, writing to it and connecting out all fail, and an endless loop ends at 5 s. If the
 sandbox cannot be used, nothing runs: code is never run outside it.
@@ -17,12 +17,15 @@ import tempfile
 import time
 from pathlib import Path
 
+from app.foundry import limits as bounds
+
 MAX_CODE = 40_000
 MAX_INPUT = 20_000
 MAX_OUTPUT = 40_000
 CPU_SECONDS = 5
 WALL_SECONDS = 10
 COMPILE_SECONDS = 25
+LIMITS = bounds.Limits(memory_mb=2048, processes=64)
 _SANDBOX = "/usr/bin/sandbox-exec"
 _TOOLS = "/Library/Developer/CommandLineTools"
 _PROFILE = """(version 1)
@@ -102,7 +105,7 @@ def _sdk() -> list[str]:
 
 def available() -> dict:
     """Which languages can really run here."""
-    if sys.platform != "darwin" or not os.path.exists(_SANDBOX):
+    if sys.platform != "darwin" or not os.path.exists(_SANDBOX) or not bounds.available():
         return {}
     return {name: LANGUAGES[name] for name, there in (("python", _python()), ("javascript", _node()), ("c", _clang(False)), ("cpp", _clang(True))) if there}
 
@@ -115,32 +118,39 @@ STDCXX = "\n".join(f"#include <{h}>" for h in (
     "type_traits", "unordered_map", "unordered_set", "utility", "valarray", "variant", "vector")) + "\n"
 
 
-def _limits(cpu: int = CPU_SECONDS) -> None:
+def _limits(cpu: int, processes: int) -> None:
     import resource
 
     resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
     resource.setrlimit(resource.RLIMIT_FSIZE, (10_000_000, 10_000_000))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_NPROC, (processes, processes))
     os.setsid()
 
 
 def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float, cpu: int = CPU_SECONDS) -> dict:
     started = time.monotonic()
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": work, "TMPDIR": work, "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
-    process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work), *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=functools.partial(_limits, cpu))
-    try:
-        out, err = process.communicate(stdin.encode("utf-8"), timeout=timeout)
-        timed_out = False
-    except subprocess.TimeoutExpired:
+    mark = bounds.Mark()
+    process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work) + mark.rule, *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=functools.partial(_limits, cpu, bounds.process_ceiling(LIMITS)))
+    with bounds.Watch(process, mark, LIMITS) as watch:
         try:
-            os.killpg(process.pid, 9)
-        except OSError:
-            process.kill()
-        out, err = process.communicate()
-        timed_out = True
+            out, err = process.communicate(stdin.encode("utf-8"), timeout=timeout)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, 9)
+            except OSError:
+                process.kill()
+            watch.end()
+            out, err = process.communicate()
+            timed_out = True
     code = process.returncode
-    cpu_out = code in (-24, -9, 152) and not timed_out
-    return {"stdout": out.decode("utf-8", "replace"), "stderr": _NOISE.sub("", err.decode("utf-8", "replace")), "exit": code, "timed_out": timed_out or cpu_out, "ms": int((time.monotonic() - started) * 1000)}
+    cpu_out = code in (-24, -9, 152) and not timed_out and not watch.stopped
+    errors = _NOISE.sub("", err.decode("utf-8", "replace"))
+    if watch.stopped:
+        code, errors = code or -9, f"{errors.rstrip()}\n{LIMITS.words(watch.stopped)}\n".lstrip()
+    return {"stdout": out.decode("utf-8", "replace"), "stderr": errors, "exit": code, "timed_out": timed_out or cpu_out, "ms": int((time.monotonic() - started) * 1000)}
 
 
 _HAS_MAIN = re.compile(r"\b(int|void|signed)\s+main\s*\(")
