@@ -26,7 +26,9 @@ def work(tmp_path):
 
 def python(work, code, **kw):
     (work / "run.py").write_text(code)
-    return sandbox.run([PYTHON, "run.py"], work, [work], timeout=kw.pop("timeout", 40), limits=kw.pop("limits", SMALL), **kw)
+    out = sandbox.run([PYTHON, "run.py"], work, [work], timeout=kw.pop("timeout", 40), limits=kw.pop("limits", SMALL), **kw)
+    out.output = "".join(line for line in out.output.splitlines(keepends=True) if "xcrun_db" not in line)  # Apple's python3 says on some Macs (GitHub's) that it has no cache
+    return out
 
 
 def alive(pid: int) -> bool:
