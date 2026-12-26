@@ -9,6 +9,8 @@ import re
 from datetime import datetime
 from typing import NamedTuple
 
+from app import host
+
 STANCE = {"yes": "is interested", "no": "said no", "later": "said to write again later", "question": "has a question", "other": "answered"}
 _ORDER = ("yes", "question", "later", "other", "no")
 _ABOUT = re.compile(r"\b(outreach|cold[ -]?(e-?)?mails?|cold letters?|(mail|email|my) campaigns?|(hr|company|companies) mails?)\b", re.IGNORECASE)
@@ -63,7 +65,7 @@ def day(at: float, now: datetime) -> str:
 def when(at: float, whole: bool, now: datetime) -> str:
     """"tomorrow at 11 AM", "Friday at 2:30 PM", "Monday, 4 January at 11 AM"."""
     then, on = datetime.fromtimestamp(at, now.tzinfo), day(at, now).removeprefix("on ")
-    return (f"{then:%A}, {on}" if on[0].isdigit() else on) + ("" if whole else f" at {then:%-I:%M %p}".replace(":00", ""))
+    return (f"{then:%A}, {on}" if on[0].isdigit() else on) + ("" if whole else f" at {host.when(then, '%-I:%M %p')}".replace(":00", ""))
 
 
 def missing(people: list[dict]) -> str:

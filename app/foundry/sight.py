@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from app import host
 from app.integrations import nabh as nabh_module
 from app.integrations.nabh import NabhError
 
@@ -31,6 +32,10 @@ class SightError(Exception):
 
 def shrink(raw: bytes, suffix: str = ".png") -> bytes:
     """A smaller JPEG, using what comes with macOS. If that fails the picture goes as it is, unless it is too big to send."""
+    if not host.MAC:
+        from app import pictures
+
+        return pictures.fit(raw, MAX_EDGE, "jpeg", 70) or raw
     if shutil.which("sips") is None:
         return raw
     with tempfile.TemporaryDirectory(prefix="xenio-see") as folder:

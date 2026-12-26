@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import host
 from app.config import DEFAULT_ENV_FILE, PLACEHOLDER, PROJECT_ROOT, Settings, default_hermes_home, load_settings
 
 NABH = "https://api.nabh.cloud/v1"
@@ -180,6 +181,9 @@ def _free_models() -> list[str]:
 
 
 def _open_page(url: str) -> None:
+    if host.WINDOWS:
+        host.show(url)
+        return
     if sys.platform == "darwin":
         subprocess.run(["/usr/bin/open", url], check=False)
     elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):  # over ssh a browser in the terminal would only be in the way
@@ -305,7 +309,7 @@ async def first_words(settings: Settings, timeout: float = 150.0) -> str:
     client = HermesAcpClient(settings.hermes, session_file=None)
     try:
         reply = await asyncio.wait_for(client.send_message(
-            "You have just been installed on this Mac. Greet your user in one short, warm sentence. Use no tools."), timeout)
+            f"You have just been installed on this {host.THIS}. Greet your user in one short, warm sentence. Use no tools."), timeout)
         return " ".join((reply.text or "").split())
     except asyncio.TimeoutError:
         raise SetupError("no answer yet: the model may be busy") from None
@@ -316,6 +320,11 @@ async def first_words(settings: Settings, timeout: float = 150.0) -> str:
 
 
 # ---- the voice models ------------------------------------------------------------------------------------------------------
+
+def hears_here(settings: Settings) -> bool:
+    """XENIO's own ears, which need no key: on a Mac those are Apple's, elsewhere a model that has to be fetched once."""
+    return not host.MAC and settings.voice.stt_engine == "local"
+
 
 def fetch_models(settings: Settings, line=None) -> list[str]:
     """Everything that runs on this Mac, at the same time. What did not arrive is named, never fatal: XENIO fetches it at its next start."""
@@ -337,6 +346,10 @@ def fetch_models(settings: Settings, line=None) -> list[str]:
     jobs: dict[str, Callable[[], object]] = {
         "its voice": lambda: ensure_kokoro(where, progress), "the wake word (Hey XENIO)": lambda: ensure_kws_model(where),
         "knowing when you stop talking": lambda: ensure_vad_model(where)}
+    if hears_here(settings):
+        from app.voice.local_stt import ensure_moonshine
+
+        jobs["hearing you without a key"] = lambda: ensure_moonshine(where)
     failed = []
     with ThreadPoolExecutor(len(jobs)) as pool:
         for name, job in [(name, pool.submit(job)) for name, job in jobs.items()]:
@@ -396,6 +409,37 @@ def make_app(bundle: Path, target: Path = APP_DIR) -> Path:
         shutil.rmtree(target)
     os.replace(tmp, target)
     return target
+
+
+# Read by PowerShell from the environment, so that a folder with a quote in its name changes nothing.
+_SHORTCUT = """$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:XENIO_LINK)
+$s.TargetPath = $env:XENIO_PY; $s.Arguments = '-X utf8 -m app.main --ui'; $s.WorkingDirectory = $env:XENIO_AT; $s.IconLocation = $env:XENIO_ICON
+$s.Description = 'XENIO, your assistant'; $s.Save()"""
+
+
+def add_to_menu(root: Path = PROJECT_ROOT, run=subprocess.run) -> str:
+    """XENIO among your apps: a shortcut in the Start menu on Windows, a .desktop file on Linux."""
+    icon = root / "native" / "icons" / ("xenio.ico" if host.WINDOWS else "xenio.png")
+    if host.WINDOWS:
+        link = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "XENIO.lnk"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        done = run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _SHORTCUT], capture_output=True, text=True, timeout=60, creationflags=host.NO_WINDOW,
+                   env={**os.environ, "XENIO_LINK": str(link), "XENIO_PY": str(root / ".venv" / "Scripts" / "pythonw.exe"), "XENIO_AT": str(root), "XENIO_ICON": str(icon)})
+        if done.returncode != 0 or not link.is_file():
+            raise SetupError((done.stderr or "Windows made no shortcut").strip()[:160])
+        return "XENIO is in your Start menu"
+    folder = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+    folder.mkdir(parents=True, exist_ok=True)
+    quoted = '"' + str(root / "bin" / "xenio").translate(str.maketrans({c: "\\\\" + c if c != "\\" else "\\\\\\\\" for c in '"`$\\'})).replace("%", "%%") + '"'  # as the .desktop rules want it
+    (folder / "xenio.desktop").write_text(f"[Desktop Entry]\nType=Application\nName=XENIO\nComment=An assistant that hears you and works on your computer\nExec={quoted}\nIcon={icon}\n"
+                                          "Terminal=false\nCategories=Utility;\nStartupNotify=false\n", encoding="utf-8")
+    return "XENIO is in your apps"
+
+
+def open_xenio(root: Path = PROJECT_ROOT) -> None:
+    """XENIO on its own: it goes on when this terminal is closed."""
+    python = root / ".venv" / ("Scripts/python.exe" if host.WINDOWS else "bin/python")
+    subprocess.Popen([str(python), "-X", "utf8", "-m", "app.main", "--ui"], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **host.apart())
 
 
 # ---- all of it ----------------------------------------------------------------------------------------------------------------
@@ -481,13 +525,18 @@ async def run(ask: bool = True, open_it: bool = False, talk: bool = True) -> int
         except (SetupError, OSError, RuntimeError) as exc:
             problems.append(str(exc))
 
-    title("Its ears and voice (once, about 140 MB; they run on this Mac)")
+    title(f"Its ears and voice (once, about {250 if hears_here(settings) else 140} MB; they run on this {host.THIS})")
     missing = await asyncio.to_thread(fetch_models, settings)
     if missing:
         problems.append("not downloaded yet: " + ", ".join(missing) + " (run `xenio setup` again on a better connection)")
     else:
         good("ready")
 
+    if not host.MAC:
+        try:
+            good(add_to_menu())
+        except (SetupError, OSError, subprocess.SubprocessError) as exc:
+            warn(f"XENIO could not be added to your apps: {exc}")
     if sys.platform == "darwin":
         from app.overlay import APP_BUNDLE
 
@@ -511,6 +560,9 @@ async def run(ask: bool = True, open_it: bool = False, talk: bool = True) -> int
         warn(line)
     if not has_brain(settings, home):
         say("One thing is left: a free key. Run `xenio setup` when you have two minutes.")
+    if open_it and not host.MAC and hermes is not None:
+        open_xenio()
+        say('XENIO is opening in a window of its own. Allow the microphone if you are asked, then say: "Hey XENIO".')
     if open_it and sys.platform == "darwin":
         from app.overlay import APP_BUNDLE
 
@@ -524,4 +576,4 @@ async def run(ask: bool = True, open_it: bool = False, talk: bool = True) -> int
 def _quoted_for_command(path: str) -> str:
     import shlex
 
-    return shlex.quote(path)
+    return f'"{path}"' if host.WINDOWS and " " in path else path if host.WINDOWS else shlex.quote(path)

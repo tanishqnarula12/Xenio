@@ -6,6 +6,7 @@ import { arrive, useGsap, useReducedMotion } from "./motion/motion";
 import { HomePage } from "./pages/Home";
 import { useAppState } from "./state/context";
 import { useRoute, type Route, PAGES } from "./state/router";
+import { sayComputer } from "./state/words";
 
 // Home is the first screen; every other page loads when it is first opened.
 const TodayPage = lazy(() => import("./pages/Today").then((m) => ({ default: m.TodayPage })));
@@ -64,6 +65,8 @@ export function App() {
   const textSize = useAppState((s) => s.settings?.text_size ?? "default");
   useEffect(() => { document.documentElement.dataset.motion = reduced ? "reduced" : "full"; }, [reduced]);
   useEffect(() => { document.documentElement.dataset.textSize = textSize; }, [textSize]);
+  const platform = useAppState((s) => s.snapshot?.platform ?? "darwin");
+  useEffect(() => sayComputer(platform), [platform]);
   useGsap(page, (reduced) => { if (page.current) arrive(page.current, reduced); }, [route.page]);
   useEffect(() => {
     document.title = route.page === "home" ? "XENIO" : `${PAGES.find((p) => p.id === route.page)?.label ?? route.page} · XENIO`;

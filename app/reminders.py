@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app import host
 from app.integrations.base import IntegrationError
 
 REMINDER_PREFIX = "xenio: reminder: "
@@ -71,7 +72,7 @@ def _number(word: str) -> float:
 
 
 def _clock(t: dt.datetime) -> str:
-    return t.strftime("%-I:%M %p") if os.name != "nt" else t.strftime("%I:%M %p").lstrip("0")
+    return host.when(t, "%-I:%M %p")
 
 
 def _hour(h: int, ap: str | None, hint: str | None) -> list[int]:
@@ -120,7 +121,7 @@ def _describe(at: dt.datetime, now: dt.datetime) -> str:
         return f"today at {_clock(at)}"
     if at.date() == now.date() + dt.timedelta(days=1):
         return f"tomorrow at {_clock(at)}"
-    return f"on {at:%A} at {_clock(at)}" if (at.date() - now.date()).days < 7 else f"on {at:%-d %B} at {_clock(at)}"
+    return f"on {at:%A} at {_clock(at)}" if (at.date() - now.date()).days < 7 else f"on {host.when(at, '%-d %B')} at {_clock(at)}"
 
 
 def _once(at: dt.datetime, now: dt.datetime, display: str | None = None) -> When:

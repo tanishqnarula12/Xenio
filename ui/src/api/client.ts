@@ -146,6 +146,7 @@ export interface XenioApi {
   runDiff(id: string, signal?: AbortSignal): Promise<RunDiff>;
   startRun(request: RunRequest): Promise<{ status: string; note?: string; project?: string }>;
   summonOrb(mode?: "chat" | "voice"): Promise<{ ok: boolean }>;
+  quit?(): Promise<unknown>;
   health(force?: boolean, signal?: AbortSignal): Promise<{ checks: HealthCheck[]; checked_at: string; platform: string }>;
   tools(signal?: AbortSignal): Promise<{ tools: ToolInfo[]; skills: SkillInfo[]; health: Record<string, HealthCheck> }>;
   settings(signal?: AbortSignal): Promise<UiSettings>;
@@ -173,6 +174,22 @@ export interface XenioApi {
 }
 
 const TOKEN_KEY = "xenio.session-token";
+
+/** A window that XENIO opened by a command (Windows, Linux) has a code that works once; it is changed for the key here, and gone from the address at once. */
+export async function onceKey(win: Window = window): Promise<string | null> {
+  const code = /(?:^#|&)once=([A-Za-z0-9_-]{20,})/.exec(win.location.hash)?.[1];
+  if (!code) return null;
+  win.history.replaceState(null, "", win.location.pathname + win.location.search);
+  try {
+    const answer = await win.fetch("/api/v1/window/key", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+    const key = answer.ok ? ((await answer.json()) as { key?: string }).key : "";
+    if (!key) return null;
+    win.sessionStorage.setItem(TOKEN_KEY, key);
+    return key;
+  } catch {
+    return null;
+  }
+}
 
 /** The session token: from the URL fragment XENIO opened (then removed from the address bar), else this tab's copy. */
 export function readToken(win: Window = window): string | null {
@@ -427,6 +444,9 @@ export class HttpApi implements XenioApi {
     return this.request<{ status: string; note?: string; project?: string }>("POST", "/engineering/runs", { body: request, timeout: 70_000 });
   }
   summonOrb(mode?: "chat" | "voice") { return this.request<{ ok: boolean }>("POST", "/overlay/summon", { body: mode ? { mode } : {} }); }
+  quit() {
+    return this.request<unknown>("POST", "/quit", { body: {} });
+  }
   health(force = false, signal?: AbortSignal) {
     return this.request<{ checks: HealthCheck[]; checked_at: string; platform: string }>("GET", `/health${force ? "?force=1" : ""}`,
       { signal, timeout: 60_000 });

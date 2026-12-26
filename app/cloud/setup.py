@@ -11,8 +11,10 @@ import io
 import ipaddress
 import json
 import logging
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import tarfile
 import threading
@@ -20,6 +22,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from app import host
 from app.mail.office import Office
 from app.mail.room import MailError
 
@@ -28,7 +31,7 @@ log = logging.getLogger("xenio.cloud")
 HERE = Path(__file__).parent / "server"
 ROOT = Path(__file__).parents[2]
 NAME = "xenio-cloud"
-MODULES = ("app/__init__.py", "app/cloud/*.py", "app/cloud/server/install.sh", "app/cloud/server/voice.sh", "app/voice/__init__.py", "app/voice/kokoro.py", "app/mail/*.py", "app/reminders.py", "app/safety/__init__.py", "app/safety/policy.py", "app/ui/__init__.py",
+MODULES = ("app/__init__.py", "app/host.py", "app/cloud/*.py", "app/cloud/server/install.sh", "app/cloud/server/voice.sh", "app/voice/__init__.py", "app/voice/kokoro.py", "app/mail/*.py", "app/reminders.py", "app/safety/__init__.py", "app/safety/policy.py", "app/ui/__init__.py",
            "app/ui/push.py", "app/personal/__init__.py", "app/personal/quick.py", *(f"app/foundry/{n}.py" for n in ("__init__", "messages", "store", "webtools")), *(f"app/integrations/{n}.py" for n in ("__init__", "base", "calendar", "email", "google", "nabh")))
 LINE = re.compile(r"XENIO\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(ssh-ed25519\s+[A-Za-z0-9+/=]{40,100})")
 _LOGIN = re.compile(r"https://login\.tailscale\.com/[\w./?=&%:-]+")
@@ -36,6 +39,14 @@ _LOGIN = re.compile(r"https://login\.tailscale\.com/[\w./?=&%:-]+")
 
 AGAIN = (4, 10, 20)  # seconds before each new try, when the line to the server broke
 _NOT_THERE = re.compile(r"banner exchange|kex_exchange|timed out|refused|no route|unreachable|resolve|closed by UNKNOWN", re.IGNORECASE)  # said before any step began
+
+
+def _ssh_program(name: str) -> str:
+    """Windows brings OpenSSH too, in a folder that a program started from the Start menu may not have on its PATH."""
+    if host.MAC:
+        return f"/usr/bin/{name}"
+    windows = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", f"{name}.exe") if host.WINDOWS else ""
+    return shutil.which(name) or (windows if os.path.exists(windows) else name)
 
 
 class SetupError(Exception):
@@ -135,7 +146,7 @@ class Setup:
         key = self.folder / "cloud_key"
         if not key.exists():
             self.folder.mkdir(parents=True, exist_ok=True)
-            self._run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", NAME, "-f", str(key)], check=True, capture_output=True, timeout=20)
+            self._run([_ssh_program("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-C", NAME, "-f", str(key)], check=True, capture_output=True, timeout=20)
         return key
 
     def script(self) -> str:
@@ -203,11 +214,11 @@ class Setup:
 
     def _ssh_once(self, command: str, data: bytes | None, timeout: float, may_fail: bool) -> str:
         options = ["-i", str(self._key()), "-o", f"UserKnownHostsFile={self.folder / 'cloud_hosts'}", "-o", f"HostKeyAlias={NAME}", "-o", "StrictHostKeyChecking=yes",
-                   "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-F", "/dev/null"]
+                   "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-F", "/dev/null" if host.MAC else "none"]
         if self.address == NAME:
-            options += ["-o", "ProxyCommand=" + shlex.join(self.proxy())]
+            options += ["-o", "ProxyCommand=" + (subprocess.list2cmdline(self.proxy()) if host.WINDOWS else shlex.join(self.proxy()))]
         try:
-            done = self._run(["/usr/bin/ssh", *options, f"xenio@{self.address}", command], input=data or b"", capture_output=True, timeout=timeout)
+            done = self._run([_ssh_program("ssh"), *options, f"xenio@{self.address}", command], input=data or b"", capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             if may_fail:
                 return ""

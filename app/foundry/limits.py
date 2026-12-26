@@ -17,7 +17,6 @@ from __future__ import annotations
 import ctypes
 import functools
 import os
-import resource
 import secrets
 import shutil
 import signal
@@ -27,6 +26,11 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    import resource
+except ImportError:  # Windows: there is no sandbox either (sandbox.why_not), so nothing asks for a limit
+    resource = None  # type: ignore[assignment]
 
 LINUX = sys.platform.startswith("linux")
 MB = 1024 * 1024

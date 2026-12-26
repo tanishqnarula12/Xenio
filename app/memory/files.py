@@ -99,7 +99,9 @@ class MemoryFiles:
         """Hermes' lock: an exclusive flock on ``<file>.lock`` (owner-only), so the memory file can be replaced."""
         path.parent.mkdir(parents=True, exist_ok=True)
         if fcntl is None:
-            raise MemoryEditError("editing memory needs macOS or Linux", 501)
+            with self._locked_on_windows(path):
+                yield
+            return
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(path.with_suffix(path.suffix + ".lock"), flags, 0o600)
         try:
@@ -111,6 +113,28 @@ class MemoryFiles:
                 fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)
+
+    @contextlib.contextmanager
+    def _locked_on_windows(self, path: Path):
+        """Hermes locks the first byte of the same file there."""
+        import msvcrt
+        import time
+
+        with open(path.with_suffix(path.suffix + ".lock"), "a+b") as fh:
+            for _ in range(100):
+                fh.seek(0)
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                raise MemoryEditError("Hermes is writing to its memory just now: try again in a moment", 503)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
 
     def _write(self, path: Path, entries: list[str]) -> None:
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".mem_", suffix=".tmp")

@@ -72,7 +72,11 @@ class EscWatcher:
             # the physical key's state (HID level): XENIO's own events pass the same point, hence suspend() below
             self._state = lambda _vk: 0x8000 if macos.key_down(macos.KVK_ESCAPE) else 0
         else:
-            return self
+            from app.desktop import linux
+
+            if linux.why_not():
+                return self
+            self._state = lambda _vk: 0x8000 if linux.escape_down() else 0
         self._thread = threading.Thread(target=self._run, name="xenio-esc-watch", daemon=True)
         self._thread.start()
         return self
@@ -143,12 +147,6 @@ def work_permitted(folder: Path | None = None) -> bool:
         pid = int(permit.get("pid") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return False
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True  # alive, another user's signals aside
-    except OSError:
-        return False
-    return True
+    from app.host import alive
+
+    return alive(pid)

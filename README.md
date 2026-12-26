@@ -16,15 +16,21 @@
 
 ## Install it: one line
 
-Open **Terminal** and paste:
+**Mac or Linux:** open a terminal and paste
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.sh | sh
 ```
 
+**Windows:** open PowerShell and paste
+
+```powershell
+irm https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.ps1 | iex
+```
+
 It brings everything XENIO needs, asks **one question** (which free key to use), and ends with XENIO saying hello. No Python, Node.js or Homebrew needed, no password, no credit card. Run it again at any time: it goes on where it stopped.
 
-<sub>For a Mac with Apple silicon and macOS 26 or later. [What it installs, and where](docs/INSTALLATION.md) · Take it off again: <code>~/.local/share/xenio-app/install.sh --uninstall</code></sub>
+<sub>A Mac with Apple silicon and macOS 26 or later is where XENIO can do everything. Windows and Linux are new and still miss a few parts, like the floating orb and Reflex: [what works where](docs/WINDOWS_AND_LINUX.md#what-works-where). [What it installs, and where](docs/INSTALLATION.md) · Take it off again: <code>~/.local/share/xenio-app/install.sh --uninstall</code></sub>
 
 **Then say:**
 
@@ -37,6 +43,8 @@ It brings everything XENIO needs, asks **one question** (which free key to use),
   <a href="https://github.com/tanishqnarula12/Xenio/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/tanishqnarula12/Xenio?style=flat&color=8b9cff&label=stars"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8b9cff?style=flat"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-26%2B-111111?style=flat&logo=apple&logoColor=white">
+  <a href="docs/WINDOWS_AND_LINUX.md"><img alt="Windows 10 and 11, new" src="https://img.shields.io/badge/Windows-10%2F11%20(new)-0078D4?style=flat"></a>
+  <a href="docs/WINDOWS_AND_LINUX.md"><img alt="Linux, new" src="https://img.shields.io/badge/Linux-new-E95420?style=flat&logo=linux&logoColor=white"></a>
 </p>
 
 ## What it does
@@ -175,7 +183,7 @@ curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.
 
 You get `xenio code` in any project folder, and the extension in VS Code, Cursor, Antigravity or Windsurf (the X in the sidebar). It uses the model keys in XENIO's `.env`; `xenio code --setup` asks for one.
 
-**On Linux too:** the same line installs the terminal agent there. Commands run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with the same rules as on the Mac: no network, your home folder out of reach, limits on memory and processes. [Installing it on Linux](docs/INSTALLATION.md#xenio-code-on-linux).
+**On Linux and Windows too.** On Linux commands run in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox with the same rules as on the Mac: no network, your home folder out of reach, limits on memory and processes. Windows has no such sandbox, so there every command waits for your yes. [How it works there](docs/WINDOWS_AND_LINUX.md).
 
 - **Modes** (Shift+Tab): Manual, Accept edits, Plan and Auto. Diffs to accept or reject, and `/rewind` to go back.
 - **Context:** `@files`, your selection, and pasted screenshots, which XENIO's vision model reads.
@@ -409,9 +417,10 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Feature | Status |
 |---|---|
 | Voice, chat through Hermes, fast path, desktop control | Used daily on macOS |
+| XENIO on Windows and Linux | New. Each change is installed for real on GitHub's Windows and Ubuntu machines, where XENIO's window is started and its hands write into a real editor. Not yet used daily by anyone, so voice and rare desktops are the least tried |
 | Reflex (real-time control of your Mac) | **Verified in XENIO's test app** (10/10 short tasks, 6/6 long ones). Now in daily use on real apps; a few flows (like comparing prices across a shop's pages) still need work |
 | War Room: full-stack apps (backend, database, page, tests) | **Verified in real runs** with real models, then checked by hand. Not every run ends verified: when the checks still fail after three rounds, XENIO says so plainly instead of calling it done. |
-| XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The terminal agent is tested on Linux in CI. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
+| XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The terminal agent is tested on Linux and Windows in CI. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
 | Tests of agent-written code in the macOS sandbox | Verified, including escape attempts (home folder, SSH keys, network, secrets), a fork bomb and runaway memory |
 | Token limits, GitHub push and pull requests | Verified |
 | MCP connectors | Verified against a real MCP server over stdio and HTTP; tokens in the Keychain |
@@ -434,7 +443,7 @@ curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.
 
 | Then | |
 |---|---|
-| `xenio` | open XENIO (or: Spotlight, "XENIO") |
+| `xenio` | open XENIO (or: Spotlight, the Start menu or your apps, "XENIO") |
 | `xenio setup` | change its key, or finish a set-up that stopped |
 | `xenio health` | check every part, in plain words |
 | `xenio update` | get the newest XENIO |
@@ -498,7 +507,7 @@ CI runs all of this on every pull request, plus a dependency audit and a secret 
 
 **Is there an iPhone app?** No, the app is for Android. The same pages open in any phone's browser, without the calls, the widgets and the voice on a locked phone.
 
-**Does it run on Windows or Linux?** Its coding agent, `xenio code`, [runs on Linux](docs/INSTALLATION.md#xenio-code-on-linux). XENIO itself drives macOS (apps, windows, Safari, the Keychain), so it needs macOS 26 or later.
+**Does it run on Windows or Linux?** Yes, since December 2026: voice, chat, apps, mouse and keyboard, your day, mail and XENIO Code. It is newer there than on the Mac, and some parts are not there yet: [what works where, and why](docs/WINDOWS_AND_LINUX.md).
 
 **Which models does it use? Does it cost money?** You choose. The chat runs through Hermes Agent with the model you set, and XENIO has a model picker that can switch to a fallback when one is slow. Free models on OpenRouter work for chat; speech and some War Room work use the keys in your `.env`. The War Room lets you set a token limit for a whole job and for each agent's task.
 

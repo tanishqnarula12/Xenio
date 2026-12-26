@@ -12,7 +12,6 @@ has seen it make a real tool call: one that cannot call tools would break the lo
 from __future__ import annotations
 
 import json
-import sys
 import threading
 import time
 import urllib.error
@@ -64,7 +63,7 @@ def key_for(provider: str) -> str:
         from app.config import DEFAULT_ENV_FILE
         from app.foundry.mcp import Keychain
 
-        return str(dotenv_values(DEFAULT_ENV_FILE).get("OPENROUTER_API_KEY") or "") or (Keychain().get("openrouter") if sys.platform == "darwin" else "")
+        return str(dotenv_values(DEFAULT_ENV_FILE).get("OPENROUTER_API_KEY") or "") or Keychain().get("openrouter")
     return ""
 
 

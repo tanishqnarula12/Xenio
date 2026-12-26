@@ -27,8 +27,8 @@ except ModuleNotFoundError as _missing:
                 "or activate it first:  .\\.venv\\Scripts\\Activate.ps1" if os.name == "nt" else
                 "    .venv/bin/python -m app.main --voice\nor activate it first:  source .venv/bin/activate"))
 
-from app import __version__
-from app.config import ConfigError, Settings, default_hermes_home, load_settings
+from app import __version__, host
+from app.config import PROJECT_ROOT, ConfigError, Settings, default_hermes_home, load_settings
 from app.hermes.adapter import create_hermes_client
 from app.logging_setup import event, setup_logging
 from app.memory.manager import MemoryManager
@@ -362,7 +362,7 @@ def _xenio_answers(port: int) -> str:
         return ""
 
 
-def _show_running_window() -> None:
+def _show_running_window(port: int) -> None:
     """Asks the running XENIO to show its window, the way clicking its Dock icon does."""
     import subprocess
 
@@ -370,6 +370,14 @@ def _show_running_window() -> None:
 
     if supported() and APP_BUNDLE.exists():
         subprocess.run(["/usr/bin/open", str(APP_BUNDLE)], check=False, timeout=10)
+    elif not supported():
+        import urllib.request
+
+        ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/window", data=b"{}", headers={"X-XENIO-Show": "1"}, method="POST")
+        try:
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(ask, timeout=5).close()
+        except OSError:
+            print(f"Its window is at http://127.0.0.1:{port}/")
 
 
 def _learned_memory(settings: Settings):
@@ -405,7 +413,7 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
     if answers == "running":  # before anything else starts: a second copy must not touch the first one's Hermes
         print("XENIO is already running. Showing its window.")
         if not args.no_browser:
-            _show_running_window()
+            _show_running_window(args.ui_port)
         return 0
 
     from app.logging_setup import Redactor
@@ -509,13 +517,25 @@ async def _run_ui(settings: Settings, args: argparse.Namespace) -> int:
             threading.Thread(target=start_orb, name="xenio-orb-start", daemon=True).start()
             if sys.platform == "darwin" and not os.environ.get("XENIO_CI"):
                 threading.Thread(target=_ask_for_mac_permissions, name="xenio-permissions", daemon=True).start()
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    if not host.MAC:  # no orb and no Mac app: a window of the browser without tabs, or a tab
+
+        def show_window() -> None:
+            if not host.open_window(server.window_url()):
+                webbrowser.open(server.launch_url())
+
+        def quit_here() -> None:
+            server.closing = True
+            shutdown.arm()
+            loop.call_soon_threadsafe(stop.set)
+
+        server.show, ctl.quit = show_window, quit_here
     print(f"XENIO interface: {server.url}")
     print(f"Open this address to sign in to it (it holds this session's key; do not share it):\n  {server.launch_url()}")
     if not args.no_browser and ctl.overlay is None:
-        webbrowser.open(server.launch_url())
+        server.show() if server.show is not None and not args.ui_browser else webbrowser.open(server.launch_url())
 
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
             loop.add_signal_handler(sig, stop.set)
@@ -819,6 +839,13 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     args = _parse_args(argv)
+    if host.WINDOWS:
+        os.environ.setdefault("PYTHONUTF8", "1")  # for all that XENIO starts: Windows' own habit is still the PC's old alphabet
+    if host.WINDOWS and sys.executable.lower().endswith("pythonw.exe") and argv is None:  # from the Start menu: with a hidden console, which everything
+        import subprocess  # that XENIO starts then shares, so no black window ever flashes up
+
+        subprocess.Popen([sys.executable[:-5] + ".exe", "-X", "utf8", "-m", "app.main", *sys.argv[1:]], cwd=PROJECT_ROOT, creationflags=host.NO_WINDOW, close_fds=True)
+        return 0
     try:
         settings = load_settings()
     except ConfigError as exc:

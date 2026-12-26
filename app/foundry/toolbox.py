@@ -9,10 +9,12 @@ import asyncio
 import json
 import logging
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
+from app import host
 from app.engineering.graph import in_scope
 from app.foundry import deliverables, webtools
 from app.desktop.service import DesktopError
@@ -593,6 +595,16 @@ class Toolbox:
                 steps.append(["-s", "format", fmt])
             if not steps:
                 return "Say what to change: resize, crop, rotate, flip or format.", False
+            if not host.MAC:
+                from app import pictures
+
+                cut = re.fullmatch(r"\s*(\d+)\s*[x×]\s*(\d+)\s*", str(args.get("crop") or ""))
+                why = await asyncio.to_thread(lambda: pictures.edit(path, out, longest=max(16, min(int(args["resize"]), 12000)) if args.get("resize") else 0,
+                                                                    crop=(int(cut[1]), int(cut[2])) if cut else None, turn=int(args.get("rotate") or 0) % 360, flip=str(args.get("flip") or "").lower(), form=fmt))
+                if why:
+                    return f"It could not be edited: {why}", False
+                self._note("artifact", scope, made="picture", path=out.name, where=str(out.parent))
+                return f"Made {out} and left the original alone. Look at it with look_at_file to check it.", True
             argv = ["/usr/bin/sips", *[part for step in steps for part in step], str(path), "--out", str(out)]
             done = await asyncio.to_thread(subprocess.run, argv, capture_output=True, text=True, timeout=120)
             if done.returncode != 0 or not out.is_file():
@@ -603,10 +615,17 @@ class Toolbox:
         preset = str(args.get("preset") or "Preset1920x1080")
         preset = preset if preset.startswith("Preset") else "Preset" + re.sub(r"[^A-Za-z0-9]", "", preset.replace(" ", ""))
         out = self._next_to(path, ".mov" if path.suffix.lower() not in (".mov", ".mp4", ".m4v") else path.suffix)
-        argv = ["/usr/bin/avconvert", "--source", str(path), "--output", str(out), "--preset", preset, *(["--duration", str(float(seconds))] if seconds else [])]
+        if not host.MAC:
+            ffmpeg = shutil.which("ffmpeg")
+            if ffmpeg is None:
+                return "Changing a video needs ffmpeg here, and it is not installed.", False
+            high = re.search(r"x(\d{3,4})$", preset)
+            argv = [ffmpeg, "-y", "-i", str(path), *(["-t", str(float(seconds))] if seconds else []), *(["-vf", f"scale=-2:{high[1]}"] if high else []), str(out)]
+        else:
+            argv = ["/usr/bin/avconvert", "--source", str(path), "--output", str(out), "--preset", preset, *(["--duration", str(float(seconds))] if seconds else [])]
         done = await asyncio.to_thread(subprocess.run, argv, capture_output=True, text=True, timeout=1800)
         if done.returncode != 0 or not out.is_file():
-            return f"It could not be made: {(done.stderr or done.stdout).strip()[-240:]}. The presets are listed by avconvert --help.", False
+            return f"It could not be made: {(done.stderr or done.stdout).strip()[-240:]}." + (" The presets are listed by avconvert --help." if host.MAC else ""), False
         self._note("artifact", scope, made="video", path=out.name, where=str(out.parent))
         return f"Made {out} and left the original alone.", True
 
@@ -721,6 +740,14 @@ def _frame_of(path: Path) -> bytes:
     import tempfile
 
     with tempfile.TemporaryDirectory(prefix="xenio-frame") as folder:
+        if not host.MAC:
+            still, ffmpeg = Path(folder) / "still.png", shutil.which("ffmpeg")
+            if ffmpeg is None:
+                raise ValueError("a picture from a video needs ffmpeg here, and it is not installed")
+            subprocess.run([ffmpeg, "-y", "-i", str(path), "-frames:v", "1", str(still)], capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+            if not still.is_file():
+                raise ValueError("no picture could be taken from that video")
+            return still.read_bytes()
         done = subprocess.run(["/usr/bin/qlmanage", "-t", "-s", "1000", "-o", folder, str(path)], capture_output=True, timeout=60)
         found = Path(folder) / f"{path.name}.png"
         if done.returncode != 0 or not found.is_file():

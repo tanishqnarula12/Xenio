@@ -21,7 +21,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +28,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from app import host
 from app.foundry import limits as bounds
 from app.foundry import sandbox as wall
 from app.foundry import sandbox_linux as linux
@@ -211,7 +211,7 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     started = time.monotonic()
     try:
         proc = subprocess.Popen(argv, cwd=str(worktree), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
+                                stdin=subprocess.DEVNULL, text=True, errors="replace", **host.apart())
     except FileNotFoundError:
         return TestRun(label, "blocked", detail=f"{cmd.argv[0]} is not installed", sandboxed=sandboxed)
     try:
@@ -219,7 +219,7 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
         output, _ = proc.communicate(timeout=timeout)
         code = proc.returncode
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)  # the whole tree: a test runner's workers too
+        host.end_tree(proc.pid)  # the whole tree: a test runner's workers too
         if watch:
             watch.end()
         output, _ = proc.communicate()

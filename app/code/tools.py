@@ -21,12 +21,13 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+
+from app import host
 
 READ_LINES = 2000
 LINE_CHARS = 2000
@@ -432,6 +433,19 @@ async def write(args: dict, ctx: ToolContext) -> str:
 # ---- run -------------------------------------------------------------------------------------------------------------
 
 
+def _shell(command: str) -> list[str]:
+    return host.shell(command) if host.WINDOWS else ["/bin/bash", "-c", command]
+
+
+def _open_run(what: str = "run"):
+    """Windows has no wall for a command (app/foundry/bare.py): every one that is more than reading asked you first."""
+    if not host.WINDOWS:
+        return None
+    from app.foundry import bare
+
+    return getattr(bare, what)
+
+
 PROGRAMS = ("node", "npm", "python3", "uv", "git")
 
 
@@ -697,7 +711,7 @@ async def bash(args: dict, ctx: ToolContext) -> str:
     if args.get("run_in_background"):
         return _background(command, ctx)
     timeout = max(1.0, min(float(args.get("timeout") or 120), 600.0))
-    runner = ctx.runner or sandbox.run
+    runner = ctx.runner or _open_run() or sandbox.run
     started: list = []
 
     def on_start(proc):
@@ -707,14 +721,14 @@ async def bash(args: dict, ctx: ToolContext) -> str:
     env = _command_env(ctx.root)
 
     def go():
-        return runner(["/bin/bash", "-c", command], ctx.root, _writable(ctx, env), network=bool(args.get("network")), timeout=timeout,
+        return runner(_shell(command), ctx.root, _writable(ctx, env), network=bool(args.get("network")), timeout=timeout,
                       readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, on_start=on_start)
     try:
         result = await asyncio.to_thread(go)
     except asyncio.CancelledError:
         for proc in started:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                host.end_tree(proc.pid)
             except OSError:
                 pass
         raise
@@ -741,7 +755,7 @@ _NO_LOGIN = re.compile(r"could not read Username|Authentication failed|Permissio
 def sandbox_note(out: str, network: bool, code) -> str:
     """Why a command failed when the reason is the sandbox, said plainly, so the model never blames the user's Wi-Fi
     (seen 2026-12-06: a push failed offline and XENIO told the user to check their internet)."""
-    if code == 0 or not out:
+    if code == 0 or not out or host.WINDOWS:
         return ""
     if not network and _OFFLINE.search(out):
         return ("\n[XENIO: this command ran with the network off, which is the sandbox's default; the user's internet is fine. "
@@ -764,10 +778,10 @@ def _background(command: str, ctx: ToolContext) -> str:
     jid = f"bg{n}"
     log = Path(tempfile.gettempdir()) / f"xenio-code-{os.getpid()}-{jid}.log"
     log.write_bytes(b"")
-    spawn = ctx.spawner or sandbox.spawn
+    spawn = ctx.spawner or _open_run("spawn") or sandbox.spawn
     env = _command_env(ctx.root)
     try:
-        proc = spawn(["/bin/bash", "-c", command], ctx.root, _writable(ctx, env), readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, log=log)
+        proc = spawn(_shell(command), ctx.root, _writable(ctx, env), readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, log=log)
     except sandbox.SandboxUnavailable as exc:
         raise ToolError(str(exc)) from None
     ctx.background[jid] = {"proc": proc, "log": log, "pos": 0, "command": command}
@@ -799,7 +813,7 @@ async def kill_shell(args: dict, ctx: ToolContext) -> str:
     if job is None:
         raise ToolError(f"no background command {jid!r}")
     try:
-        os.killpg(job["proc"].pid, signal.SIGTERM)
+        host.end_tree(job["proc"].pid, gently=True)
     except OSError:
         pass
     return f"stopped {jid} ({job['command'][:80]})"

@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 
 from app.integrations.base import data_dir
+from app.keys import Keys, KeysError
 from app.safety.policy import contains_personal_secret, contains_secret
 
 DB_FILE = "profile_vault.db"
@@ -103,7 +104,7 @@ def mask(value: str) -> str:
 # ---- the key --------------------------------------------------------------------------------------------------------
 
 class KeychainKey:
-    """The vault's key in the macOS login Keychain."""
+    """The vault's key in the macOS login Keychain; on Windows and Linux in what those have for it (app/keys.py)."""
 
     def __init__(self, service: str = KEYCHAIN_SERVICE, account: str = KEYCHAIN_ACCOUNT, runner=subprocess.run):
         self.service, self.account, self._run = service, account, runner
@@ -111,7 +112,7 @@ class KeychainKey:
     def get(self) -> bytes | None:
         """The key; None when there is none yet."""
         if sys.platform != "darwin":
-            raise VaultUnavailable("the profile vault uses the macOS Keychain, which is not available on this system")
+            return self._elsewhere()
         try:
             out = self._run([_SECURITY, "find-generic-password", "-s", self.service, "-a", self.account, "-w"],
                             capture_output=True, text=True, timeout=20)
@@ -128,9 +129,15 @@ class KeychainKey:
 
     def create(self) -> bytes:
         """A new key. Through stdin: arguments can be seen in a process list, even for a moment."""
-        if sys.platform != "darwin":
-            raise VaultUnavailable("the profile vault uses the macOS Keychain, which is not available on this system")
         key = secrets.token_bytes(32)
+        if sys.platform != "darwin":
+            try:
+                Keys(self.service).put(self.account, key.hex())
+            except KeysError as exc:
+                raise VaultUnavailable(str(exc)) from None
+            if self._elsewhere() != key:
+                raise VaultUnavailable("the vault's new key was not kept")
+            return key
         line = (f'add-generic-password -U -s "{self.service}" -a "{self.account}" -l "{self.service}" '
                 f"-T {_SECURITY} -w {key.hex()}\n")
         try:
@@ -140,6 +147,16 @@ class KeychainKey:
         if out.returncode != 0 or self.get() != key:
             raise VaultUnavailable("the macOS Keychain did not keep the vault's new key: is it locked?")
         return key
+
+
+    def _elsewhere(self) -> bytes | None:
+        try:
+            kept = Keys(self.service).get(self.account)
+            return bytes.fromhex(kept) if kept else None
+        except KeysError as exc:
+            raise VaultUnavailable(str(exc)) from None
+        except ValueError:
+            raise VaultUnavailable("what is kept as the vault's key is not a key XENIO wrote") from None
 
 
 # ---- the cipher ------------------------------------------------------------------------------------------------------
@@ -158,12 +175,32 @@ def _common_crypto():
 
 
 def _aes(op: int, key: bytes, iv: bytes, data: bytes) -> bytes:
+    if sys.platform != "darwin":
+        return _aes_elsewhere(op, key, iv, data)
     out = ctypes.create_string_buffer(len(data) + 32)
     moved = ctypes.c_size_t(0)
     status = _common_crypto()(op, _AES, _PKCS7, key, len(key), iv, data, len(data), out, len(out), ctypes.byref(moved))
     if status != 0:
         raise VaultCorrupt(f"a record could not be {'read' if op == _DECRYPT else 'protected'} (CommonCrypto {status})")
     return out.raw[:moved.value]
+
+
+def _aes_elsewhere(op: int, key: bytes, iv: bytes, data: bytes) -> bytes:
+    """The same cipher (AES-256-CBC, PKCS#7) from the ``cryptography`` package, where there is no CommonCrypto."""
+    try:
+        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ImportError:
+        raise VaultUnavailable("the profile vault needs the Python package 'cryptography' here") from None
+    cipher = Cipher(algorithms.AES(key), modes.CBC(iv))
+    try:
+        if op == _ENCRYPT:
+            pad, run = padding.PKCS7(128).padder(), cipher.encryptor()
+            return run.update(pad.update(data) + pad.finalize()) + run.finalize()
+        run, pad = cipher.decryptor(), padding.PKCS7(128).unpadder()
+        return pad.update(run.update(data) + run.finalize()) + pad.finalize()
+    except ValueError as exc:
+        raise VaultCorrupt(f"a record could not be {'read' if op == _DECRYPT else 'protected'} ({exc})") from None
 
 
 def _subkeys(master: bytes) -> tuple[bytes, bytes]:

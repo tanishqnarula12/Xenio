@@ -279,6 +279,7 @@ export interface Snapshot {
   grant?: TaskGrant | null;
   overlay?: OverlayInfo;
   platform: string;
+  can_quit?: boolean;  // Windows and Linux: there is no Dock or menu bar to quit XENIO from
   demo: boolean;
 }
 

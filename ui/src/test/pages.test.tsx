@@ -166,7 +166,7 @@ describe("integrations", () => {
 
   it("does not claim a capability that has no check, and names missing permissions", () => {
     expect(availability("Desktop", {}, "darwin").label).toBe("Not checked");
-    expect(availability("Desktop", {}, "linux").label).toBe("Not supported on this platform");
+    expect(availability("Desktop", {}, "freebsd").label).toBe("Not supported on this platform");
     expect(availability("Desktop", { Desktop: { name: "Desktop", status: "WARN", detail: "needs the Accessibility permission" } }, "darwin").label)
       .toBe("Needs a macOS permission");
   });

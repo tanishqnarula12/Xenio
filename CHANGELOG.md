@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **XENIO on Windows and Linux.** One line installs all of it, on a PC with nothing on it: voice, chat, apps, mouse and keyboard, your day, mail, the coach and XENIO Code.
+  It opens in a window of its own and is in the Start menu or among your apps. Some parts are only on the Mac so far, and Wayland lets no program click:
+  [what works where](docs/WINDOWS_AND_LINUX.md). Nothing changes on a Mac.
 - **XENIO Code runs on Linux.** The same install line brings the terminal agent, and commands run in a bubblewrap sandbox with the same rules as on the Mac
   ([#4](https://github.com/tanishqnarula12/Xenio/issues/4), [how](docs/INSTALLATION.md#xenio-code-on-linux)). `xenio code --setup` asks for its key.
 - **Sandboxed code has limits on memory and processes.** A runaway allocation or a fork bomb in code an agent wrote (or in your own DSA solution) is stopped with all it

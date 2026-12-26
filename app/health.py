@@ -8,7 +8,6 @@ turn), STT/TTS are checked for configuration, audio devices are opened briefly.
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -381,9 +380,14 @@ async def run_mic_test(settings: Settings, seconds: float = 10.0) -> int:
 
 def _check_desktop() -> Check:
     """V5.5 desktop control: on macOS the app XENIO runs in needs Accessibility (hands) and Screen Recording (eyes)."""
+    if sys.platform.startswith("linux"):
+        from app.desktop import linux
+
+        why = linux.why_not()
+        return Check("Desktop", "WARN", f"opening apps and pages works; not the mouse, keyboard and windows: {why}") if why else \
+            Check("Desktop", "OK", "apps, windows, mouse, keyboard and screen through the X server")
     if sys.platform != "darwin":
-        return Check("Desktop", "OK", "apps, windows, mouse and keyboard through Win32 and UI Automation"
-                     if os.name == "nt" else "desktop control is available on Windows and macOS only")
+        return Check("Desktop", "OK", "apps, windows, mouse and keyboard through Win32 and UI Automation")
     try:
         from app.desktop import macos
 
@@ -396,6 +400,12 @@ def _check_desktop() -> Check:
         return Check("Desktop", "OK", "Accessibility and Screen Recording allowed: apps, windows, mouse, keyboard, screen")
     return Check("Desktop", "WARN", "opening/switching apps works; still needed: " + "; ".join(missing)
                  + ". System Settings > Privacy & Security: switch them on for the app XENIO runs in, then restart XENIO")
+
+
+def _sandbox_here() -> bool:
+    from app.foundry import sandbox
+
+    return sandbox.available()
 
 
 def _check_engineering(settings: Settings) -> Check:
@@ -415,8 +425,8 @@ def _check_engineering(settings: Settings) -> Check:
     refused = [r.name for r in roles.roles.values() if r.enabled and r.name not in usable]
     if not shutil.which("git"):
         return Check("Engineer", "FAIL", "git is not installed")
-    sandbox = "sandboxed tests" if (sys.platform == "darwin" and e.sandbox_tests and shutil.which("sandbox-exec")) \
-        else "tests NOT sandboxed"
+    sandbox = "sandboxed tests" if (e.sandbox_tests and _sandbox_here()) \
+        else "its tests cannot run here: no sandbox" if e.sandbox_tests else "tests NOT sandboxed"
     detail = (f"{len(usable)} roles ({', '.join(usable)}), up to {e.max_parallel} agents at once, {sandbox}, team plans "
               + ("start at once" if e.auto_start else "wait for your go-ahead"))
     if refused:

@@ -24,6 +24,7 @@ import mimetypes
 import re
 import secrets
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, parse_qs, urlsplit
@@ -83,6 +84,9 @@ class UiServer:
         self.door = door  # app/ui/remote.py: this server is the phone's, not this Mac's
         self.stopping = threading.Event()
         self.closing = False  # XENIO was quit and is ending: every answer says so (app/main.py waits for it, then starts anew)
+        self.show = None  # () -> opens XENIO's window; set by app/main.py where there is no Mac app to do it
+        self._once: dict[str, float] = {}  # one-time codes for a window that XENIO opens itself -> until when
+        self._once_lock = threading.Lock()
         self.httpd = _HTTPServer((host, port), _handler_for(self))
         self.port = self.httpd.server_address[1]
         self.host = host
@@ -94,6 +98,18 @@ class UiServer:
 
     def launch_url(self) -> str:
         return f"{self.url}#token={self.token}"
+
+    def window_url(self) -> str:
+        """For a window that XENIO opens by a command: everybody can read a command, so it holds a code that works once, for a minute."""
+        code = secrets.token_urlsafe(24)
+        with self._once_lock:
+            now = time.monotonic()
+            self._once = {c: until for c, until in self._once.items() if until > now} | {code: now + 60}
+        return f"{self.url}#once={code}"
+
+    def redeem(self, code: str) -> str:
+        with self._once_lock:
+            return self.token if self._once.pop(code, 0) > time.monotonic() else ""
 
     def allowed_hosts(self) -> set[str]:
         return {f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"[::1]:{self.port}"}
@@ -241,6 +257,9 @@ def _handler_for(server: UiServer):
             if method != "GET" and not self._origin_ok():
                 self._error(403, "requests that change something must come from XENIO's own page")
                 return
+            if method == "POST" and path in ("/api/v1/window", "/api/v1/window/key"):
+                self._window(path)
+                return
             team = self._team_ok(method, path)
             if team is False:
                 self._error(403, "XENIO Code's token only reaches the War Room's runs (start, follow, approve, cancel, apply)")
@@ -249,6 +268,21 @@ def _handler_for(server: UiServer):
                 self._error(401, "missing or wrong XENIO UI token: open the address XENIO printed when it started")
                 return
             self._answer(method, path, query)
+
+        def _window(self, path: str) -> None:
+            """The only two without the session's key. A second start of XENIO asks the running one for its window: nothing comes back, and a website cannot
+            send that header. And the window's one-time code becomes the key."""
+            try:
+                payload = self._payload(4096)
+            except UiError as exc:
+                return self._error(exc.status, str(exc))
+            if path.endswith("/key"):
+                key = server.redeem(str(payload.get("code") or "")) if self.headers.get("Origin") else ""
+                return self._json(200, {"key": key}) if key else self._error(401, "that window's code was used already: open XENIO again")
+            if self.headers.get("X-XENIO-Show") != "1" or self.headers.get("Origin") or server.show is None:
+                return self._error(403, "no")
+            threading.Thread(target=server.show, name="xenio-show", daemon=True).start()
+            return self._json(200, {"ok": True})
 
         def _answer(self, method: str, path: str, query: dict) -> None:
             try:
@@ -385,6 +419,11 @@ def _handler_for(server: UiServer):
             if method == "GET" and route == "/snapshot":
                 snap = ctl.snapshot()
                 return self._json(200, server.door.snapshot(snap, self.phone) if phone is not None else snap)
+            if phone is None and method == "POST" and route == "/quit":  # where there is no menu bar or Dock to quit from
+                if ctl.quit is None:
+                    raise UiError("quit XENIO from its menu", 409)
+                threading.Timer(0.3, ctl.quit).start()  # the page hears yes first
+                return self._json(200, {"ok": True})
             if method == "GET" and route == "/events":
                 return self._events(qi("since", 0, 0, 10**9))
             if method == "POST" and route == "/chat":

@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import host
 from app.safety import policy
 
 MODES = ("default", "accept_edits", "plan", "auto")  # Shift+Tab: Manual -> Accept edits -> Plan -> Auto
@@ -143,7 +144,7 @@ class Permissions:
             if tool == "Screenshot":
                 return Verdict("ask", summary="open your pages in a headless browser and look at them (screenshots)")
             if tool == "Preview":
-                return Verdict("ask", summary="serve this project on 127.0.0.1 (only this Mac) and show it live beside your editor")
+                return Verdict("ask", summary=f"serve this project on 127.0.0.1 (only this {host.THIS}) and show it live beside your editor")
             return Verdict("ask", summary=f"read pages from {target.removeprefix('domain:')}")
         if kind == "publish":  # out into the world with your own login: you say yes each time, in every mode (Auto too)
             if self.mode == "plan":
@@ -167,7 +168,7 @@ class Permissions:
             decision = policy.classify_command(target, self.paths, self.root)
             if decision.blocked or decision.level >= policy.RiskLevel.HIGH_RISK:
                 return Verdict("deny", (decision.reason or "auto mode blocks high-risk commands") + ": switch to Manual (Shift+Tab) to approve it yourself")
-            if decision.level <= policy.RiskLevel.SAFE_WRITE:
+            if decision.level <= (policy.RiskLevel.READ if host.WINDOWS else policy.RiskLevel.SAFE_WRITE):  # no wall around it there
                 return Verdict("allow", "auto mode: lower-risk")
             return Verdict("ask", summary=decision.summary or f"run: {target}")
         if self.rules.allows(tool, target) or (tool, target) in self.always:
@@ -195,7 +196,7 @@ class Permissions:
             if self.rules.allows(tool, part):
                 continue
             d = policy.classify_command(part, self.paths, self.root)
-            if d.blocked or d.level > policy.RiskLevel.SAFE_WRITE:
+            if d.blocked or d.level > (policy.RiskLevel.READ if host.WINDOWS else policy.RiskLevel.SAFE_WRITE):
                 return False
         return True
 

@@ -42,9 +42,10 @@ def call_service(action: str, args: dict[str, Any], timeout: float = TIMEOUT) ->
     if not path or not token:
         return {"ok": False, "error": "XENIO's engineering team is not running (start XENIO, then try again)"}
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        port = path.removeprefix("tcp:127.0.0.1:")  # Windows: a port of this PC instead of a socket file
+        with socket.socket(socket.AF_INET if port != path else socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
-            sock.connect(path)
+            sock.connect(("127.0.0.1", int(port)) if port != path else path)
             sock.sendall((json.dumps({"token": token, "action": action, "args": args}) + "\n").encode())
             data = b""
             while not data.endswith(b"\n"):

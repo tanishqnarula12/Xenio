@@ -63,6 +63,7 @@ To update: install the new version into `.venv`, run the checks, then regenerate
 .venv/bin/pip install -U <package>
 .venv/bin/python -m pytest -q && .venv/bin/pip-audit -r requirements.lock
 { echo "# Exact versions, tested together on Python 3.14 / macOS. Regenerate as docs/DEVELOPMENT.md says."; .venv/bin/pip freeze --exclude-editable | sort -f; } > requirements.lock
+# then put back the one line a Mac does not install itself: pillow==...; sys_platform != "darwin"
 ```
 
 The interface's dependencies are locked by `ui/package-lock.json`; update them with `npm install <package>@<version>`

@@ -19,6 +19,9 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from app import host
+from app.keys import Keys, KeysError
+
 PROTOCOL = "2025-06-18"
 KEYCHAIN_SERVICE = "XENIO MCP"
 CALL_TIMEOUT = 60.0
@@ -52,7 +55,11 @@ class Server:
 
 
 class Keychain:
-    """Tokens in the macOS login Keychain. Written through `security -i` on stdin, so a token never appears in a process list."""
+    """Tokens in the macOS login Keychain. Written through `security -i` on stdin, so a token never appears in a process list.
+    On Windows and Linux the same names, in what those systems have for it (app/keys.py)."""
+
+    def __new__(cls, runner=subprocess.run):
+        return super().__new__(cls if host.MAC or runner is not subprocess.run else _OtherKeys)
 
     def __init__(self, runner=subprocess.run):
         self._run = runner
@@ -70,6 +77,26 @@ class Keychain:
 
     def delete(self, account: str) -> None:
         self._run(["/usr/bin/security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account], capture_output=True, text=True, timeout=15)
+
+
+class _OtherKeys(Keychain):
+    def put(self, account: str, secret: str) -> None:
+        try:
+            Keys(KEYCHAIN_SERVICE).put(account, secret)
+        except KeysError as exc:
+            raise McpError(str(exc), 422) from None
+
+    def get(self, account: str) -> str:
+        try:
+            return Keys(KEYCHAIN_SERVICE).get(account)
+        except KeysError:
+            return ""
+
+    def delete(self, account: str) -> None:
+        try:
+            Keys(KEYCHAIN_SERVICE).delete(account)
+        except KeysError as exc:
+            raise McpError(str(exc), 500) from None
 
 
 # ---- talking to one server ---------------------------------------------------------------------------------------------

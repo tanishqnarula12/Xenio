@@ -32,6 +32,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import host
+
 OUTPUT_CHARS = 4000
 
 
@@ -115,7 +117,7 @@ class Hooks:
                 if h.get("skill"):
                     done = self._sandboxed(h, data, float(h.get("timeout") or 60))
                 else:
-                    done = self._run(["/bin/sh", "-c", h["command"]], input=data, capture_output=True, text=True, cwd=str(self.root),
+                    done = self._run(host.shell(h["command"]), input=data, capture_output=True, text=True, cwd=str(self.root),
                                      env=env, timeout=h.get("timeout") or 60)
             except subprocess.TimeoutExpired:
                 result.errors.append(f"hook timed out after {int(h.get('timeout') or 60)}s: {h['command'][:80]}")

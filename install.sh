@@ -6,17 +6,19 @@
 # It asks one question (which free key to use), and ends with XENIO open and talking. Safe to run again: it goes on where it stopped.
 # From a copy of this repository: ./install.sh
 #
-# It brings XENIO's core: the voice, the chat, its hands on your Mac, and its app. The phone app, the server and the editor extension are extras
+# For a Mac (Apple silicon) and for Linux; Windows has install.ps1.
+#
+# It brings XENIO's core: the voice, the chat, its hands on your computer, and its app. The phone app, the server and the editor extension are extras
 # for later (docs/), and nothing here waits for them.
 #
 # Options: --no-questions  ask nothing (add the key later with `xenio setup`)
 #          --code-only     only XENIO Code instead: the `xenio` command and the extension for VS Code, Cursor, Antigravity and Windsurf
-#                          (--no-editor: without the extension). This one also works on Linux.
-#          --upgrade       pull the newest XENIO first       --uninstall   take it off this Mac again
+#                          (--no-editor: without the extension)
+#          --upgrade       pull the newest XENIO first       --uninstall   take it off this computer again
 # XENIO_HOME: where the one-line install keeps XENIO (default ~/.local/share/xenio-app).
 #
 # What it changes, and nothing else: XENIO's own folder (its Python, tools and packages stay inside it), the link ~/.local/bin/xenio, XENIO in
-# ~/Applications, XENIO's data in ~/.local/share/xenio, and Hermes Agent (github.com/NousResearch/hermes-agent), which Hermes' own installer puts in
+# ~/Applications (on Linux: among your apps), XENIO's data in ~/.local/share/xenio, and Hermes Agent (github.com/NousResearch/hermes-agent), which Hermes' own installer puts in
 # ~/.hermes when it is not there yet. Nothing needs your password.
 set -eu
 
@@ -28,6 +30,7 @@ BIN_DIR="$HOME/.local/bin"
 LOGS="$HOME/Library/Logs"; [ "$(uname -s)" = Darwin ] || LOGS="${XDG_STATE_HOME:-$HOME/.local/state}/xenio"
 LOG="${XENIO_INSTALL_LOG:-$LOGS/XENIO-install.log}"
 STEP=0; STEPS=6; BUILDING=""
+MAC=0; THIS=computer; if [ "$(uname -s)" = Darwin ]; then MAC=1; THIS=Mac; fi
 
 say() { printf '  %s\n' "$*"; }
 good() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
@@ -117,6 +120,58 @@ apple_tools() {  # git, and the compiler for XENIO's own small Mac app
   done
   if [ -t 1 ]; then printf '\r\033[K'; fi
   good "Apple's Command Line Tools"
+}
+
+missing_on_linux() {  # what Linux itself has to bring; each one is for something that XENIO does
+  _need=""
+  "$ROOT/.venv/bin/python" -c 'import sounddevice' >/dev/null 2>&1 || _need="$_need sound"
+  command -v bwrap >/dev/null 2>&1 || _need="$_need sandbox"
+  command -v notify-send >/dev/null 2>&1 || _need="$_need notes"
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then command -v wl-copy >/dev/null 2>&1 || _need="$_need wayland-clipboard"
+  else command -v xclip >/dev/null 2>&1 || command -v xsel >/dev/null 2>&1 || _need="$_need clipboard"; fi
+  command -v playerctl >/dev/null 2>&1 || _need="$_need music"
+  /usr/bin/python3 -c 'import gi; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi' >/dev/null 2>&1 || _need="$_need controls"
+  echo "$_need"
+}
+
+package_names() {  # what those are called here
+  for _x in $1; do
+    case "$2:$_x" in
+      apt-get:sound) echo libportaudio2 ;;      dnf:sound) echo portaudio ;;          pacman:sound) echo portaudio ;;     zypper:sound) echo libportaudio2 ;;
+      *:sandbox) echo bubblewrap ;;
+      apt-get:notes) echo libnotify-bin ;;      dnf:notes|pacman:notes) echo libnotify ;;                                 zypper:notes) echo libnotify-tools ;;
+      *:wayland-clipboard) echo wl-clipboard ;; *:clipboard) echo xclip ;;            *:music) echo playerctl ;;
+      apt-get:controls) echo python3-gi gir1.2-atspi-2.0 ;;                           dnf:controls) echo python3-gobject at-spi2-core ;;
+      pacman:controls) echo python-gobject at-spi2-core ;;                            zypper:controls) echo python3-gobject typelib-1_0-Atspi-2_0 ;;
+    esac
+  done
+}
+
+linux_parts() {  # they need your password, so XENIO names them and you install them
+  _need="$(missing_on_linux)"
+  if [ -z "$_need" ]; then good "everything XENIO uses of this Linux"; return 0; fi
+  for _pm in apt-get dnf pacman zypper; do
+    command -v "$_pm" >/dev/null 2>&1 || continue
+    _names="$(package_names "$_need" "$_pm" | tr '\n' ' ')"
+    case "$_pm" in pacman) _do="pacman -S --needed" ;; *) _do="$_pm install" ;; esac
+    warn "a few small things of your system are missing. XENIO works without them, only less well (for:$_need)."
+    say "Bring them once, as administrator:  $_do $_names"
+    return 0
+  done
+  warn "missing on this system:$_need (docs/WINDOWS_AND_LINUX.md says what each one is for)"
+}
+
+check_linux() {
+  case "$(uname -m)" in x86_64|amd64|aarch64|arm64) ;; *) fail "XENIO needs a 64-bit Intel, AMD or ARM processor" ;; esac
+  if ldd --version 2>&1 | grep -qi musl; then fail "XENIO's voice needs a Linux with glibc (Ubuntu, Debian, Fedora, Arch, openSUSE...). Its coding agent works here: --code-only"; fi
+  _free="$(df -Pk "$HOME" | awk 'NR==2 {print int($4 / 1048576)}')"
+  [ "${_free:-99}" -ge 6 ] || fail "XENIO and its voice need about 6 GB, and only $_free GB are free"
+  git_works || fail "git is needed (for example: apt install git)"
+  good "$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}"), $_free GB free"
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    say "This desktop runs on Wayland, which lets no app use your mouse and keyboard. XENIO talks, answers, opens apps and plays music here;"
+    say "to let it also click and type for you, choose the \"Xorg\" session where you sign in to your computer."
+  fi
 }
 
 clone_core() {  # the code without its pictures and film (docs/media: four fifths of the whole download)
@@ -218,9 +273,11 @@ get_node() {  # only when the finished screens are not there
     _dir="https://nodejs.org/dist/latest-v22.x"; _tmp="$ROOT/.tools/node-new"
     rm -rf "$_tmp"; mkdir -p "$_tmp"
     curl -fsSL --retry 5 "$_dir/SHASUMS256.txt" -o "$_tmp/sums" 2>>"$LOG" || fail "Node.js could not be downloaded"
-    _file="$(awk '/darwin-arm64.tar.gz$/ {print $2}' "$_tmp/sums")"
+    _kind=darwin-arm64
+    if [ "$MAC" = 0 ]; then case "$(uname -m)" in aarch64|arm64) _kind=linux-arm64 ;; *) _kind=linux-x64 ;; esac; fi
+    _file="$(awk -v k="$_kind.tar.gz" 'index($2, k) {print $2}' "$_tmp/sums")"
     quietly "getting Node.js (only for XENIO)" download "$_dir/$_file" "$_tmp/$_file" || fail "Node.js could not be downloaded"
-    (cd "$_tmp" && grep " $_file\$" sums | shasum -a 256 -c - >>"$LOG" 2>&1) || fail "Node.js arrived damaged"
+    (cd "$_tmp" && grep " $_file\$" sums | if command -v shasum >/dev/null 2>&1; then shasum -a 256 -c -; else sha256sum -c -; fi >>"$LOG" 2>&1) || fail "Node.js arrived damaged"
     tar xzf "$_tmp/$_file" -C "$_tmp"
     rm -rf "$ROOT/.tools/node"; mv "$_tmp/${_file%.tar.gz}" "$ROOT/.tools/node"; rm -rf "$_tmp"
   fi
@@ -293,7 +350,7 @@ get_extension() {
 }
 
 uninstall() {
-  STEPS=1; step "Taking XENIO off this Mac"
+  STEPS=1; step "Taking XENIO off this $THIS"
   if [ -L "$BIN_DIR/xenio" ]; then
     ROOT="$(dirname "$(dirname "$(readlink "$BIN_DIR/xenio")")")"
     rm "$BIN_DIR/xenio"; good "the xenio command"
@@ -303,6 +360,7 @@ uninstall() {
   done
   if [ "$CODE_ONLY" = 0 ]; then
     if [ -f "$HOME/Applications/XENIO.app/Contents/MacOS/open-xenio" ]; then rm -r "$HOME/Applications/XENIO.app"; good "XENIO in Applications"; fi
+    if [ "$MAC" = 0 ]; then _app="${XDG_DATA_HOME:-$HOME/.local/share}/applications/xenio.desktop"; if [ -f "$_app" ]; then rm "$_app"; good "XENIO among your apps"; fi; fi
     if command -v hermes >/dev/null 2>&1; then hermes plugins disable xenio-guard >/dev/null 2>&1 </dev/null && good "XENIO's part in Hermes (Hermes itself stays)" || true; fi
   fi
   say "Kept, because they are yours: XENIO's folder with your key ($ROOT) and your chats and memory (~/.local/share/xenio)."
@@ -325,7 +383,6 @@ main() {
       *) fail "unknown option $a" ;;
     esac
   done
-  if [ "$(uname -s)" != Darwin ]; then CODE_ONLY=1; fi  # the rest of XENIO drives a Mac
   if [ "$UPGRADE" = 1 ] && [ -f "$(dirname "$0")/.venv/.code-only" ]; then CODE_ONLY=1; fi  # `xenio update` brings no more than was asked for
   mkdir -p "$(dirname "$LOG")"; : >"$LOG"
   [ "$(id -u)" != 0 ] || fail "run it as yourself, without sudo"
@@ -333,22 +390,30 @@ main() {
 
   if [ "$CODE_ONLY" = 1 ]; then
     STEPS=4
-    if [ "$(uname -s)" != Darwin ]; then printf '\n'; say "XENIO itself lives on a Mac. This installs XENIO Code, its coding agent for the terminal."; fi
     step "XENIO Code"; get_code; get_python
     step "The xenio command"; get_command
     step "Your editor"; if [ "$EDITOR_TOO" = 1 ]; then get_extension; fi
     step "Your key"; get_key
     printf '\n'; good "Done. In a project folder: xenio code"
     path_hint
-    if [ "$(uname -s)" = Darwin ]; then say "XENIO itself (its voice, its hands on your Mac): the same line without --code-only"; fi
+    say "XENIO itself (its voice, its hands on your $THIS): the same line without --code-only"
     return 0
   fi
 
-  printf '\n  \033[1;35mXENIO\033[0m  an assistant that hears you and works on your Mac\n'
-  step "Your Mac";                      check_mac; apple_tools
-  step "XENIO";                         get_code; start_building
+  printf '\n  \033[1;35mXENIO\033[0m  an assistant that hears you and works on your %s\n' "$THIS"
+  if [ "$MAC" = 1 ]; then
+    step "Your Mac";                    check_mac; apple_tools
+    step "XENIO";                       get_code; start_building
+  else
+    step "Your computer";               check_linux
+    step "XENIO";                       get_code
+  fi
   step "Python, only for XENIO";        get_python; get_command
-  step "The screens and the Mac app";   get_screens; finish_building
+  if [ "$MAC" = 1 ]; then
+    step "The screens and the Mac app"; get_screens; finish_building
+  else
+    step "The screens";                 get_screens; linux_parts
+  fi
   step "Hermes Agent";                  get_hermes
   step "Your key, and its first words"
   _ok=0
@@ -360,7 +425,8 @@ main() {
   printf '\n'
   if [ "$_ok" = 0 ]; then good "XENIO is installed."; else warn "XENIO is installed, and the lines above say what is left. Then run: xenio setup"; fi
   path_hint
-  say "Open it: Spotlight > XENIO, or: xenio      Check it: xenio health      Update it: xenio update"
+  if [ "$MAC" = 1 ]; then _where="Spotlight"; else _where="your apps"; fi
+  say "Open it: $_where > XENIO, or: xenio      Check it: xenio health      Update it: xenio update"
 }
 
 main "$@"

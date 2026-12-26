@@ -61,7 +61,7 @@ import time
 
 _ACTIVE = os.environ.get("XENIO_GUARD") == "1"
 log = logging.getLogger("hermes.plugins.xenio_guard")
-_DESKTOP_PLATFORM = os.name == "nt" or sys.platform == "darwin"  # V5.5 desktop control: Windows and macOS
+_DESKTOP_PLATFORM = os.name == "nt" or sys.platform == "darwin" or sys.platform.startswith("linux")  # V5.5 desktop control
 _state = {"policy": None, "base": None, "desktop": None, "tools": [], "paths": None, "secrets": [], "error": None}
 # What XENIO knows about the page open in Hermes' browser (built-in browser_* tools).
 _page = {"refs": {}, "last_typed": ""}
@@ -930,7 +930,7 @@ def _desktop_prompt():
            "new visible window); the terminal tool never counts as opening Terminal. " if sys.platform == "darwin" else "")
         + "Music and sound: xenio_media (play_song, play, pause, next, previous, now_playing, volume). "
         "Results carry status: SUCCEEDED, UNVERIFIED (done but not confirmed - say exactly that), RUNNING, FAILED, "
-        "NOT_SUPPORTED, NEEDS_CLARIFICATION (ask the user), NEEDS_PERMISSION (tell the user the exact macOS setting "
+        "NOT_SUPPORTED, NEEDS_CLARIFICATION (ask the user), NEEDS_PERMISSION (tell the user the exact " + ("macOS " if sys.platform == "darwin" else "") + "setting "
         "the result names). Never report a stronger result than the status.\n"
     )
 
@@ -946,10 +946,13 @@ def _system_prompt(_info=None):
         "FILES: create, list, inspect, move/rename or delete files and folders ONLY with xenio_create_directory, "
         "xenio_list_directory, xenio_inspect_path, xenio_move_path, xenio_delete_path ("
         + ("macOS paths; deletes go to the Trash unless permanent=true). " if sys.platform == "darwin" else
+           "Linux paths; deletes go to the Trash unless permanent=true). " if sys.platform.startswith("linux") else
            "normal Windows paths; deletes go to the Recycle Bin unless permanent=true). ")
         + "Use read_file / write_file / patch / search_files for contents. "
         + ("The terminal tool is XENIO's HIDDEN background shell (zsh): the user never sees it.\n"
            if sys.platform == "darwin" else
+           "The terminal tool is XENIO's HIDDEN background shell (bash): the user never sees it.\n"
+           if sys.platform.startswith("linux") else
            "The terminal tool runs BASH (Git Bash) even on Windows: bash syntax only, never cmd syntax.\n")
         + _desktop_prompt() +
         "ENGINEERING TEAM: anything about the team or its runs ('is it working on anything?') = xenio_engineering "
@@ -971,6 +974,13 @@ def _editor_prompt():
     """V3: the user's own browser and its code editors (the desktop tools reach them; Hermes' browser does not)."""
     if not _DESKTOP_PLATFORM:
         return ""
+    if sys.platform != "darwin":  # reading a whole page and its editor by name needs Safari's own way in; here it is the keyboard and the clipboard
+        return (
+            "WEB PAGES AND CODE EDITORS in the user's own browser: you CAN read and write them - never say you cannot type into a web page. Read text exactly "
+            "with xenio_gui copy (select_all=true after a click into the page). Write code ONCE: click inside the editor, then xenio_gui paste with "
+            "select_all=true; if the result says the page refused it, type with code=true and select_all=true. Always write the COMPLETE, working program, never "
+            "a stub. Never write answers into a test, contest, assessment or interview where outside help is not allowed.\n"
+        )
     return (
         "WEB PAGES AND CODE EDITORS in the user's own browser: you CAN read and write them - never say you cannot type "
         "into a web page or a web editor. Read a page exactly with xenio_gui read (the whole text, also what is scrolled "
@@ -1028,7 +1038,7 @@ def _personal_prompt(_info=None):
 
 def _work_prompt(_info=None):
     if sys.platform != "darwin":
-        return ""
+        return "LEARN: teach in reply, xenio_teach extras. PICTURES: xenio_image.\n"
     # measured on a real CRM in Safari (2026-11-24): the screen read gave 362 characters and no controls, so XENIO pressed Esc
     # and stopped; xenio_browser page read the same window in 30 ms with every button, link and field by name
     return ("WEB PAGE (any site, even open on screen): xenio_browser page, click/type by name (window=title), not screen "

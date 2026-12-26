@@ -46,7 +46,7 @@ jobs:
 
   linux:
     name: XENIO Code on Linux
-    # XENIO itself needs a Mac; its coding agent does not. Installed with the real install line, then tested with bubblewrap as the sandbox.
+    # Only the coding agent, as on a server without a screen. Installed with the real install line, then tested with bubblewrap as the sandbox.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -69,6 +69,90 @@ jobs:
           .venv/bin/python -m pip install -q $(grep -E '^(pytest|pytest-asyncio)==' requirements.lock)
           .venv/bin/python -c "from app.foundry import sandbox; print(sandbox.why_not() or 'the sandbox works'); raise SystemExit(not sandbox.available())"
           .venv/bin/python -m pytest -q -p no:cacheprovider -rfEs tests/test_code_*.py tests/test_sandbox_linux.py tests/test_sandbox_limits.py tests/test_foundry_sandbox.py tests/test_engineering_verify.py tests/test_engineering_core.py tests/test_firstrun.py
+
+  linux-full:
+    name: All of XENIO on Linux
+    # The real install line on a real Linux with a screen (Xvfb) and a window manager; then the tests, the real window server, and XENIO's hands in a real editor.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: What a Linux desktop has
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap xvfb openbox mousepad at-spi2-core gir1.2-atspi-2.0 python3-gi xclip playerctl libnotify-bin libportaudio2 dbus-x11
+          sed -n '/^printf .abi /,/^sudo apparmor_parser/p' docs/SANDBOX.md > allow.sh
+          test "$(wc -l < allow.sh)" = 2 && bash -ex allow.sh
+      - name: Install (install.sh, all of it)
+        run: |
+          ./install.sh --no-questions
+          ~/.local/bin/xenio code --version
+          test -f ~/.local/share/applications/xenio.desktop
+      - name: The window server, really started
+        run: .venv/bin/python tests/live_ui.py
+      - name: Hands and eyes, in a real editor
+        run: |
+          cat > desk.sh <<'EOF'
+          openbox & sleep 2
+          .venv/bin/python tests/live_desktop.py
+          EOF
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x900x24" bash desk.sh
+      - name: Tests (pytest)
+        if: always()
+        env:
+          XENIO_CI: "1"
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          .venv/bin/python -m pytest -q -p no:cacheprovider -rfE
+      - name: The install log
+        if: failure()
+        run: tail -n 150 ~/.local/state/xenio/XENIO-install.log
+
+  windows:
+    name: All of XENIO on Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install (install.ps1 in PowerShell 5.1, all of it)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoQuestions
+      - name: The xenio command
+        shell: cmd
+        run: |
+          call bin\xenio.cmd code --version || exit /b 1
+          call bin\xenio.cmd help || exit /b 1
+          if not exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\XENIO.lnk" exit /b 1
+      - name: The window server, really started
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\live_ui.py
+      - name: Hands and eyes, in Notepad
+        if: always()
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\live_desktop.py
+      - name: Tests (pytest)
+        if: always()
+        shell: cmd
+        env:
+          XENIO_CI: "1"
+          PYTHONUTF8: "1"
+        run: .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider -rfE
+      - name: The one-line way (its own copy, only XENIO Code), and taking it off again
+        if: always()
+        shell: powershell
+        run: |
+          $env:XENIO_REPO_URL = "file:///$($env:GITHUB_WORKSPACE -replace '\\', '/')"
+          $env:XENIO_HOME = "$env:RUNNER_TEMP\xenio one line"
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -CodeOnly -NoQuestions -NoEditor
+          if ($XenioFailed) { exit 1 }
+          & "$env:XENIO_HOME\bin\xenio.cmd" code --version
+          if ($LASTEXITCODE) { exit 1 }
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -Uninstall
+          if ($XenioFailed) { exit 1 }
+      - name: The install log
+        if: failure()
+        shell: powershell
+        run: Get-Content "$env:LOCALAPPDATA\xenio\logs\install.log" -Tail 150
 
   ui:
     name: Interface (type check, tests, build)

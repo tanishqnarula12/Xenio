@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from app import host
 from app.integrations.base import IntegrationError, clip
 from app.mail.digest import said
 from app.mail.say import and_
@@ -251,7 +252,7 @@ def headline(sections: dict, now: datetime) -> list[str]:
 def spoken(name: str, now: datetime, lines: list[str], thing: dict, missing: list[str], wants: list[dict]) -> str:
     """The brief out loud: greeting, what needs you, the facts, the one thing. Short enough to hear in about 20 to 30 seconds."""
     greet = f"Good {part_of_day(now.hour) if part_of_day(now.hour) != 'night' else 'evening'}{', ' + name if name else ''}."
-    parts = [greet, now.strftime("It's %A, %-d %B."), *([said(wants)] if wants else []), *lines]
+    parts = [greet, host.when(now, "It's %A, %-d %B."), *([said(wants)] if wants else []), *lines]
     if any(x["title"] == thing["title"] for x in wants[:3]):
         pass  # said first already
     elif thing.get("kind") != "open":
@@ -268,7 +269,7 @@ def compose(sections: dict, now: datetime, name: str = "") -> dict:
     thing = one_thing(sections, now)
     labels = {"schedule": "your calendar", "inbox": "your email", "dsa": "the DSA coach", "tasks": "your tasks"}
     missing = [labels[k] for k in labels if k in sections and not sections[k].get("available")]
-    return {"made": now.isoformat(timespec="seconds"), "day": now.strftime("%Y-%m-%d"), "date": now.strftime("%A, %-d %B"),
+    return {"made": now.isoformat(timespec="seconds"), "day": now.strftime("%Y-%m-%d"), "date": host.when(now, "%A, %-d %B"),
             "part": part_of_day(now.hour), "name": name, "lines": lines, "one_thing": thing, "needs": wants, "spoken": spoken(name, now, lines, thing, missing, wants),
             "sections": sections}
 

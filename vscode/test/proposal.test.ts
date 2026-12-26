@@ -41,4 +41,23 @@ describe("finding the launcher", () => {
     fs.chmodSync(path.join(dir, ".local", "bin", "xenio"), 0o755);
     expect(findLauncher("", "", dir)).toBe(path.join(dir, ".local", "bin", "xenio"));
   });
+
+  it("starts XENIO's Python itself on Windows, where Node starts no .cmd", async () => {
+    const fs = await import("fs");
+    const os = await import("os");
+    const path = await import("path");
+    const { engineCommand, findLauncher } = await import("../src/engine");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "xw-"));
+    const bin = path.join(home, "bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "xenio"), "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "xenio.cmd"), "@echo off\r\n", { mode: 0o755 });
+    const found = findLauncher("", bin, "/nowhere", true);
+    expect(found).toBe(path.join(bin, "xenio.cmd"));
+    const { file, args, env } = engineCommand(found!, "/project");
+    expect(file).toBe(path.join(home, ".venv", "Scripts", "python.exe"));
+    expect(args).toEqual(["-P", path.join(bin, "words.py"), "code", "--stdio", "--cwd", "/project"]);
+    expect(env.PYTHONPATH).toBe(home);
+    expect(engineCommand("/x/xenio", "/project")).toEqual({ file: "/x/xenio", args: ["code", "--stdio", "--cwd", "/project"], env: {} });
+  });
 });

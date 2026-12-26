@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App, SignIn } from "./App";
 import { onPhone } from "./phone/door";
 import { OrbOverlay } from "./overlay/OrbOverlay";
-import { HttpApi, readToken, type XenioApi } from "./api/client";
+import { HttpApi, onceKey, readToken, type XenioApi } from "./api/client";
 import { AppController } from "./state/controller";
 import { AppProvider } from "./state/context";
 import { Store } from "./state/store";
@@ -18,7 +18,7 @@ async function choose(): Promise<XenioApi | null> {
     const { DemoApi } = await import("./api/demo");
     return new DemoApi();
   }
-  const token = readToken();
+  const token = await onceKey() ?? readToken();
   return token ? new HttpApi(token) : null;
 }
 

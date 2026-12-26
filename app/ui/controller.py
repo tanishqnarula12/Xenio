@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from app import __version__
+from app import __version__, host
 from app.config import PROJECT_ROOT, Settings, default_hermes_home
 from app.logging_setup import Redactor, event
 from app.mail import aloud
@@ -149,6 +149,7 @@ class UiController:
         self._backups = None  # backups to Google Drive (app/backup.py), made on first use
         self._post, self._post_lock = None, threading.Lock()  # the mail page and XENIO Cloud (app/ui/post.py), made on first use
         self._daily_brief = None  # the daily brief (app/daily_brief.py), made on first use
+        self.quit = None  # () -> ends XENIO; set by app/main.py on Windows and Linux, where there is no Dock or menu to do it
         self.overlay = None  # app.overlay.OrbHelper: the floating orb and summon shortcut (macOS)
         self._aura = None  # app.live.aura.Aura: the glow and XENIO's cursor while its hands work
         self._steps_task = None  # follows desktop_steps.jsonl for the whole request
@@ -307,7 +308,7 @@ class UiController:
                 "approvals": self.confirmer.pending(), "seq": self.hub.seq,
                 "hermes": {"name": info.get("name"), "version": info.get("version")},
                 "voice": self.voice_info(), "grant": self.grant_info(), "overlay": self.overlay_info(),
-                "platform": sys.platform, "demo": False}
+                "platform": sys.platform, "can_quit": self.quit is not None, "demo": False}
 
     def _uploads(self):
         from app.ui.uploads import Uploads
@@ -712,7 +713,10 @@ class UiController:
         target = Path.home() / "Downloads" / Path(str(name or "")).name
         if str(target) not in getattr(self, "_shared", set()) or not target.is_file():
             raise UiError("that page was not saved here", 404)
-        subprocess.run(["open", "-R", str(target)] if reveal else ["open", str(target)], check=False, timeout=10)
+        if host.MAC:
+            subprocess.run(["open", "-R", str(target)] if reveal else ["open", str(target)], check=False, timeout=10)
+        else:
+            host.reveal(target) if reveal else host.show(target)
         return {"ok": True}
 
     async def _read_attached(self, attached: list[dict]) -> str:
@@ -1362,7 +1366,7 @@ class UiController:
 
     async def watch_music(self, music=None) -> None:
         """The song that is really playing (Spotify or Music), for Home. Only shown: never logged or kept."""
-        if sys.platform != "darwin" and music is None:
+        if host.WINDOWS and music is None:  # Windows tells nobody what plays without a package of its own
             return
         if music is None:
             from app.media import Music
@@ -2362,6 +2366,8 @@ class UiController:
 
     def voice_hands(self, on: bool) -> dict:
         """The chat's hands button: always listening, XENIO acts on the screen, short text replies, nothing said."""
+        if on and not host.MAC:
+            raise UiError("Reflex works only on a Mac so far. Just say or type what you want: XENIO does it here too, one step after the other", 409)
         engine = self._engine()
         fast = getattr(self.orchestrator, "fast", None)
         if fast is not None:
@@ -2924,7 +2930,7 @@ class UiController:
                         entries.append({"id": self._entry_id(store, text), "store": store, "text": self.redact(text)})
         except MemoryEditError as exc:
             return {"available": False, "reason": str(exc), "entries": []}
-        return {"available": True, "editable": sys.platform != "win32", "entries": entries, "usage": files.usage(),
+        return {"available": True, "editable": True, "entries": entries, "usage": files.usage(),
                 "folder": str(files.folder), "learned": self._learned_list(words)}
 
     def _learned_list(self, words: list[str]) -> dict | None:
@@ -3633,8 +3639,7 @@ class UiController:
         from app.tools.registry import ALL_TOOLS
 
         groups = {"Files": filesystem.xenio_tools(), "Web": web.xenio_tools(), "Personal": personal.xenio_tools(),
-                  "Vision": vision.xenio_tools(), "Desktop": desktop.xenio_tools() if sys.platform in ("darwin", "win32")
-                  else [], "Media": media.xenio_tools(), "Engineering": engineering.xenio_tools()}
+                  "Vision": vision.xenio_tools(), "Desktop": desktop.xenio_tools(), "Media": media.xenio_tools(), "Engineering": engineering.xenio_tools()}
         out = [{"group": group, "name": t.hermes_name, "description": t.description.split(". ")[0][:220],
                 "level": t.permission_level.name, "provider": "XENIO"} for group, tools in groups.items() for t in tools]
         out += [{"group": "Hermes", "name": t.hermes_name, "description": t.description.split(". ")[0][:220],

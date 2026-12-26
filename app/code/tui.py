@@ -729,10 +729,19 @@ IMAGE_KINDS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 
 def clipboard_image() -> bytes:
     """The clipboard's picture as PNG bytes, or b"" when it holds none (or, on Linux, neither wl-paste nor xclip is there)."""
+    import base64
     import re
     import subprocess
     import sys
 
+    if sys.platform == "win32":
+        script = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $m = New-Object IO.MemoryStream; "
+                  "$i.Save($m, [Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($m.ToArray()) }")
+        try:
+            got = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+            return base64.b64decode(got.stdout.strip() or "")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return b""
     if sys.platform != "darwin":
         for command in (["wl-paste", "--no-newline", "--type", "image/png"], ["xclip", "-selection", "clipboard", "-target", "image/png", "-out"]):
             try:

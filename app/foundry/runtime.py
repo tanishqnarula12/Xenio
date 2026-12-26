@@ -14,10 +14,10 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import time
 from pathlib import Path
 
+from app import host
 from app.engineering.agents import AgentTurn, ProviderUnavailable
 from app.foundry import sandbox
 from app.hermes.client import HermesError, HermesTimeout, ToolActivity
@@ -152,7 +152,7 @@ class NativeSessions:
         proc = turn.get("proc")
         if proc is not None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                host.end_tree(proc.pid)
             except OSError:
                 pass
 

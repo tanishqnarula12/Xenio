@@ -2,7 +2,7 @@
   "name": "xenio-code",
   "displayName": "XENIO Code",
   "description": "XENIO's coding agent in your editor: chat, real diffs you accept or reject, your selection, the Problems panel and language-server tools.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "xenio",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -141,7 +141,7 @@
         "xenio.command": {
           "type": "string",
           "default": "",
-          "description": "The xenio launcher (XENIO's bin/xenio). Empty: `xenio` on your PATH, then ~/.local/bin/xenio."
+          "description": "The xenio launcher (XENIO's bin/xenio). Empty: `xenio` on your PATH, then where XENIO's installer puts it."
         },
         "xenio.model": {
           "type": "string",

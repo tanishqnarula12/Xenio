@@ -39,6 +39,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import host
 from app.desktop import apps as apps_mod
 from app.desktop import mac_terminal, metrics
 from app.desktop import ocr as ocr_mod
@@ -48,6 +49,8 @@ from app.desktop.stop import EscWatcher, stop_requested_since
 from app.desktop.task import EditorTask, TaskState, TransitionError, outcome
 from app.desktop.uia import UIAClient, UIAError
 
+_MAIN = "cmd" if sys.platform == "darwin" else "ctrl"  # copy, paste and select all are this key and a letter
+_TOP, _BOTTOM = ("cmd+up", "cmd+down") if _MAIN == "cmd" else ("ctrl+home", "ctrl+end")
 GUI_ACTIONS = ("move", "click", "double_click", "right_click", "scroll", "drag", "type", "key", "paste", "copy", "read",
                "run", "batch")
 # the buttons that run code on a problem page or in an online editor, best first - never Submit
@@ -106,6 +109,11 @@ def _platform_backends():
         from app.desktop.ax import AXClient
 
         return mac_windows, AXClient
+    if sys.platform.startswith("linux"):
+        from app.desktop import linux
+        from app.desktop.atspi import AtspiClient
+
+        return linux, AtspiClient
     from app.desktop import windows
 
     return windows, UIAClient
@@ -640,7 +648,10 @@ class DesktopService:
         """While XENIO works: macOS shields every window while the display sleeps (measured: on battery after 2 idle minutes,
         windows read as id 0 and the session as locked), which would end a longer job half way. Held only around actions, and
         it runs out by itself: no process stays behind. Never wakes a display that is already off."""
-        if self._real_windows is False or sys.platform != "darwin":
+        if self._real_windows is False:
+            return
+        if sys.platform != "darwin":
+            host.stay_awake()
             return
         now = time.monotonic()
         if now < self._awake_until:
@@ -1053,10 +1064,10 @@ class DesktopService:
         saved = cb.save()
         if saved.items is None:
             return None  # the user's clipboard could not be put back afterwards: not read
-        c.hotkey("cmd+a")
+        c.hotkey(_MAIN + "+a")
         self._sleep(0.08)
         try:
-            c.hotkey("cmd+c")
+            c.hotkey(_MAIN + "+c")
             if not self._wait_for_copy(saved.change):
                 self._copy_was_refused = True
                 return None  # the page refused the copy
@@ -1118,7 +1129,7 @@ class DesktopService:
         it."""
         pages: list[str] = []
         squash = lambda t: re.sub(r"\s+", "", t)  # noqa: E731
-        c.hotkey("cmd+up")
+        c.hotkey(_TOP)
         try:
             for _ in range(expected.count("\n") // 8 + 3):
                 self._sleep(0.15)
@@ -1132,7 +1143,7 @@ class DesktopService:
                     break
                 c.hotkey("pagedown")
         finally:
-            c.hotkey("cmd+down")
+            c.hotkey(_BOTTOM)
         return pages
 
     # ---- running the code on a problem page --------------------------------------------------------------------------
@@ -1384,9 +1395,9 @@ class DesktopService:
             if not in_front():
                 raise DesktopError("another window came to the front, so nothing was pasted")
             if select_all:
-                c.hotkey("cmd+a")
+                c.hotkey(_MAIN + "+a")
                 self._sleep(0.08)
-            c.hotkey("cmd+v")
+            c.hotkey(_MAIN + "+v")
             self._sleep(0.5)  # a web page reads the pasted text a moment after the key
         finally:
             restored = cb.restore(saved, expect)
@@ -1507,7 +1518,7 @@ class DesktopService:
                      "kept": after is not None and bool(after) == bool(before)}
         if before and not after and after is not None:
             deliberate = action in ("click", "double_click", "right_click", "drag") or (
-                action == "key" and describe_keys(str(args.get("keys") or "")) == "ctrl+cmd+f")
+                action == "key" and describe_keys(str(args.get("keys") or "")) in ("ctrl+cmd+f", "f11"))
             if before == "page":  # a page's own full screen (its editor's full-screen button): only the page can
                 out["note"] = ("this action ended the page's own full screen (Esc always does); XENIO cannot put a "
                                "page's full screen back - it is NOT in full screen now, tell the user")
@@ -1530,9 +1541,9 @@ class DesktopService:
             raise DesktopError("your clipboard holds something very large that XENIO could not keep and put back, so it "
                                "copied nothing (your clipboard is untouched); use xenio_look_at_screen instead")
         if select_all:
-            c.hotkey("cmd+a")
+            c.hotkey(_MAIN + "+a")
             self._sleep(0.08)
-        c.hotkey("cmd+c")
+        c.hotkey(_MAIN + "+c")
         if not self._wait_for_copy(saved.change):
             return {"copied": False, "text": "", "note": "nothing was copied: select the text first (or use "
                     "select_all), or this page does not allow copying - then use xenio_look_at_screen"}
@@ -1579,13 +1590,13 @@ class DesktopService:
             pause()
 
         def clear_after_caret():
-            c.hotkey("shift+cmd+down")
+            c.hotkey("shift+" + _BOTTOM if _MAIN == "cmd" else "ctrl+shift+end")
             pause()
             c.hotkey("forwarddelete")
             pause()
 
         if select_all:
-            c.hotkey("cmd+a")
+            c.hotkey(_MAIN + "+a")
             pause()
             c.hotkey("forwarddelete")
             pause()
@@ -1593,7 +1604,7 @@ class DesktopService:
         for i, line in enumerate(lines):
             self._code_line = i + 1
             clear_after_caret()
-            c.hotkey("shift+cmd+left")  # the editor's own indentation on this new line
+            c.hotkey("shift+cmd+left" if _MAIN == "cmd" else "shift+home")  # the editor's own indentation on this new line
             pause()
             c.hotkey("forwarddelete")
             pause()

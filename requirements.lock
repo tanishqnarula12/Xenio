@@ -12,6 +12,7 @@ markdown-it-py==4.3.0
 mdurl==0.1.2
 numpy==2.5.4
 packaging==26.3
+pillow==13.0.0; sys_platform != "darwin"
 pluggy==1.7.0
 prompt_toolkit==3.0.53
 pycparser==3.11

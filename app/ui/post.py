@@ -12,6 +12,7 @@ import webbrowser
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from app import host
 from app.integrations.base import IntegrationError, clip
 from app.mail import aloud
 from app.mail.office import MORE, Line, Office
@@ -334,7 +335,7 @@ def save_sample(folder: Path, show=subprocess.run) -> str:
         path.write_bytes(data)
     except (OSError, StopIteration):
         raise MailError("the sample could not be saved in your Downloads folder") from None
-    show(["/usr/bin/open", str(path)], check=False, timeout=20)
+    host.show(path, show) if host.MAC else host.show(path)
     return path.name
 
 

@@ -37,6 +37,8 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
+from app import host
+from app.keys import Keys, KeysError
 from app.logging_setup import event
 
 log = logging.getLogger("xenio.backup")
@@ -93,11 +95,22 @@ class KeychainSecret:
         self.service, self.account = service, account
 
     def get(self) -> str:
+        if not host.MAC:
+            try:
+                return Keys(self.service).get(self.account)
+            except KeysError:
+                return ""
         r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", self.service, "-a", self.account, "-w"],
                            capture_output=True, text=True)
         return r.stdout.rstrip("\n") if r.returncode == 0 else ""
 
     def set(self, value: str) -> None:
+        if not host.MAC:
+            try:
+                Keys(self.service).put(self.account, value)
+            except KeysError as exc:
+                raise BackupError(str(exc)) from None
+            return
         r = subprocess.run(["/usr/bin/security", "add-generic-password", "-U", "-s", self.service, "-a", self.account,
                             "-w", value], capture_output=True, text=True)
         if r.returncode != 0:

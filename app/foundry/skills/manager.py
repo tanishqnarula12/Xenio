@@ -11,6 +11,7 @@ import secrets
 import shutil
 from pathlib import Path
 
+from app import host
 from app.foundry import sandbox
 from app.foundry.messages import neutral
 from app.foundry.models import work_of
@@ -20,6 +21,7 @@ from app.foundry.skills.sources import Source, SkillSourceError, fetch, identify
 from app.foundry.store import FoundryStore, iso, scrub
 from app.safety.policy import redact_secrets
 
+_PYTHON3 = "/usr/bin/python3" if host.MAC else shutil.which("python3") or "python3"
 STATES = ("awaiting_approval", "blocked", "installing", "failed", "enabled", "disabled", "uninstalled")
 TEST_SECONDS = 30.0
 RUN_SECONDS = 120.0
@@ -342,7 +344,7 @@ class SkillManager:
                     return f"its dependencies would not install: {done.output.strip()[-300:] or 'it timed out'}"
         project = package / "pyproject.toml"
         if project.is_file():  # a Python tool: built and installed into its own environment, inside the wall
-            done = self._sandboxed(["/usr/bin/python3", "-m", "venv", str(target / "venv")], package, [target], [], False, 120.0, self._env(target))
+            done = self._sandboxed([_PYTHON3, "-m", "venv", str(target / "venv")], package, [target], [], False, 120.0, self._env(target))
             if not done.ok:
                 return "its Python environment could not be made"
             done = self._sandboxed([str(target / "venv" / "bin" / "python"), "-m", "pip", "install", "--prefer-binary", str(package)], package, [target], [], True, 420.0, self._env(target))
@@ -351,7 +353,7 @@ class SkillManager:
             return ""
         requirements = package / "requirements.txt"
         if requirements.is_file() and requirements.read_text(encoding="utf-8", errors="replace").strip():
-            done = self._sandboxed(["/usr/bin/python3", "-m", "venv", str(target / "venv")], package, [target], [], False, 120.0, self._env(target))
+            done = self._sandboxed([_PYTHON3, "-m", "venv", str(target / "venv")], package, [target], [], False, 120.0, self._env(target))
             if not done.ok:
                 return "its Python environment could not be made"
             done = self._sandboxed([str(target / "venv" / "bin" / "python"), "-m", "pip", "install", "--only-binary=:all:", "-r", str(requirements)], package, [target], [], True, 420.0, self._env(target))
@@ -750,7 +752,7 @@ class SkillManager:
             found = (package / script).resolve()
             if not found.is_relative_to(package) or not found.is_file():
                 return f"{script} is not in this skill.", False
-            runner = {".py": ["/usr/bin/python3"], ".sh": ["/bin/bash"], ".bash": ["/bin/bash"], ".js": ["node"], ".mjs": ["node"], ".cjs": ["node"]}.get(found.suffix.lower())
+            runner = {".py": [_PYTHON3], ".sh": ["/bin/bash"], ".bash": ["/bin/bash"], ".js": ["node"], ".mjs": ["node"], ".cjs": ["node"]}.get(found.suffix.lower())
             if runner is None:
                 return f"XENIO does not know how to run {script}.", False
             command = [*runner, str(found)]

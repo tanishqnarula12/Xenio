@@ -125,7 +125,7 @@ class MeetingCapture:
         """In XENIO's data folder; a socket's path is limited to about 104 characters, so a deep folder falls back to a
         folder of the user's own (0700) in the system's temporary folder."""
         path = self.data_dir / SOCKET_NAME
-        if len(str(path)) < 100:
+        if len(str(path)) < 100 or not hasattr(os, "getuid"):
             return path
         import tempfile
 
@@ -155,6 +155,8 @@ class MeetingCapture:
     async def start(self, app_bundle: str | None = None, with_mic: bool = True) -> dict:
         if self.st.state in ("starting", "capturing", "paused", "reconnecting"):
             raise CaptureError("a meeting is already being captured: stop it first")
+        if not hasattr(asyncio, "start_unix_server"):
+            raise CaptureError("XENIO can listen to a meeting's sound only on a Mac so far")
         self.st = CaptureState(session=uuid.uuid4().hex[:12], state="starting", started=self._clock())
         self._wanted_app = app_bundle
         self._queue.clear()

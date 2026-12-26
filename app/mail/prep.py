@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
+from app import host
 from app.foundry.webtools import WebError
 from app.integrations.base import clip
 from app.mail import lookup, reader, rules, say
@@ -407,7 +408,7 @@ def plan(x: dict, at: datetime, now: datetime) -> list[dict]:
         out[-1]["do"] += f" {evening}"
     else:
         out[0]["do"] += f" {evening}"
-    out.append({"day": name(days), "do": f"{at:%-I:%M %p}: {x['what'].lower()}." if x["what"] != "Interview" else f"{at:%-I:%M %p}: the interview. Read this page once more an hour before."})
+    out.append({"day": name(days), "do": f"{host.when(at, '%-I:%M %p')}: {x['what'].lower()}." if x["what"] != "Interview" else f"{host.when(at, '%-I:%M %p')}: the interview. Read this page once more an hour before."})
     return out
 
 

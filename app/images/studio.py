@@ -26,6 +26,7 @@ import threading
 import time
 from pathlib import Path
 
+from app import host
 from app.images.providers import SETUP_HELP, SIZES, Generated, ImageError, configured
 from app.integrations import nabh as nabh_module
 from app.integrations.base import data_dir
@@ -79,6 +80,10 @@ def size_for(words: str, asked: str = "") -> str:
 def _crop(source: Path, target: Path, size: str) -> bool:
     """The middle of a picture, by macOS itself (sips): no new dependency, and the source stays as it is."""
     width, height = size.split("x")
+    if not host.MAC:
+        from app import pictures
+
+        return not pictures.edit(source, target, crop=(int(width), int(height)))
     try:
         done = subprocess.run(["/usr/bin/sips", "--cropToHeightWidth", height, width, str(source), "--out", str(target)], capture_output=True, timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):

@@ -29,6 +29,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from app import host
 from app.hermes.client import ToolActivity
 from app.language.detect import (Intent, detect_language, parse_command, parse_form_command, parse_image_command, parse_teach_command, parse_ui_command,
                                  plays_on_screen)
@@ -582,7 +583,7 @@ class FastPath:
             else:
                 origin = f" · {problem['source']}, in XENIO's own words" if problem.get("source") else ""
                 line = (f"**{problem['title']}** · {problem['level']} · {problem['stage']}: {problem['concept']}{origin}. Write your code in the card and press Submit: "
-                        f"it runs against {len(problem['tests'])} tests on your Mac." + (f" Streak: {streak['current']} days." if streak["current"] else ""))
+                        f"it runs against {len(problem['tests'])} tests on your {host.THIS}." + (f" Streak: {streak['current']} days." if streak["current"] else ""))
             return line, [problem["card"]]
 
         try:
