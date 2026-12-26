@@ -178,12 +178,12 @@ def _sandbox_profile(worktree: Path, program: str = "") -> str:
             f"(deny file-write*)\n(allow file-write* {writes} (literal \"/dev/null\") (literal \"/dev/tty\") (regex #\"^/dev/fd/\"))\n")
 
 
-def _linux_command(argv: list[str], worktree: Path) -> list[str]:
+def _linux_command(argv: list[str], worktree: Path, program: str) -> list[str]:
     """The same on Linux. Of ~/.cache only what the language tools keep there: browsers and others keep private things in it."""
     home = Path.home()
     caches = [p for d in (".cache/pip", ".cache/uv", ".cache/go-build", ".cache/yarn", ".cache/node", ".npm", ".cargo/registry", "go/pkg") if (p := home / d).is_dir()]
-    program = Path(os.path.abspath(shutil.which(argv[0]) or argv[0]))
-    tools = [folder for found in (program, program.resolve()) for folder in ([found.parents[1]] if found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
+    exe = Path(os.path.abspath(shutil.which(program) or program))
+    tools = [folder for found in (exe, exe.resolve()) for folder in ([found.parents[1]] if found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
     readable = [*tools, *(p for d in _TOOL_HOMES if not d.startswith((".cache", "Library")) and (p := home / d).is_dir())]
     return linux.command(argv, worktree, [worktree, *caches], readable=readable)
 
@@ -207,7 +207,7 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     mark, limits, watch = None, bounds.default(), None
     if sandboxed:
         mark, limited = bounds.tracker(), bounds.shell(argv, limits)
-        argv = _linux_command(limited, worktree) if linux.supported() else [wall.SANDBOX_EXEC, "-p", _sandbox_profile(worktree, argv[0]) + mark.rule, *limited]
+        argv = _linux_command(limited, worktree, argv[0]) if linux.supported() else [wall.SANDBOX_EXEC, "-p", _sandbox_profile(worktree, argv[0]) + mark.rule, *limited]
     started = time.monotonic()
     try:
         proc = subprocess.Popen(argv, cwd=str(worktree), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

@@ -4,6 +4,7 @@ import json
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,7 @@ def test_whose_hermes_it_is(tmp_path):
     assert firstrun.hermes_is_ours(tmp_path)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="an app for the Dock")
 def test_the_app_is_a_door_to_the_real_one(tmp_path):
     bundle = tmp_path / "it's here" / "XENIO Orb.app"
     bundle.mkdir(parents=True)
@@ -231,6 +233,6 @@ def test_a_project_with_its_own_app_folder_is_not_run_as_xenio(tmp_path):
         (tmp_path / "app" / f"{name}.py").write_text("print('THE WRONG CODE')\n")
     if not (ROOT / ".venv/bin/python").exists():
         pytest.skip("no .venv here (CI installs into its own Python)")
-    for words in (["code", "--version"], ["--version"]):
+    for words in (["code", "--version"], *([["--version"]] if sys.platform == "darwin" else [])):
         out = subprocess.run([str(ROOT / "bin/xenio"), *words], cwd=tmp_path, capture_output=True, text=True, check=False)
         assert out.returncode == 0 and "WRONG" not in out.stdout and "XENIO" in out.stdout

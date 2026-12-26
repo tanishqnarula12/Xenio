@@ -207,6 +207,56 @@ class TestForReal:
         assert self.python(work, code, limits=limits.Limits(300, 50)).stopped == "memory"
 
 
+@pytest.mark.skipif(not sandbox.available(), reason="needs a sandbox")
+class TestXenioCodeForReal:
+    """The Bash tool as a model uses it, with nothing swapped, on both systems."""
+
+    @pytest.fixture
+    def ctx(self, tmp_path):
+        from app.code.tools import ToolContext
+
+        (tmp_path / "project").mkdir()
+        root = (tmp_path / "project").resolve()
+        return ToolContext(root=root, inside=lambda p: (root / p).resolve())
+
+    async def test_a_day_at_work(self, ctx):
+        from app.code import tools
+
+        out = await tools.bash({"command": "echo 'print(6 * 7)' > a.py && python3 a.py && echo kept > ~/note && cat ~/note && git init -q . && git add a.py && "
+                                           "git -c user.name=A -c user.email=a@example.com commit -q -m first && git log --format=%s"}, ctx)
+        assert out.startswith("exit code 0") and out.split("\n")[1:4] == ["42", "kept", "first"], out
+        assert (ctx.root / "a.py").exists()
+        assert "kept" in await tools.bash({"command": "cat ~/note"}, ctx)  # HOME stays from one command to the next
+
+    async def test_your_files_are_out_of_reach(self, ctx):
+        from app.code import tools
+
+        probe = Path.home() / ".xenio-sandbox-probe"
+        probe.write_text("private note")
+        try:  # only counted: if this ever fails, nothing of the home folder is in the log
+            out = await tools.bash({"command": f"cat {probe} 2>/dev/null | wc -c; ls -A {Path.home()} 2>/dev/null | grep -c probe"}, ctx)
+        finally:
+            probe.unlink()
+        assert out.split("\n")[1].strip() == "0" and out.split("\n")[2].strip() == "0", out
+
+    async def test_something_in_the_background_is_read_and_stopped(self, ctx):
+        import asyncio
+
+        from app.code import tools
+
+        said = await tools.bash({"command": "echo up; sleep 60", "run_in_background": True}, ctx)
+        assert "bg1" in said and ("network of its own" in said) == (sys.platform != "darwin")
+        process, out = ctx.background["bg1"]["proc"], ""
+        for _ in range(50):
+            out += await tools.bash_output({"id": "bg1"}, ctx)
+            if "up" in out.split("\n"):
+                break
+            await asyncio.sleep(0.1)
+        assert "up" in out.split("\n")
+        await tools.kill_shell({"id": "bg1"}, ctx)
+        assert process.wait(timeout=10) != 0
+
+
 class TestTheCommandLine:
     @pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac this opens XENIO")
     @pytest.mark.parametrize("word", [[], ["health"], ["chat"]])
