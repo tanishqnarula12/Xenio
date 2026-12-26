@@ -10,6 +10,7 @@ from app.engineering import verify
 from app.foundry import limits, sandbox
 from app.foundry.limits import Limits
 from app.teacher import sandbox as lessons
+from tests.where import walled
 
 needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="needs a sandbox")
 PYTHON = "/usr/bin/python3"
@@ -159,7 +160,7 @@ class TestHowMuch:
     def test_the_defaults_fit_the_computer(self, monkeypatch):
         monkeypatch.delenv("XENIO_SANDBOX_MEMORY_MB", raising=False)
         for whole_gb, wanted in ((4, 2048), (8, 4096), (16, 8192), (64, 8192)):
-            monkeypatch.setattr(limits.os, "sysconf", lambda name, gb=whole_gb: 4096 if name == "SC_PAGE_SIZE" else gb * 262144)
+            monkeypatch.setattr(limits.host, "memory_mb", lambda gb=whole_gb: gb * 1024)
             assert limits.default().memory_mb == wanted
 
     def test_you_can_change_them_but_not_switch_them_off(self, monkeypatch):
@@ -172,6 +173,7 @@ class TestHowMuch:
             assert limits.default().memory_mb >= 2048 and limits.default().processes == limits.PROCESSES
 
 
+@walled
 class TestToolsInTheHomeFolder:
     """A tool kept in ~/bin opened the whole home folder to the sandbox, and one in ~/.local/bin everything in ~/.local, XENIO's own data too."""
 

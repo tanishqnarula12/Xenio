@@ -538,3 +538,13 @@ def test_the_secrets_of_connected_servers_never_go_into_a_backup(tmp_path):
     (tmp_path / "servers.json.txt").write_text("")
     (tmp_path / "servers.json.txt").chmod(0o644)
     assert not secret_file(tmp_path / "servers.json.txt")
+
+
+def test_a_script_is_a_script_whatever_the_registry_says(monkeypatch):
+    import mimetypes
+
+    monkeypatch.setattr(mimetypes, "guess_type", lambda _name, strict=True: ("text/plain", None))  # what some Windows programs leave behind
+    _pretend(monkeypatch, "windows")
+    assert host.file_type("app.js") == "text/javascript" and host.file_type("look.css") == "text/css" and host.file_type("a.unheard-of") == "text/plain"
+    _pretend(monkeypatch, "mac")
+    assert host.file_type("app.js") == "text/plain"  # there the computer's own list is asked, as always

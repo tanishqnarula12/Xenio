@@ -20,7 +20,6 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-import mimetypes
 import re
 import secrets
 import threading
@@ -29,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, parse_qs, urlsplit
 
+from app import host as computer
 from app.ui.approvals import ApprovalError
 from app.ui.controller import SHARE_LIMIT, UiController, UiError, ui_dist
 from app.ui.remote import ASKING_ROUTES, RemoteError
@@ -761,7 +761,7 @@ def _handler_for(server: UiServer):
             target = (dist / rel).resolve()
             if not target.is_relative_to(dist.resolve()) or not target.is_file():
                 target = index  # the app routes itself (hash routes); unknown paths get the page
-            kind = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            kind = computer.file_type(target.name) or "application/octet-stream"
             if kind.startswith("text/") or kind in ("application/javascript", "application/json"):
                 kind += "; charset=utf-8"
             # only the built files carry their own fingerprint in the name; the page and its worker are asked for again

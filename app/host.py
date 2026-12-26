@@ -276,6 +276,14 @@ def memory_mb() -> int:
     return now.whole // 1048576 if ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(now)) else 8192
 
 
+def file_type(name: str) -> str:
+    """What kind of file this is, by its name ("text/javascript"), or "". Windows asks its registry, where any program may have written something else: a page
+    whose script counts as plain text stays empty. So there Python's own list comes first."""
+    import mimetypes
+
+    return WINDOWS and mimetypes.MimeTypes().guess_type(name)[0] or mimetypes.guess_type(name)[0] or ""
+
+
 def clear_away(folder: str | Path, quietly: bool = True) -> None:
     """A folder with everything in it. Windows does not delete a read-only file, and everything that git keeps is read-only."""
     def writable(remove, path, problem):

@@ -20,7 +20,7 @@ from app.ui import live, push
 from app.ui.remote import COOKIE, PHONE_ROUTES, Remote, RemoteError, Tailnet
 from tests.test_engineering_service import repo, service as eng_service, settings  # noqa: F401 - fixtures
 from tests.test_ui_backend import call, stack, wait_for  # noqa: F401 - fixtures
-from tests.where import private
+from tests.where import not_on_windows, private
 
 HOST, OWNER = "xenio.example-net.ts.net", "owner@example.com"
 
@@ -384,6 +384,7 @@ def net(tmp_path, cli, found=True):
     return Tailnet(tmp_path / "ts", "http://127.0.0.1:8766", run=cli.run, popen=cli.popen, find=lambda n: f"/x/{n}" if found else None)
 
 
+@not_on_windows("Tailscale's private line is a Windows service of its own there")
 def test_tailscale_step_by_step(tmp_path):
     assert net(tmp_path, FakeCli(), found=False).look() == {"state": "missing"}
     cli = FakeCli("NeedsLogin")
@@ -403,6 +404,14 @@ def test_tailscale_step_by_step(tmp_path):
     assert not any("funnel" in str(c).lower() for c in cli.calls)
 
 
+def test_a_windows_pc_says_that_it_cannot_and_starts_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.ui.remote.WINDOWS", True)
+    cli = FakeCli()
+    said = net(tmp_path, cli).look()
+    assert said["state"] == "problem" and "does not work with a Windows PC yet" in said["why"] and cli.calls == []
+
+
+@not_on_windows("Tailscale's private line is a Windows service of its own there")
 def test_a_public_address_is_closed_the_moment_it_is_seen(tmp_path):
     cli = FakeCli(serving="http://127.0.0.1:8766", funnel=True)
     n = net(tmp_path, cli)

@@ -10,7 +10,6 @@ from __future__ import annotations
 import array
 import base64
 import math
-import mimetypes
 import re
 import subprocess
 from pathlib import Path
@@ -66,7 +65,7 @@ def read_pages(path: Path, nabh: Nabh | None = None, pdf_reader=None, runner=sub
             return {"kind": "image", "pages": [(0, words)], "unread": 0, "ocr": 1}
         if nabh is None:
             raise MaterialError("no words could be read from that picture")
-        mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+        mime = host.file_type(path.name) or "image/jpeg"
         data, mime = _jpeg_for(path, mime, runner)
         try:
             return {"kind": "image", "pages": [(0, nabh.read_image(data, mime))], "unread": 0, "ocr": 1}
