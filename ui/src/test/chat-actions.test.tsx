@@ -146,6 +146,38 @@ describe("diagrams for a phone", () => {
   });
 });
 
+describe("what XENIO did", () => {
+  const answer = (actions: string[]): Message[] => [
+    { id: "w1-u", turn: "w1", role: "user", text: "look at this site", at: "" },
+    { id: "w1-a", turn: "w1", role: "assistant", text: "It is a messaging service.", ok: true, actions, sources: [], at: "" }];
+
+  it("many steps are one line that opens, and what did not work is said on it", async () => {
+    const api = new FakeApi();
+    const fail = "[FAILED] browser_exec: Loading the homepage - browser_exec failed: unknown error";
+    api.snap = snapshot({ conversation: answer(["[FAILED] web_extract: https://example.org - not allowed", fail, fail, fail,
+      ...Array.from({ length: 20 }, (_, i) => `[done] browser_exec: Reading page ${i + 1}`)]) });
+    await renderApp(api, "chat");
+    const line = (await screen.findByText("24 steps")).closest("details")!;
+    expect(line).not.toHaveAttribute("open");
+    expect(line.querySelector("summary")).toHaveTextContent("4 didn't work");
+    await userEvent.click(line.querySelector("summary")!);
+    expect(line).toHaveAttribute("open");
+    expect(line.querySelectorAll("li")).toHaveLength(22);  // the same step three times is one row
+    expect(line).toHaveTextContent("Loading the homepage - unknown error ×3");
+    expect(line).toHaveTextContent("Reading a web page: https://example.org");
+    expect(line).not.toHaveTextContent("browser_exec");
+  });
+
+  it("a few steps stay as they are", async () => {
+    const api = new FakeApi();
+    api.snap = snapshot({ conversation: answer(["[done] opened a page in Safari", "[NOT CONFIRMED] xenio_open_app: Notes"]) });
+    await renderApp(api, "chat");
+    expect(await screen.findByText("opened a page in Safari")).toBeVisible();
+    expect(screen.getByText("Not confirmed")).toBeVisible();
+    expect(screen.queryByText(/\d+ steps/)).toBeNull();
+  });
+});
+
 describe("sources, the way ChatGPT shows them", () => {
   const searched: Message[] = [
     { id: "s1-u", turn: "s1", role: "user", text: "is narendra modi still pm of india!?", at: "" },

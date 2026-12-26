@@ -260,6 +260,10 @@ class MacBackend:
 
 
 def default_backend():
+    if sys.platform.startswith("linux"):
+        from app.desktop.linux import X11Backend
+
+        return X11Backend()
     return MacBackend() if sys.platform == "darwin" else Win32Backend()
 
 

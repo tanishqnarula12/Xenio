@@ -317,10 +317,10 @@ class PathPolicy:
             if path == root:
                 return f"your {name} folder"
             if self._within(path, root):
-                rel = str(path.relative_to(root))
+                rel = path.relative_to(root).as_posix()
                 return f"{rel} on your Desktop" if name == "Desktop" else f"{rel} in your {name}"
         if self.workspace is not None and self._within(path, self.workspace):
-            return f"{path.relative_to(self.workspace)} in the XENIO workspace"
+            return f"{path.relative_to(self.workspace).as_posix()} in the XENIO workspace"
         return str(path)
 
     def check(self, raw: str, op: str, cwd: str | os.PathLike | None = None, *, recursive: bool = False,
@@ -585,6 +585,11 @@ def _tokenize(command: str) -> list[str]:
     return list(lexer)
 
 
+def _with_slashes(command: str) -> str:
+    """The same line with Windows' paths written with "/". To a shell from Unix a \\ is something else, and C:\\Users\\me would read as "C:Usersme"."""
+    return re.sub(r"(?<=[\w.:~%)-])\\(?=[\w.%$(-])", "/", command) if _WINDOWS else command
+
+
 def _is_operator(tok: str) -> bool:
     return bool(tok) and all(c in ";&|\n" for c in tok)
 
@@ -670,7 +675,16 @@ def classify_python_code(code: str, ctx: _Ctx | None = None) -> Decision:
 
 
 def classify_command(command: str, paths: PathPolicy, cwd: str | os.PathLike | None = None, _depth: int = 0) -> Decision:
-    """Risk of a shell command. Every segment of a pipeline/chain is judged; the worst wins."""
+    """Risk of a shell command. Every segment of a pipeline/chain is judged; the worst wins. On Windows \\ is read both ways, and the stricter answer counts."""
+    said = _classify_line(command, paths, cwd, _depth)
+    other = _with_slashes(command or "")
+    if said.blocked or other == (command or ""):
+        return said
+    also = _classify_line(other, paths, cwd, _depth)
+    return also if also.blocked or also.level > said.level else said
+
+
+def _classify_line(command: str, paths: PathPolicy, cwd: str | os.PathLike | None, _depth: int) -> Decision:
     text = (command or "").strip()
     if not text:
         return blocked("terminal.empty", "run an empty command", "the command is empty")
@@ -2486,7 +2500,7 @@ def _eng_in_scope(rel: str, allowed: list[str]) -> bool:
 def _eng_programs(command: str) -> list[tuple[str, list[str]]]:
     """(program, arguments) of every segment of a shell command (wrappers like env/sudo/nohup skipped)."""
     try:
-        segments = _split_segments(_tokenize(command))
+        segments = [part for text in dict.fromkeys((command, _with_slashes(command))) for part in _split_segments(_tokenize(text))]
     except ValueError:
         return [("?", [])]
     out = []
@@ -2515,7 +2529,7 @@ def classify_engineering(tool: str, args: dict | None, scope: dict, base: Decisi
         return blocked(f"engineering.{tool}", f"use {tool}",
                        f"{tool} is not available to the {role} role in this task; use only: {usable}")
     registry = str(scope.get("registry") or "")
-    if registry and registry in json_text(a):
+    if registry and _names_file(json_text(a), registry):
         return blocked("engineering.registry", "change XENIO's engineering records", "that file is XENIO's own record")
     if tool in _ENG_READ_TOOLS or tool in _ENG_WRITE_TOOLS:
         targets = _eng_targets(tool, a) or ["."]
@@ -2566,6 +2580,14 @@ def classify_engineering(tool: str, args: dict | None, scope: dict, base: Decisi
                            f"the {role} role only runs read-only commands and tests")
         return base
     return base
+
+
+def _names_file(text: str, path: str) -> bool:
+    """Is this file named in the text? On Windows with any slashes, in any case, and as Git's bash writes it (/c/Users/...)."""
+    if not _WINDOWS:
+        return path in text
+    text, path = (re.sub(r"[\\/]+", "/", x).lower() for x in (text, path))
+    return path in text or re.sub(r"^([a-z]):", r"/\1", path) in text
 
 
 def json_text(value) -> str:

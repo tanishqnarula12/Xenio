@@ -6,6 +6,7 @@ from app.cloud import chats
 from app.cloud.chats import Chats, bring
 from app.ui.history import ChatHistory
 from tests.test_talk import me  # noqa: F401 - fixture
+from tests.where import private
 
 
 class Mac:
@@ -154,4 +155,4 @@ def test_long_talks_are_not_cut_before_the_mac_heard_them(me):  # noqa: F811
 
 
 def test_the_file_is_the_services_alone(tmp_path):
-    assert (Chats(tmp_path).path.stat().st_mode & 0o777) == 0o600
+    assert private(Chats(tmp_path).path, 0o600)

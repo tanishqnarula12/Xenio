@@ -9,9 +9,11 @@ import pytest
 
 from app.meetings import capture as cap
 from app.meetings.capture import CaptureError, MeetingCapture, level_of
+from tests.where import not_on_windows, private
 
 TONE = (b"\x00\x40" * 1600)  # 0.1 s of a loud constant sound
 QUIET = (b"\x00\x00" * 1600)
+mac_sound = not_on_windows("a meeting's sound comes from the Mac's own window app")
 
 
 class FakeOrb:
@@ -63,13 +65,14 @@ def make(tmp_path, orb, mic=None):
     return c, events
 
 
+@mac_sound
 def test_the_meetings_sound_reaches_xenio_and_only_while_capturing(tmp_path):
     async def scenario():
         orb = FakeOrb()
         c, events = make(tmp_path, orb)
         await c.start()
         assert await settle(lambda: c.st.state == "capturing")
-        assert c.status()["app"] == "Google Chrome" and oct(c.socket_path.stat().st_mode & 0o777) == "0o600"  # the user's alone
+        assert c.status()["app"] == "Google Chrome" and private(c.socket_path, 0o600)  # the user's alone
         for _ in range(5):
             await orb.audio()
         assert await settle(lambda: c.st.sources["meeting"].chunks == 5)
@@ -101,6 +104,7 @@ def test_the_meetings_sound_reaches_xenio_and_only_while_capturing(tmp_path):
     asyncio.run(scenario())
 
 
+@mac_sound
 def test_one_capture_at_a_time_and_other_sessions_never_mixed_in(tmp_path):
     async def scenario():
         orb = FakeOrb()
@@ -117,6 +121,7 @@ def test_one_capture_at_a_time_and_other_sessions_never_mixed_in(tmp_path):
     asyncio.run(scenario())
 
 
+@mac_sound
 def test_gaps_are_counted_and_said_and_the_queue_stays_bounded(tmp_path, monkeypatch):
     monkeypatch.setattr(cap, "QUEUE_SECONDS", 0.35)
 
@@ -138,6 +143,7 @@ def test_gaps_are_counted_and_said_and_the_queue_stays_bounded(tmp_path, monkeyp
     asyncio.run(scenario())
 
 
+@mac_sound
 def test_a_lost_connection_is_the_same_session_reconnected_not_a_new_one(tmp_path):
     async def scenario():
         orb = FakeOrb()
@@ -156,6 +162,7 @@ def test_a_lost_connection_is_the_same_session_reconnected_not_a_new_one(tmp_pat
     asyncio.run(scenario())
 
 
+@mac_sound
 def test_without_xenio_orb_it_says_so_and_takes_nothing(tmp_path):
     async def scenario():
         orb = FakeOrb()
@@ -167,6 +174,7 @@ def test_without_xenio_orb_it_says_so_and_takes_nothing(tmp_path):
     asyncio.run(scenario())
 
 
+@mac_sound
 def test_the_microphone_is_its_own_source_and_stops_with_pause_and_stop(tmp_path):
     async def scenario():
         opened = []
@@ -197,3 +205,9 @@ def test_the_microphone_is_its_own_source_and_stops_with_pause_and_stop(tmp_path
 
 def test_loudness_for_the_meter():
     assert level_of(QUIET) == 0.0 and level_of(TONE) > 0.5 and level_of(b"") == 0.0
+
+
+def test_a_computer_without_it_says_so_plainly(tmp_path, monkeypatch):
+    monkeypatch.delattr(asyncio, "start_unix_server", raising=False)  # as on Windows
+    with pytest.raises(CaptureError, match="only on a Mac so far"):
+        asyncio.run(make(tmp_path, FakeOrb())[0].start())

@@ -96,7 +96,7 @@ def test_the_tab_with_the_companies_is_taken(tmp_path):
 @pytest.mark.parametrize("name, data, why", [
     ("a.numbers", b"PK..", "Export To, Excel"), ("a.xls", b"\xd0\xcf\x11\xe0rest", "save it as .xlsx"), ("a.xlsx", b"PK\x03\x04broken", "could not be read"), ("a.csv", b"", "empty"),
     ("a.csv", b"Company,Email\n", "no companies under them"), ("a.csv", b"x" * (sheet.MAX_BYTES + 1), "too large"), ("a.pdf", b"%PDF\x00\x01\x00", "not a sheet"),
-])
+], ids=["numbers", "xls", "broken", "empty", "headings", "too-large", "pdf"])
 def test_what_cannot_be_read_says_what_to_do(name, data, why):
     with pytest.raises(MailError, match=why):
         sheet.read(name, data)

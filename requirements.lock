@@ -12,6 +12,7 @@ markdown-it-py==4.3.0
 mdurl==0.1.2
 numpy==2.5.4
 packaging==26.3
+pillow==13.0.0; sys_platform != "darwin"
 pluggy==1.7.0
 prompt_toolkit==3.0.53
 pycparser==3.11
@@ -21,9 +22,11 @@ pytest==9.1.1
 python-dotenv==1.2.4
 PyYAML==6.0.4
 rich==14.3.4
+ruff==0.17.5
 sentencepiece==0.2.2
 sherpa-onnx-core==1.13.8
 sherpa_onnx==1.13.8
 sounddevice==0.5.6
 typing_extensions==4.16.0
+tzdata==2026.6; sys_platform == "win32"
 wcwidth==0.9.6

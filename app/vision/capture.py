@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 DEFAULT_MAX_EDGE = 1600
 _MAC = sys.platform == "darwin"
+_LINUX = sys.platform.startswith("linux")
 MIN_REGION = 16
 SOURCES = ("screen", "window", "region")  # implemented; "browser" is Hermes' browser_vision, "camera" and
 # "uploaded_image" are future sources (docs/VISION_ARCHITECTURE.md)
@@ -194,7 +195,7 @@ class _Gdi:
 
     def __init__(self):
         if os.name != "nt":
-            raise CaptureError("screen capture is implemented for Windows and macOS only")
+            raise CaptureError("screen capture is implemented for Windows, macOS and Linux only")
         from ctypes import wintypes as w
 
         self.user32 = u = ctypes.WinDLL("user32", use_last_error=True)
@@ -276,6 +277,41 @@ def _bindings() -> _Gdi:
     return _gdi
 
 
+def _linux_grab(x: int, y: int, width: int, height: int, source: str, max_edge: int, title: str = "") -> CapturedImage:
+    from app.desktop import linux
+    from app.desktop.common import WindowError
+
+    started = time.monotonic()
+    try:
+        bgrx, out_w, out_h = linux.shrink(linux.grab(x, y, width, height), width, height, max_edge)
+    except WindowError as exc:
+        raise CaptureError(str(exc)) from None
+    rgb = bgra_to_rgb(bgrx)
+    captured = time.monotonic()
+    if not rgb.strip(b"\x00"):
+        raise CaptureError("the capture came back black (a locked screen, or a window that blocks screenshots)")
+    return CapturedImage(encode_png(rgb, out_w, out_h), out_w, out_h, source, (width, height), title=title, digest=hashlib.sha256(rgb).hexdigest(),
+                         capture_ms=int((captured - started) * 1000), encode_ms=int((time.monotonic() - captured) * 1000))
+
+
+def _wayland_screen() -> CapturedImage:
+    """The whole screen, whatever was asked for: Wayland gives no program another one's window."""
+    from app.desktop import linux
+    from app.desktop.common import WindowError
+
+    started = time.monotonic()
+    try:
+        data = linux.wayland_picture()
+    except WindowError as exc:
+        raise CaptureError(str(exc)) from None
+    size = png_size(data)
+    return CapturedImage(data, *size, "screen", size, digest=hashlib.sha256(data).hexdigest(), capture_ms=int((time.monotonic() - started) * 1000))
+
+
+def _wayland() -> bool:
+    return _LINUX and bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland")
+
+
 class ScreenCapture:
     """Capture on request: ``capture_screen()``, ``capture_window()`` (the active window) or
     ``capture_region(x, y, width, height)`` in physical pixels of the virtual desktop."""
@@ -288,6 +324,17 @@ class ScreenCapture:
             from app.desktop import macos
 
             return {"primary": macos.displays()[0], "virtual": macos.desktop_bounds()}
+        if _LINUX:
+            from app.desktop import linux
+            from app.desktop.common import WindowError
+            from app.desktop.input import InputError
+
+            try:
+                b = linux.X11Backend().bounds()
+            except (InputError, WindowError) as exc:
+                raise CaptureError(str(exc)) from None
+            whole = (b.x, b.y, b.width, b.height)
+            return {"primary": whole, "virtual": whole}
         gdi = _bindings()
         with gdi.dpi_aware():
             m = gdi.user32.GetSystemMetrics
@@ -296,6 +343,8 @@ class ScreenCapture:
                                 m(_SM_CYVIRTUALSCREEN))}
 
     def capture_screen(self) -> CapturedImage:
+        if _wayland():
+            return _wayland_screen()
         x, y, w, h = self.screens()["primary"]
         return self._grab(x, y, w, h, "screen")
 
@@ -311,6 +360,23 @@ class ScreenCapture:
             left, top, right, bottom = window.rect
             return _mac_grab(left, top, right - left, bottom - top, "window", self.max_edge, window.hwnd,
                              window.title[:120])
+        if _wayland():
+            return _wayland_screen()
+        if _LINUX:
+            from app.desktop import linux
+            from app.desktop.common import WindowError
+
+            try:
+                window = linux.active_app_window()
+            except WindowError as exc:
+                raise CaptureError(str(exc)) from None
+            if window is None or window.minimized:
+                raise CaptureError("no active window")
+            vx, vy, vw, vh = self.screens()["virtual"]
+            left, top, right, bottom = max(window.rect[0], vx), max(window.rect[1], vy), min(window.rect[2], vx + vw), min(window.rect[3], vy + vh)
+            if right - left < MIN_REGION or bottom - top < MIN_REGION:
+                raise CaptureError("the active window is not visible on screen")
+            return _linux_grab(left, top, right - left, bottom - top, "window", self.max_edge, window.title[:120])
         gdi = _bindings()
         with gdi.dpi_aware():
             hwnd = gdi.user32.GetForegroundWindow()
@@ -341,6 +407,8 @@ class ScreenCapture:
     def _grab(self, x: int, y: int, width: int, height: int, source: str) -> CapturedImage:
         if _MAC:
             return _mac_grab(x, y, width, height, source, self.max_edge)
+        if _LINUX:
+            return _linux_grab(x, y, width, height, source, self.max_edge)
         gdi = _bindings()
         out_w, out_h = scaled_size(width, height, self.max_edge)
         started = time.monotonic()
@@ -395,6 +463,22 @@ def validate_region(region, virtual: tuple[int, int, int, int]) -> tuple[int, in
     return x, y, w, h
 
 
+def _linux_test_card(lines: list[str], width: int, height: int, font_px: int) -> CapturedImage:
+    import io
+
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # pyrefly: ignore[missing-import] - not installed on a Mac
+    except ImportError:
+        raise CaptureError("the test card needs the Python package 'pillow'") from None
+    picture = Image.new("RGB", (width, height), "#202020")
+    draw, font = ImageDraw.Draw(picture), ImageFont.load_default(font_px)
+    for i, line in enumerate(lines):
+        draw.text((40, 40 + i * int(font_px * 1.5)), line, fill="#e6e6e6", font=font)
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return CapturedImage(out.getvalue(), width, height, "test_card", (width, height), digest=hashlib.sha256(picture.tobytes()).hexdigest())
+
+
 def render_text_image(lines: list[str], width: int = 1280, height: int = 720, font_px: int = 28) -> CapturedImage:
     """A test card drawn with GDI or CoreText (light monospace text on a dark background), as a PNG in memory."""
     if _MAC:
@@ -407,6 +491,8 @@ def render_text_image(lines: list[str], width: int = 1280, height: int = 720, fo
                                  digest=hashlib.sha256(rgb).hexdigest())
         finally:
             macos.lib().cg.CGImageRelease(image)
+    if _LINUX:
+        return _linux_test_card(lines, width, height, font_px)
     gdi = _bindings()
     memory = gdi.gdi32.CreateCompatibleDC(None)
     bitmap = old = font = brush = None

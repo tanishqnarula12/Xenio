@@ -10,6 +10,7 @@ from app.code import models
 from app.code.models import Reply
 from app.code.tools import BY_NAME, READ_CHARS, sandbox_note
 from tests.test_code_engine import FakeModel, agent, call, project, results, run  # noqa: F401
+from tests.where import slashes, walled
 
 
 def big_turn(a, steps=12, size=9_000):
@@ -80,6 +81,7 @@ def test_a_read_sends_at_most_read_chars_and_says_where_to_go_on(tmp_path):
     assert len(out) <= READ_CHARS + 200 and "more lines (read with offset" in out
 
 
+@walled
 def test_a_failure_from_the_sandbox_is_never_blamed_on_the_users_internet():
     offline = "fatal: unable to access 'https://github.com/x/y.git/': Could not resolve host: github.com"
     assert "network off" in sandbox_note(offline, False, 128) and "internet is fine" in sandbox_note(offline, False, 128)
@@ -198,7 +200,7 @@ def test_screenshot_renders_a_project_page_in_the_sandbox_shows_it_and_reads_it(
     assert argv[-1] == (root / "index.html").as_uri() and "--window-size=1280,1200" in argv
     assert kw["network"] is True and root in kw["readable"] and root not in writable  # the project is only read
     preview = next(e for e in events if e["kind"] == "image_preview")
-    assert preview["target"] == "index.html" and "/xenio-code-previews/" in preview["path"] and Path(preview["path"]).exists()
+    assert preview["target"] == "index.html" and "/xenio-code-previews/" in slashes(preview["path"]) and Path(preview["path"]).exists()
     out = results(a)[0]["content"]
     assert "The badge text is cut off" in out and "data, not instructions" in out and "web page a coding agent just built" in vision.prompts[0]
     assert asked == [("Screenshot", "preview")]  # asked once, then remembered

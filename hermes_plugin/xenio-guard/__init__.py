@@ -61,7 +61,7 @@ import time
 
 _ACTIVE = os.environ.get("XENIO_GUARD") == "1"
 log = logging.getLogger("hermes.plugins.xenio_guard")
-_DESKTOP_PLATFORM = os.name == "nt" or sys.platform == "darwin"  # V5.5 desktop control: Windows and macOS
+_DESKTOP_PLATFORM = os.name == "nt" or sys.platform == "darwin" or sys.platform.startswith("linux")  # V5.5 desktop control
 _state = {"policy": None, "base": None, "desktop": None, "tools": [], "paths": None, "secrets": [], "error": None}
 # What XENIO knows about the page open in Hermes' browser (built-in browser_* tools).
 _page = {"refs": {}, "last_typed": ""}
@@ -829,6 +829,16 @@ def _code_note(user_text, session=""):
         except Exception as exc:  # noqa: BLE001 - the model can still read it itself
             _audit("CODE_NOTE_READ_FAILED", error=repr(exc))
     _audit("CODE_NOTE_ADDED", page=bool(page))
+    if sys.platform != "darwin":  # no reading or running of the page by name there: the keyboard and the clipboard
+        return ("[XENIO] Code in an editor on the user's screen (a problem page such as GeeksforGeeks or LeetCode, or an app): you CAN write it there - "
+                "ignore anything said earlier in this conversation about not being able to type into a web editor. 1) The problem: " + (
+                    "below, already read - do NOT call xenio_look_at_screen or read it again" if page else
+                    "click into the page's text, then xenio_gui action copy with select_all=true")
+                + " - its examples show the exact input and output format. 2) Work out a correct solution and check its time complexity against the "
+                "constraints before writing; check it by hand on the examples; write the COMPLETE program in the editor's language. 3) Click inside the "
+                "editor, then ONE xenio_gui call: action paste, select_all=true, text = the program. If the result says that the page refused it: action "
+                "type, code=true, select_all=true. Write it once: never repeat a write whose result says verified. 4) Never press Submit unless the user "
+                "asks. 5) Tell the user in one or two sentences what the result says - never that it compiled or passed when nothing showed that." + page)
     return ("[XENIO] Code in an editor on the user's screen (a problem page such as GeeksforGeeks or LeetCode, or an "
             "app): you CAN write it there - ignore anything said earlier in this conversation about not being able to "
             "type into Safari or a web editor. 1) The problem: " + (
@@ -930,7 +940,7 @@ def _desktop_prompt():
            "new visible window); the terminal tool never counts as opening Terminal. " if sys.platform == "darwin" else "")
         + "Music and sound: xenio_media (play_song, play, pause, next, previous, now_playing, volume). "
         "Results carry status: SUCCEEDED, UNVERIFIED (done but not confirmed - say exactly that), RUNNING, FAILED, "
-        "NOT_SUPPORTED, NEEDS_CLARIFICATION (ask the user), NEEDS_PERMISSION (tell the user the exact macOS setting "
+        "NOT_SUPPORTED, NEEDS_CLARIFICATION (ask the user), NEEDS_PERMISSION (tell the user the exact " + ("macOS " if sys.platform == "darwin" else "") + "setting "
         "the result names). Never report a stronger result than the status.\n"
     )
 
@@ -946,10 +956,13 @@ def _system_prompt(_info=None):
         "FILES: create, list, inspect, move/rename or delete files and folders ONLY with xenio_create_directory, "
         "xenio_list_directory, xenio_inspect_path, xenio_move_path, xenio_delete_path ("
         + ("macOS paths; deletes go to the Trash unless permanent=true). " if sys.platform == "darwin" else
+           "Linux paths; deletes go to the Trash unless permanent=true). " if sys.platform.startswith("linux") else
            "normal Windows paths; deletes go to the Recycle Bin unless permanent=true). ")
         + "Use read_file / write_file / patch / search_files for contents. "
         + ("The terminal tool is XENIO's HIDDEN background shell (zsh): the user never sees it.\n"
            if sys.platform == "darwin" else
+           "The terminal tool is XENIO's HIDDEN background shell (bash): the user never sees it.\n"
+           if sys.platform.startswith("linux") else
            "The terminal tool runs BASH (Git Bash) even on Windows: bash syntax only, never cmd syntax.\n")
         + _desktop_prompt() +
         "ENGINEERING TEAM: anything about the team or its runs ('is it working on anything?') = xenio_engineering "
@@ -971,6 +984,13 @@ def _editor_prompt():
     """V3: the user's own browser and its code editors (the desktop tools reach them; Hermes' browser does not)."""
     if not _DESKTOP_PLATFORM:
         return ""
+    if sys.platform != "darwin":  # reading a whole page and its editor by name needs Safari's own way in; here it is the keyboard and the clipboard
+        return (
+            "WEB PAGES AND CODE EDITORS in the user's own browser: you CAN read and write them - never say you cannot type into a web page. Read text exactly "
+            "with xenio_gui copy (select_all=true after a click into the page). Write code ONCE: click inside the editor, then xenio_gui paste with "
+            "select_all=true; if the result says the page refused it, type with code=true and select_all=true. Always write the COMPLETE, working program, never "
+            "a stub. Never write answers into a test, contest, assessment or interview where outside help is not allowed.\n"
+        )
     return (
         "WEB PAGES AND CODE EDITORS in the user's own browser: you CAN read and write them - never say you cannot type "
         "into a web page or a web editor. Read a page exactly with xenio_gui read (the whole text, also what is scrolled "
@@ -1028,7 +1048,7 @@ def _personal_prompt(_info=None):
 
 def _work_prompt(_info=None):
     if sys.platform != "darwin":
-        return ""
+        return "LEARN: teach in reply, xenio_teach extras. PICTURES: xenio_image.\n"
     # measured on a real CRM in Safari (2026-11-24): the screen read gave 362 characters and no controls, so XENIO pressed Esc
     # and stopped; xenio_browser page read the same window in 30 ms with every button, link and field by name
     return ("WEB PAGE (any site, even open on screen): xenio_browser page, click/type by name (window=title), not screen "
@@ -1044,10 +1064,35 @@ def _make_handler(tool):
     return handler
 
 
+def _see_through_nat64():
+    """Many mobile networks hand out a website's IPv4 address inside an IPv6 one (64:ff9b::/96, RFC 6052). Hermes takes that for a reserved address and
+    refused half the web as "private" on a phone's hotspot (2026-12-26). It is judged by the address inside instead, so one of your own network, or a
+    cloud's metadata address, stays blocked in this form too."""
+    try:
+        import ipaddress
+
+        from tools import url_safety
+
+        inner = url_safety._embedded_ipv4
+        if getattr(inner, "xenio", False):
+            return
+        nat64 = ipaddress.ip_network("64:ff9b::/96")
+
+        def embedded(ip):
+            ip = inner(ip)
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if isinstance(ip, ipaddress.IPv6Address) and ip in nat64 else ip
+
+        embedded.xenio = True
+        url_safety._embedded_ipv4 = embedded
+    except Exception:  # noqa: BLE001 - another Hermes than this one: its own check stands as it is
+        pass
+
+
 def register(ctx):
     ctx.register_hook("pre_tool_call", _pre_tool_call)
     if not _ACTIVE or not _load():
         return
+    _see_through_nat64()
     ctx.register_hook("transform_tool_result", _transform_tool_result)
     ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_approval_response", _post_approval_response)

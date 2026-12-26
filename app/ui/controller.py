@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from app import __version__
+from app import __version__, host
 from app.config import PROJECT_ROOT, Settings, default_hermes_home
 from app.logging_setup import Redactor, event
 from app.mail import aloud
@@ -149,6 +149,7 @@ class UiController:
         self._backups = None  # backups to Google Drive (app/backup.py), made on first use
         self._post, self._post_lock = None, threading.Lock()  # the mail page and XENIO Cloud (app/ui/post.py), made on first use
         self._daily_brief = None  # the daily brief (app/daily_brief.py), made on first use
+        self.quit = None  # () -> ends XENIO; set by app/main.py on Windows and Linux, where there is no Dock or menu to do it
         self.overlay = None  # app.overlay.OrbHelper: the floating orb and summon shortcut (macOS)
         self._aura = None  # app.live.aura.Aura: the glow and XENIO's cursor while its hands work
         self._steps_task = None  # follows desktop_steps.jsonl for the whole request
@@ -210,6 +211,7 @@ class UiController:
         chosen = self.model_choice().current(self._config_model())
         if chosen and hasattr(self.orchestrator.hermes, "preferred_model"):
             self.orchestrator.hermes.preferred_model = chosen  # your pick, on every session from the first
+        self.orchestrator.effort_note = self._effort_note
         ok = await self.orchestrator.start()
         self.state.connection = "connected" if ok else "disconnected"
         asyncio.ensure_future(self._bring_in_old_chats())
@@ -307,7 +309,7 @@ class UiController:
                 "approvals": self.confirmer.pending(), "seq": self.hub.seq,
                 "hermes": {"name": info.get("name"), "version": info.get("version")},
                 "voice": self.voice_info(), "grant": self.grant_info(), "overlay": self.overlay_info(),
-                "platform": sys.platform, "demo": False}
+                "platform": sys.platform, "can_quit": self.quit is not None, "demo": False}
 
     def _uploads(self):
         from app.ui.uploads import Uploads
@@ -682,7 +684,7 @@ class UiController:
         import tempfile
 
         from app.code.tools import find_browser
-        from app.foundry import sandbox
+        from app.foundry import bare, sandbox
 
         browser = find_browser()
         if browser is None:
@@ -691,11 +693,13 @@ class UiController:
         try:
             page, out = work / "chat.html", work / "chat.pdf"
             page.write_text(html, encoding="utf-8")
-            argv = [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+            # Windows has no wall for XENIO to put around it: there the browser keeps its own, and finds no address on the network
+            own = ["--host-resolver-rules=MAP * ~NOTFOUND"] if host.WINDOWS else ["--no-sandbox"]
+            argv = [str(browser), "--headless", *own, "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
                     "--no-pdf-header-footer", "--print-to-pdf-no-header", "--run-all-compositor-stages-before-draw", "--virtual-time-budget=5000",
                     f"--print-to-pdf={out}", f"--user-data-dir={work / 'profile'}", page.as_uri()]
             readable = [browser.parent if browser.name == "chrome-headless-shell" else browser.parent.parent.parent]
-            runner = getattr(self, "_pdf_runner", None) or sandbox.run
+            runner = getattr(self, "_pdf_runner", None) or (bare.run if host.WINDOWS else sandbox.run)
             try:
                 result = runner(argv, work, [work], network=False, timeout=120, readable=readable, env={"HOME": str(work)})
             except sandbox.SandboxUnavailable as exc:
@@ -712,7 +716,10 @@ class UiController:
         target = Path.home() / "Downloads" / Path(str(name or "")).name
         if str(target) not in getattr(self, "_shared", set()) or not target.is_file():
             raise UiError("that page was not saved here", 404)
-        subprocess.run(["open", "-R", str(target)] if reveal else ["open", str(target)], check=False, timeout=10)
+        if host.MAC:
+            subprocess.run(["open", "-R", str(target)] if reveal else ["open", str(target)], check=False, timeout=10)
+        else:
+            host.reveal(target) if reveal else host.show(target)
         return {"ok": True}
 
     async def _read_attached(self, attached: list[dict]) -> str:
@@ -1281,6 +1288,7 @@ class UiController:
             nabh = self.settings.hermes.nabh
             self._model_choice = ModelChoice(self.settings.data_dir, hermes_home=self.hermes_home, providers=self._model_providers,
                                              only_nabh=nabh.only_model if nabh else "")
+            self._model_choice.on_listed = lambda: self.hub.publish("models.listed", {})
         return self._model_choice
 
     def _model_providers(self) -> set[str]:
@@ -1311,14 +1319,14 @@ class UiController:
             log.debug("real-time model not locked", exc_info=True)
 
     def models(self) -> dict:
-        out = self.model_choice().catalog(self._config_model())
+        out = self.model_choice().catalog(self._config_model(), wait=False)  # the message box never waits for OpenRouter's list
         out["in_use"] = getattr(self.orchestrator.hermes, "preferred_model", "") or out["current"]
         return out
 
     def choose_model(self, payload: dict) -> dict:
         """You picked a model in the chat: used from the next reply on, and remembered."""
         model_id = str(payload.get("model") or "").strip()
-        cat = self.model_choice().catalog(self._config_model())
+        cat = self.model_choice().catalog(self._config_model(), wait=False)
         if model_id not in {m["id"] for m in cat["measured"] + cat["more"]}:
             raise UiError("that model is not offered (OpenRouter may have withdrawn it)", 422)
         hermes = self.orchestrator.hermes
@@ -1334,6 +1342,53 @@ class UiController:
         self.record_system("Model changed", model=model_id)
         self.hub.publish("model.changed", {"model": model_id, "why": "you chose it"})
         return self.models()
+
+    def _model_in_use(self) -> str:
+        return getattr(self.orchestrator.hermes, "preferred_model", "") or self.model_choice().current(self._config_model())
+
+    def _effort_note(self) -> str:
+        from app.hermes.effort import NOTES
+
+        return NOTES.get(self.model_choice().chosen_effort(self._model_in_use()), "")
+
+    def choose_effort(self, payload: dict) -> dict:
+        """How hard the model in use thinks, from the next message on. It is kept at once; Hermes is told in the background, which takes a few seconds."""
+        from app.hermes.effort import LEVELS
+
+        level, model_id = str(payload.get("effort") or ""), self._model_in_use()
+        if level not in LEVELS:
+            raise UiError("effort is one of: " + ", ".join(LEVELS), 422)
+        if not model_id:
+            raise UiError("no model is chosen yet", 409)
+        self.model_choice().save_effort(model_id, level)
+        self.record_system("Effort changed", model=model_id, effort=level)
+        self.hub.publish("effort.changed", {"model": model_id, "effort": level})
+        asyncio.run_coroutine_threadsafe(self._apply_effort(), self.loop)
+        return self.models()
+
+    EFFORT_WAIT_S = 1.2  # the slider is often moved more than once: only where it ends up is worth telling Hermes
+
+    async def _apply_effort(self) -> None:
+        from app.hermes.effort import hermes_value, write
+
+        self._effort_turn = turn = getattr(self, "_effort_turn", 0) + 1
+        await asyncio.sleep(self.EFFORT_WAIT_S)
+        if getattr(self, "_effort_lock", None) is None:
+            self._effort_lock = asyncio.Lock()
+        async with self._effort_lock:
+            if turn != self._effort_turn:  # moved again since
+                return
+            choice, model_id = self.model_choice(), self._model_in_use()
+            level = choice.effort(model_id)
+            value = hermes_value(model_id, level, choice.effort_kind(model_id))
+            try:
+                changed = await asyncio.to_thread(write, self._hermes(), self.hermes_home, self.settings.data_dir / "backups", model_id, value)
+                hermes = self.orchestrator.hermes
+                if changed and hasattr(hermes, "set_model") and model_id == self._model_in_use():
+                    await hermes.set_model(model_id)  # after the answer that is being written, if there is one
+                event(log, "Effort set", model=model_id, effort=level, thinking=value or "its own", changed=changed)
+            except Exception as exc:  # noqa: BLE001 - the way of working is already in use; the thinking follows with the next choice
+                event(log, "Effort not told to Hermes", logging.WARNING, model=model_id, effort=level, error=str(exc)[:160])
 
     async def _watch_model(self) -> None:
         """When the model in use is refused for good (gone, no longer free, out of credit), move to the next working one."""
@@ -1362,7 +1417,7 @@ class UiController:
 
     async def watch_music(self, music=None) -> None:
         """The song that is really playing (Spotify or Music), for Home. Only shown: never logged or kept."""
-        if sys.platform != "darwin" and music is None:
+        if host.WINDOWS and music is None:  # Windows tells nobody what plays without a package of its own
             return
         if music is None:
             from app.media import Music
@@ -2362,6 +2417,8 @@ class UiController:
 
     def voice_hands(self, on: bool) -> dict:
         """The chat's hands button: always listening, XENIO acts on the screen, short text replies, nothing said."""
+        if on and not host.MAC:
+            raise UiError("Reflex works only on a Mac so far. Just say or type what you want: XENIO does it here too, one step after the other", 409)
         engine = self._engine()
         fast = getattr(self.orchestrator, "fast", None)
         if fast is not None:
@@ -2924,7 +2981,7 @@ class UiController:
                         entries.append({"id": self._entry_id(store, text), "store": store, "text": self.redact(text)})
         except MemoryEditError as exc:
             return {"available": False, "reason": str(exc), "entries": []}
-        return {"available": True, "editable": sys.platform != "win32", "entries": entries, "usage": files.usage(),
+        return {"available": True, "editable": True, "entries": entries, "usage": files.usage(),
                 "folder": str(files.folder), "learned": self._learned_list(words)}
 
     def _learned_list(self, words: list[str]) -> dict | None:
@@ -3544,7 +3601,7 @@ class UiController:
         except Exception as exc:  # noqa: BLE001
             checks.append(H.Check("Desktop", "FAIL", f"check failed: {exc}"))
         here = s.voice.stt_engine == "local"
-        checks.append(H.Check("STT", "OK" if self.stt or here else "FAIL", "on this Mac, with Apple's speech recognition" if here else
+        checks.append(H.ears_here(s) if here and not host.MAC else H.Check("STT", "OK" if self.stt or here else "FAIL", "on this Mac, with Apple's speech recognition" if here else
                               "configured" if self.stt else "XENIO has no ears yet: run `xenio setup`"))
         checks.append(H.Check("TTS", "OK" if self.tts else "WARN", "configured" if self.tts else
                               "XENIO's voice is not downloaded yet: run `xenio setup` (replies are shown as text)"))
@@ -3633,8 +3690,7 @@ class UiController:
         from app.tools.registry import ALL_TOOLS
 
         groups = {"Files": filesystem.xenio_tools(), "Web": web.xenio_tools(), "Personal": personal.xenio_tools(),
-                  "Vision": vision.xenio_tools(), "Desktop": desktop.xenio_tools() if sys.platform in ("darwin", "win32")
-                  else [], "Media": media.xenio_tools(), "Engineering": engineering.xenio_tools()}
+                  "Vision": vision.xenio_tools(), "Desktop": desktop.xenio_tools(), "Media": media.xenio_tools(), "Engineering": engineering.xenio_tools()}
         out = [{"group": group, "name": t.hermes_name, "description": t.description.split(". ")[0][:220],
                 "level": t.permission_level.name, "provider": "XENIO"} for group, tools in groups.items() for t in tools]
         out += [{"group": "Hermes", "name": t.hermes_name, "description": t.description.split(". ")[0][:220],

@@ -15,6 +15,7 @@ Safari" without trying. Three causes, each tested here:
 
 import asyncio
 import json
+import sys
 
 import pytest
 
@@ -243,6 +244,17 @@ def test_requests_for_code_on_screen_are_recognised(words, expected):
     assert p.wants_screen_code(words) is expected
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="Windows and Linux")
+def test_the_turn_names_only_what_the_tool_has_here(monkeypatch, tmp_path):
+    _module, ctx, _ws = load(monkeypatch, tmp_path)
+    note = _turn(ctx, "solve this leetcode")["context"]
+    assert "action copy" in note and "action paste, select_all=true" in note and "Never press Submit" in note
+    has = ctx.tools["xenio_gui"][1]["parameters"]["properties"]
+    assert "editor" not in has and "run" not in has
+    assert not any(word in note + ctx.sections["xenio-guard.web"]() for word in ("editor=true", "run=true", "action read", "xenio_gui read"))
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the page and its editor by name: Safari")
 def test_the_turn_carries_the_steps_and_overrides_old_claims(monkeypatch, tmp_path):
     module, ctx, _ws = load(monkeypatch, tmp_path)
     svc, _backend = service(tmp_path / "svc", [Win(1, "Optimal Meeting Point | Practice | GeeksforGeeks", "Safari", True)],

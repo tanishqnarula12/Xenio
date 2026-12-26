@@ -1,2 +1,14 @@
 # Reviewed: a made-up key in a test, never a real one (2026-12-24)
 51a1681b0c6738e0b2f1885b18ab68bc48dc900f:tests/test_firstrun.py:generic-api-key:15
+# Reviewed one by one: made-up keys (runs of the alphabet, "testkey") in old versions of tests; found only by a scan of the whole history (2026-12-26)
+061b6894175056e738543e56f1b40895dd0655c3:tests/test_foundry_engine.py:generic-api-key:1973
+061b6894175056e738543e56f1b40895dd0655c3:tests/test_foundry_engine.py:generic-api-key:1980
+061b6894175056e738543e56f1b40895dd0655c3:tests/test_foundry_engine.py:generic-api-key:1993
+18e7c9a6027a4e4cad6956848b116e92e5709e8b:tests/test_voiceid.py:generic-api-key:194
+18e7c9a6027a4e4cad6956848b116e92e5709e8b:tests/test_voiceid.py:generic-api-key:195
+1bb02d7a3c20611a3c1bff916ede4a886f3b34e8:tests/test_policy.py:generic-api-key:173
+1bb02d7a3c20611a3c1bff916ede4a886f3b34e8:tests/test_vision.py:generic-api-key:169
+1bb02d7a3c20611a3c1bff916ede4a886f3b34e8:tests/test_web_policy.py:generic-api-key:214
+1bb02d7a3c20611a3c1bff916ede4a886f3b34e8:tests/test_web_policy.py:generic-api-key:217
+1bb02d7a3c20611a3c1bff916ede4a886f3b34e8:tests/test_web_policy.py:generic-api-key:42
+f0478101de4b6148d42fa3429753c630e3b126c5:tests/test_teacher.py:generic-api-key:699

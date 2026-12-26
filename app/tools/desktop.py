@@ -89,12 +89,13 @@ def gui(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 _S, _I, _B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 _MAC = sys.platform == "darwin"
 _APPS_WHERE = ("any app in Launchpad/Applications (Spotify, WhatsApp, Discord, Safari, VS Code, Notes, Finder, ...)"
-               if _MAC else "any app in the Windows Start menu (Discord, OBS Studio, Claude, ChatGPT, WhatsApp, VS Code, "
+               if _MAC else "any app in the desktop's menu (Firefox, Files, VS Code, Spotify, LibreOffice, ...)" if sys.platform.startswith("linux") else
+               "any app in the Windows Start menu (Discord, OBS Studio, Claude, ChatGPT, WhatsApp, VS Code, "
                "Notepad, File Explorer, ...)")
 _KEYS_HELP = ("enter, esc, tab, backspace, cmd+s, cmd+shift+p, cmd+tab, cmd+space, option+left, f5, playpause, "
               "medianext ..." if _MAC else "enter, esc, tab, backspace, ctrl+s, ctrl+shift+p, alt+tab, win, f5 ...")
 _NEW_DOC = "(cmd+n)" if _MAC else "(ctrl+n)"
-_READER = "the macOS Accessibility API" if _MAC else "Windows UI Automation"
+_READER = "the macOS Accessibility API" if _MAC else "the accessibility bus" if sys.platform.startswith("linux") else "Windows UI Automation"
 
 
 def _obj(props: dict, required: list[str] | None = None) -> dict:

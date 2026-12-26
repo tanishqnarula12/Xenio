@@ -54,7 +54,7 @@ def test_nothing_on_the_port_is_not_xenio():
 
 def test_when_it_is_already_running_the_window_opens_and_nothing_else_starts(xenio, monkeypatch, capsys):
     shown = []
-    monkeypatch.setattr(main, "_show_running_window", lambda: shown.append(True))
+    monkeypatch.setattr(main, "_show_running_window", lambda _port: shown.append(True))
     settings = None  # anything that went on to start XENIO would need real settings, and fail here
     assert asyncio.run(main._run_ui(settings, SimpleNamespace(ui_port=xenio, no_browser=False))) == 0
     assert shown == [True] and "already running" in capsys.readouterr().out
@@ -62,7 +62,7 @@ def test_when_it_is_already_running_the_window_opens_and_nothing_else_starts(xen
 
 def test_no_browser_means_no_window(xenio, monkeypatch):
     shown = []
-    monkeypatch.setattr(main, "_show_running_window", lambda: shown.append(True))
+    monkeypatch.setattr(main, "_show_running_window", lambda _port: shown.append(True))
     assert asyncio.run(main._run_ui(None, SimpleNamespace(ui_port=xenio, no_browser=True))) == 0
     assert shown == []
 

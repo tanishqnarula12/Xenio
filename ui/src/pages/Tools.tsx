@@ -17,7 +17,7 @@ const LEVEL: Record<string, string> = {
 };
 
 export function availability(group: string, health: Record<string, HealthCheck>, platform: string): { tone: "ok" | "attention" | "danger" | "neutral"; label: string; detail?: string } {
-  if (group === "Desktop" && !["darwin", "win32"].includes(platform)) return { tone: "neutral", label: "Not supported on this platform" };
+  if (group === "Desktop" && !["darwin", "win32", "linux"].includes(platform)) return { tone: "neutral", label: "Not supported on this platform" };
   const checks = (GROUP_CHECK[group] ?? []).map((n) => health[n]).filter((c): c is HealthCheck => Boolean(c));
   if (!checks.length) return { tone: "neutral", label: "Not checked" };
   const worst = checks.find((c) => c.status === "FAIL") ?? checks.find((c) => c.status === "WARN") ?? checks[0]!;

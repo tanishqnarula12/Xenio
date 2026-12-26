@@ -178,3 +178,28 @@ def test_the_engineering_team_needing_you_is_said():
     notes.add("Engineering", "Done and verified", priority="high")
     assert said == ["Engineering: A plan is waiting for you", "Engineering: Done and verified"]
     assert published == ["engineering.milestone"] * 3
+
+
+def test_chat_and_the_briefing_say_the_same_as_the_bell(tmp_path, monkeypatch):
+    """2026-12-27: the bell was cleared, and chat still told of "10 unread notifications" from weeks before: they had never been shown as a toast."""
+    from app import briefing
+    from app.tools import personal
+    from app.safety.policy import PathPolicy
+    from app.tools.base import ToolContext
+    c, ctx = centre(tmp_path), ToolContext(paths=PathPolicy(workspace=tmp_path))
+    monkeypatch.setattr(personal, "_make", lambda what: c)
+
+    def say(action: str) -> list[dict]:
+        return personal.notifications({"action": action}, ctx).to_dict()["data"]["notifications"]
+
+    old = [c.add("Engineering", f"Build {n} is done", source="engineering") for n in range(12)]
+    assert old[0] and old[0].id
+    c.mark_delivered([old[0].id])  # a toast is not reading it
+    assert len(say("list")) == 10 and say("list")[0]["message"] == "Build 11 is done"
+    c.clear_centre()
+    assert say("list") == [] and c.pending() == [] and briefing.gather(notifications=c)["notifications"]["unread"] == []
+    assert len(say("recent")) == 10 and all(n["read"] for n in say("recent"))  # still there when asked for
+    c.add("Reminder", "Stand-up", source="reminder")
+    assert [n["message"] for n in say("list")] == ["Stand-up"]
+    assert personal.notifications({"action": "clear"}, ctx).success
+    assert c.centre() == {"items": [], "unread": 0} and say("list") == []  # cleared in chat is cleared in the bell too

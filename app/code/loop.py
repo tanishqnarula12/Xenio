@@ -29,6 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from app import host
 from app.code import agents as agents_mod
 from app.code import extensions
 from app.code.checkpoints import Checkpoints
@@ -173,15 +174,12 @@ class Agent:
 
     def cancel(self) -> None:
         """Stop the turn: the model stream ends at its next piece, and every running command's process group is killed."""
-        import os
-        import signal
-
         self._stop.set()
         for child in list(self._children):
             child.cancel()
         for proc in list(self.ctx.procs):
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                host.end_tree(proc.pid)
             except OSError:
                 pass
 
@@ -670,12 +668,9 @@ class Agent:
         return report
 
     def close(self) -> None:
-        import os
-        import signal
-
         for job in list(self.ctx.background.values()):  # background commands end with the session
             try:
-                os.killpg(job["proc"].pid, signal.SIGTERM)
+                host.end_tree(job["proc"].pid, gently=True)
             except OSError:
                 pass
         for conn in self._mcp.values():

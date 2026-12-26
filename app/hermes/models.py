@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -77,22 +78,53 @@ class ModelChoice:
         self._clock = clock
         self._providers, self._only_nabh = providers, only_nabh
         self._live: tuple[float, list[dict]] = (0.0, [])
+        self._reading, self.on_listed = threading.Lock(), None
+        self._home = hermes_home or Path.home() / ".hermes"
         self.errors_log = (hermes_home or Path.home() / ".hermes") / "logs" / "errors.log"
         self._log_pos = self.errors_log.stat().st_size if self.errors_log.exists() else 0  # only what happens from now on
 
     # ---- the choice ------------------------------------------------------------------------------------------------------
 
     def current(self, config_default: str = "") -> str:
-        try:
-            saved = json.loads(self.path.read_text(encoding="utf-8")).get("model") or ""
-        except (OSError, ValueError):
-            saved = ""
-        return saved or config_default
+        return str(self._saved().get("model") or "") or config_default
 
     def save(self, model_id: str, why: str = "you chose it") -> None:
+        self._write(self._saved() | {"model": model_id, "why": why, "at": self._clock()})
+
+    def effort(self, model_id: str) -> str:
+        """How hard this model thinks (app/hermes/effort.py): your choice for it, or what Hermes is set to until you make one."""
+        from app.hermes.effort import standing
+        from app.hermes.model_info import read_model_setup
+
+        return self.chosen_effort(model_id) or standing(self.effort_kind(model_id), read_model_setup(self._home).reasoning_effort)
+
+    def chosen_effort(self, model_id: str) -> str:
+        from app.hermes.effort import LEVELS
+
+        level = (self._saved().get("efforts") or {}).get(model_id)
+        return level if level in LEVELS else ""
+
+    def save_effort(self, model_id: str, level: str) -> None:
+        saved = self._saved()
+        self._write(saved | {"efforts": (saved.get("efforts") or {}) | {model_id: level}})
+
+    def _saved(self) -> dict:
+        try:
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return saved if isinstance(saved, dict) else {}
+
+    def _write(self, saved: dict) -> None:
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"model": model_id, "why": why, "at": self._clock()}), encoding="utf-8")
+        tmp.write_text(json.dumps(saved), encoding="utf-8")
         tmp.replace(self.path)
+
+    def effort_kind(self, model_id: str) -> str:
+        """How a model takes an effort. Asked while you wait, so only what was already read from OpenRouter counts."""
+        from app.hermes.effort import kind
+
+        return kind(model_id, next((m.get("reasoning") for m in self._live[1] if m["id"] == model_id), None))
 
     # ---- what can be chosen --------------------------------------------------------------------------------------------
 
@@ -113,13 +145,22 @@ class ModelChoice:
             if free and "tools" in (m.get("supported_parameters") or []) and mid not in NOT_OFFERED and mid != "openrouter/free":
                 out.append({"id": f"openrouter:{mid}", "label": str(m.get("name") or mid)[:60], "provider": "OpenRouter",
                             "seconds": None, "free": True, "expires": True, "note": "not measured here",
+                            "reasoning": "reasoning" in (m.get("supported_parameters") or []),
                             "context": m.get("context_length")})
         self._live = (self._clock(), out)
         return out
 
-    def catalog(self, config_default: str = "") -> dict:
+    def catalog(self, config_default: str = "", wait: bool = True) -> dict:
+        """``wait=False``: answers with what is known now. OpenRouter's list is then read beside it, and ``on_listed`` is called when it has come."""
         have = self._providers() if self._providers is not None else {"nabh", "openrouter"}
-        live = self.live_free() if "openrouter" in have else []
+        if "openrouter" not in have:
+            live = []
+        elif wait:
+            live = self.live_free()
+        else:
+            live = self._live[1]
+            if self._clock() - self._live[0] >= LIVE_TTL and not self._reading.locked():
+                threading.Thread(target=self._read_list, name="model-list", daemon=True).start()
         live_ids = {m["id"] for m in live}
         measured = []
         for m in MEASURED:  # a measured free model OpenRouter no longer lists is not offered
@@ -130,8 +171,16 @@ class ModelChoice:
                 continue
             measured.append(m)
         known = {m["id"] for m in measured}
-        return {"current": self.current(config_default), "measured": measured,
-                "more": [m for m in live if m["id"] not in known][:30], "listed_at": self._live[0] or None}
+        def full(m: dict) -> dict:
+            return m | {"effort": self.effort(m["id"]), "thinks": self.effort_kind(m["id"])}
+
+        return {"current": self.current(config_default), "measured": [full(m) for m in measured],
+                "more": [full(m) for m in live if m["id"] not in known][:30], "listed_at": self._live[0] or None}
+
+    def _read_list(self) -> None:
+        with self._reading:
+            if self.live_free() and self.on_listed is not None:
+                self.on_listed()
 
     def next_after(self, model_id: str, config_default: str = "") -> str:
         """The first measured model after this one that is not it and is not an expiring one that just failed."""

@@ -422,8 +422,9 @@ class Cloud:
         zone = self.store.settings()["tz"]
         if zone and zone != self._zone:  # "today" is your today, not the server's
             self._zone = zone
-            os.environ["TZ"] = zone
-            time.tzset()
+            if hasattr(time, "tzset"):  # Windows has none; there the server is only ever tested
+                os.environ["TZ"] = zone
+                time.tzset()
         if self.store.get("parked"):
             return
         with self._turn:

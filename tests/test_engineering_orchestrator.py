@@ -16,6 +16,7 @@ from app.engineering.graph import PlanError
 from app.engineering.orchestrator import EngineeringOrchestrator, detect_mode, find_test_tampering
 from app.engineering.roles import RoleError, RoleRegistry
 from app.hermes.client import HermesTimeout
+from tests.where import walled
 
 
 def sh(cwd, *args):
@@ -132,6 +133,7 @@ def run_all(orch, request, repo, mode=""):
 
 # ---- planning and decomposition ------------------------------------------------------------------------------------
 
+@walled
 def test_a_small_change_is_one_engineer_and_verified_by_xenio(tmp_path, repo):
     (repo / "notes.txt").write_text("the user's own uncommitted notes\n")
     orch = orchestrator(tmp_path, default_script)
@@ -147,6 +149,7 @@ def test_a_small_change_is_one_engineer_and_verified_by_xenio(tmp_path, repo):
     assert "Done and verified" in report and "Nothing was pushed" in report and "xenio/" in report
 
 
+@walled
 def test_a_team_plan_runs_independent_tasks_in_parallel_and_respects_dependencies(tmp_path, repo):
     order = []
 
@@ -252,6 +255,7 @@ def test_deleting_or_skipping_tests_is_caught(tmp_path, repo):
     assert find_test_tampering("+++ b/tests/test_x.py\n-    assert x == 1\n+    pass\n", [("M", "tests/test_x.py")])
 
 
+@walled
 def test_new_test_failures_are_reported_and_old_ones_are_not_blamed(tmp_path, repo):
     def breaks(kind, prompt, cwd):
         if kind == "task":
@@ -354,6 +358,7 @@ def test_cancel_stops_scheduling_and_stops_running_agents(tmp_path, repo):
 
 # ---- read-only modes ----------------------------------------------------------------------------------------------
 
+@walled
 def test_explain_review_and_test_modes_change_nothing(tmp_path, repo):
     def script(kind, prompt, cwd):
         if kind == "explain":

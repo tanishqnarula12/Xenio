@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import PROJECT_ROOT, default_hermes_home
+from app.host import WINDOWS, alive
 
 PLUGIN_NAME = "xenio-guard"
 TOOLSET = "xenio"  # the toolset the plugin registers XENIO's tools under
@@ -145,15 +146,15 @@ def gateway_pid(hermes_home: Path | None = None) -> int | None:
     try:
         pid = int(json.loads(((hermes_home or default_hermes_home()) / "gateway.lock").read_text(encoding="utf-8"))
                   .get("pid") or 0)
-        if pid > 0:
-            os.kill(pid, 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return None
-    return pid if pid > 0 else None
+    return pid if alive(pid) else None
 
 
 def _process_env_has(pid: int, entry: str) -> bool:
     """Whether a process of this user was started with ``entry`` in its environment (macOS/Linux ``ps eww``)."""
+    if WINDOWS:  # it does not show another process's environment: the guard's own mark (guard.json) has to be there
+        return False
     try:
         out = subprocess.run(["ps", "eww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):

@@ -1,8 +1,8 @@
 import { ModelPicker } from "./ModelPicker";
-import { ArrowUp, Check, Copy, FileText, GitBranch, Globe, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Copy, FileText, GitBranch, Globe, ListChecks, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
 import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { Message, ToolActivity, UploadedFile } from "../api/types";
+import type { Effort, Message, ToolActivity, UploadedFile } from "../api/types";
 import { ImageCard } from "../images/ImageCard";
 import { DsaCard } from "../teach/Dsa";
 import { DsaReportCard } from "../teach/DsaReports";
@@ -18,13 +18,50 @@ import { Status } from "./ui";
 import { useOrbState } from "./useOrbState";
 import { XenioMark } from "./XenioMark";
 
-function ActionLine({ line }: { line: string }) {
+function ActionLine({ line, times = 1 }: { line: string; times?: number }) {
   const m = /^\s*\[(done|FAILED|declined|NOT CONFIRMED)\]\s*(.*)$/i.exec(line);
   if (!m) return <li className="meta">{line}</li>;
   const kind = m[1]!.toLowerCase();
   const tone = kind === "done" ? "ok" : kind === "failed" ? "danger" : kind === "not confirmed" ? "attention" : "neutral";
   const word = kind === "done" ? "Done" : kind === "failed" ? "Failed" : kind === "not confirmed" ? "Not confirmed" : "Declined";
-  return <li><Status tone={tone}>{word}</Status> <span className="action-text">{m[2]}</span></li>;
+  return <li><Status tone={tone}>{word}</Status> <span className="action-text">{stepWords(m[2]!)}{times > 1 && <span className="action-times"> ×{times}</span>}</span></li>;
+}
+
+/** A step in people's words: "browser_exec: Reading the docs" is "Reading the docs", "web_extract: https://…" is "Reading a web page: https://…". */
+export function stepWords(step: string): string {
+  const m = /^([a-z][a-z0-9]*(?:_[a-z0-9]+)+|terminal|process|patch|memory):\s*(.+)$/s.exec(step);
+  if (!m) return step;
+  const [, tool, rest] = m as unknown as [string, string, string];
+  const words = rest.replace(new RegExp(`\\b${tool} failed: `), "");
+  const known = friendlyTool(tool);
+  return known === tool.replace(/^xenio_/, "").replace(/_/g, " ") ? words : `${known.charAt(0).toUpperCase()}${known.slice(1)}: ${words}`;
+}
+
+const STEPS_SHOWN = 3; // more than these fold into one line: a long job covered the whole page with its steps (2026-12-26)
+
+/** What XENIO did for an answer: a few steps as they are, many as one quiet line that opens. What did not work is said on that line too. */
+function Steps({ steps }: { steps: string[] }) {
+  const rows = steps.reduce<{ line: string; times: number }[]>((all, line) => {
+    const before = all.at(-1);
+    if (before?.line === line) before.times += 1;
+    else all.push({ line, times: 1 });
+    return all;
+  }, []);
+  const list = <ul className="actions" aria-label="What XENIO did">{rows.map((r, i) => <ActionLine key={i} line={r.line} times={r.times} />)}</ul>;
+  if (rows.length <= STEPS_SHOWN) return list;
+  const count = (kind: RegExp) => steps.filter((s) => kind.test(s)).length;
+  const notes = [[count(/^\s*\[failed\]/i), "didn't work"], [count(/^\s*\[not confirmed\]/i), "not confirmed"], [count(/^\s*\[declined\]/i), "declined"]] as const;
+  return (
+    <details className="sources steps">
+      <summary className="sources__summary">
+        <ListChecks size={13} aria-hidden="true" />
+        <span>{steps.length} steps</span>
+        {notes.map(([n, words]) => n > 0 && <span key={words} className="sources__sites">{n} {words}</span>)}
+        <ChevronDown size={13} className="steps__open" aria-hidden="true" />
+      </summary>
+      {list}
+    </details>
+  );
 }
 
 // Looking something up is how an answer was found, not something XENIO did for them: the sources say it (2026-12-07).
@@ -136,9 +173,9 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
     return (
       <div className="msg-mine">
         <div className="msg msg--user">
+          {message.via === "voice" && <span className="msg__aloud" title="Said aloud"><Mic size={12} aria-hidden="true" /><span className="sr-only">Said aloud</span></span>}
           <p className="msg__text">{message.text}</p>
           {!!message.files?.length && <ul className="msg__files" aria-label="Files added">{message.files.map((f) => <li key={f.id} className="file-chip"><FileText size={13} aria-hidden="true" /><span>{f.name}</span></li>)}</ul>}
-          {message.via === "voice" && <span className="meta">Said aloud</span>}
         </div>
         <div className="msg__tools msg__tools--mine">
           <CopyButton text={message.text} label="Copy your message" />
@@ -159,7 +196,7 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
         : card.kind === "brief" ? <BriefCard key={`b${card.id}`} />
         : card.kind === "dsa_pace" ? <DsaPaceCard key="pace" />
         : card.kind === "dsa_report" ? <DsaReportCard key={`r${card.id}`} period={card.id === "month" ? "month" : "week"} /> : <ImageCard key={`i${card.id}`} id={String(card.id)} />))}
-      {!writing && !!actions.length && <ul className="actions" aria-label="What XENIO did">{actions.map((a, i) => <ActionLine key={i} line={a} />)}</ul>}
+      {!writing && !!actions.length && <Steps steps={actions} />}
       {!writing && !!message.sources?.length && <Sources sources={message.sources} searched={searched} />}
       {!writing && <AnswerTools message={message} last={last} busy={busy} />}
       </div>
@@ -362,6 +399,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   const [uploading, setUploading] = useState<string[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [effort, setEffort] = useState<Effort>("medium");
   const [typing, setTyping] = useState(false);
   const [nudge, setNudge] = useState(false);
   const typingTimer = useRef<number | undefined>(undefined);
@@ -426,13 +464,12 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   const tooLong = text.length > MAX_MESSAGE;  // said, never cut: a paste past a hidden limit lost its end without a word
   const hint = tooLong ? `This message is ${text.length.toLocaleString()} characters; XENIO takes up to ${MAX_MESSAGE.toLocaleString()}. Shorten it, or add the rest as a file.`
     : !connected ? "XENIO is not connected; your message cannot be sent yet."
-    : paused ? "XENIO is paused. Resume it to send."
-    : busy ? "XENIO is working: what you send now guides it as it goes." : null;
+    : paused ? "XENIO is paused. Resume it to send." : null;
 
   return (
     <>
     <PhantomBanner />
-    <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined}
+    <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-effort={effort} data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); } }} onDragLeave={() => setDropping(false)} onDrop={onDrop}>
       {voiceError && <p className="voice-error" role="alert">{voiceError}</p>}
       {fileError && <p className="voice-error" role="alert">{fileError}</p>}
@@ -444,15 +481,15 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
       )}
       {hint && <p className="meta composer__hint" id="composer-hint">{hint}</p>}
       <div className="composer__row" data-nudge={nudge ? "" : undefined}>
-        <span className="composer__aurora" aria-hidden="true" />
+        <span className="composer__light" aria-hidden="true"><i /></span><span className="composer__ultra" aria-hidden="true" />
         <label htmlFor="composer-input" className="sr-only">Message XENIO</label>
-        <textarea id="composer-input" ref={input} rows={1} value={text} placeholder="Ask or tell XENIO…"
+        <textarea id="composer-input" ref={input} rows={1} value={text} placeholder={busy ? "Add something while XENIO works…" : "Ask or tell XENIO…"}
           onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste}
           aria-describedby={hint ? "composer-hint" : undefined} />
         <div className="composer__tools">
           <input ref={picker} type="file" multiple hidden aria-label="Add files" onChange={onPick} />
           <button type="button" className="icon-btn composer__tool" onClick={() => picker.current?.click()} aria-label="Add files" title="Add files: PDFs, documents, photos, code"><Paperclip size={17} aria-hidden="true" /></button>
-          <ModelPicker />
+          <ModelPicker onEffort={setEffort} />
           <span className="composer__grow" />
           {speaking ? (
             <button type="button" className="icon-btn composer__tool" onClick={() => app.stopSpeaking()} aria-label="Stop speaking" title="Stop speaking">

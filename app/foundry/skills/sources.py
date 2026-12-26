@@ -11,6 +11,7 @@ import tarfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from app import host
 from app.foundry import sandbox
 
 MAX_FILES = 20_000
@@ -26,7 +27,7 @@ _SKILLS_SH = re.compile(r"(?:https?://)?(?:www\.)?skills\.sh/([A-Za-z0-9][A-Za-z
 _SKILL_NAME = re.compile(r"[A-Za-z0-9][\w. -]{0,80}")
 _NPM_WORD = re.compile(r"\b(?:npm|node)\s+(?:package|module|skill)\s+[`'\"]?(" + _NPM_NAME + r")(?:@(" + _VERSION + r"))?", re.I)
 _NPM_ANY = re.compile(r"[`'\"]?(?<![\w/.-])(@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)(?:@(" + _VERSION + r"))?[`'\"]?")
-_LOCAL = re.compile(r"(?<![\w])((?:~|/)[\w./ -]*[\w./-])")
+_LOCAL = re.compile(r"(?<![\w])((?:~|/|[A-Za-z]:[\\/])[\w./\\~ -]*[\w./\\-])" if host.WINDOWS else r"(?<![\w])((?:~|/)[\w./ -]*[\w./-])")
 _DANGEROUS_NPX_FLAGS = {"-c", "--call", "-p", "--package", "--shell", "--shell-auto-fallback"}
 _NOT_NAMES = {"this", "that", "the", "a", "an", "my", "it", "as", "to", "and", "for", "with", "skill", "package", "module", "github", "npm", "npx", "install", "use", "add", "run", "or"}
 _REFUSED_LOCAL = (".ssh", ".aws", ".gnupg", ".hermes", "Library/Keychains", "Library/Cookies")
@@ -247,7 +248,7 @@ def _fetch_github(source: Source, work: Path, runner) -> dict:
         raise SkillSourceError(f"{source.name} could not be fetched from GitHub: {done.output.strip()[-200:]}")
     head = runner([git, "-c", f"safe.directory={target}", "rev-parse", "HEAD"], target, [work], readable=sandbox.tool_roots("git"), timeout=20.0, env=_env(work))
     commit = head.output.strip().splitlines()[-1] if head.ok and head.output.strip() else ""
-    shutil.rmtree(target / ".git", ignore_errors=True)
+    host.clear_away(target / ".git")
     base = (target / source.subpath).resolve() if source.subpath else target.resolve()
     if not base.is_relative_to(target.resolve()) or not base.is_dir():
         raise SkillSourceError(f"{source.subpath} is not a folder in that repository")
@@ -259,7 +260,7 @@ def _fetch_github(source: Source, work: Path, runner) -> dict:
 def _fetch_local(source: Source, work: Path) -> dict:
     origin = Path(source.path).expanduser().resolve()
     home = Path.home().resolve()
-    if origin == home or origin == Path("/") or any(str(origin).startswith(str(home / p)) for p in _REFUSED_LOCAL):
+    if origin == home or origin == Path(origin.anchor) or any(str(origin).startswith(str(home / p)) for p in _REFUSED_LOCAL):
         raise SkillSourceError("that folder holds private things, so XENIO will not treat it as a skill")
     if not origin.is_dir():
         raise SkillSourceError(f"{source.path} is not a folder")

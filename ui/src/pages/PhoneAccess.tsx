@@ -60,7 +60,9 @@ export function PhoneSection() {
       <p className="sr-only" role="status">{note}</p>
       {st.on && (
         <div className="pa" aria-live="polite">
-          {st.state === "missing" && <p><Status tone="attention">Tailscale is not installed</Status> <span className="meta">Run <code>brew install tailscale</code> in Terminal; XENIO finds it by itself.</span></p>}
+          {st.state === "missing" && <p><Status tone="attention">Tailscale is not installed</Status> <span className="meta">{document.documentElement.dataset.platform === "linux"
+            ? <>Get it from <a href="https://tailscale.com/download/linux" target="_blank" rel="noreferrer">tailscale.com</a>; XENIO finds it by itself.</>
+            : <>Run <code>brew install tailscale</code> in Terminal; XENIO finds it by itself.</>}</span></p>}
           {(st.state === "starting" || st.state === "off") && <p className="meta"><Loader2 size={14} className="spin-when-motion pa-inline" aria-hidden="true" /> Opening your private network…</p>}
           {st.state === "problem" && <ErrorNote message={st.why ?? "Tailscale has a problem."} />}
           {st.state === "sign_in" && (

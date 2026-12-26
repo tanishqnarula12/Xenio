@@ -30,15 +30,28 @@ export interface EngineEvents {
   session?(id: string): void;
 }
 
-/** The launcher: the setting, else `xenio` on PATH, else ~/.local/bin/xenio. Null when none is found. */
-export function findLauncher(setting: string, envPath = process.env.PATH ?? "", home = os.homedir()): string | null {
+/** The launcher: the setting, else `xenio` on PATH, else where the installer puts it (~/.local/bin, on Windows XENIO's own folder). Null when none is found. */
+export function findLauncher(setting: string, envPath = process.env.PATH ?? "", home = os.homedir(), windows = process.platform === "win32"): string | null {
   const exists = (p: string) => { try { fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } };
   if (setting) return exists(setting) ? setting : null;
   for (const dir of envPath.split(path.delimiter)) {
-    if (dir && exists(path.join(dir, "xenio"))) return path.join(dir, "xenio");
+    if (dir && exists(path.join(dir, windows ? "xenio.cmd" : "xenio"))) return path.join(dir, windows ? "xenio.cmd" : "xenio");
+  }
+  if (windows) {  // an editor that was open during the install does not have the new PATH yet
+    const own = path.join(process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "xenio-app", "bin", "xenio.cmd");
+    return exists(own) ? own : null;
   }
   const local = path.join(home, ".local", "bin", "xenio");
   return exists(local) ? local : null;
+}
+
+/** What to start for `xenio code --stdio`. Node starts no .cmd file by itself, so on Windows it is what xenio.cmd would start: XENIO's Python with bin/words.py. */
+export function engineCommand(launcher: string, root: string): { file: string; args: string[]; env: Record<string, string> } {
+  const args = ["code", "--stdio", "--cwd", root];
+  if (!launcher.toLowerCase().endsWith(".cmd")) return { file: launcher, args, env: {} };
+  const bin = path.dirname(launcher);
+  const home = path.dirname(bin);
+  return { file: path.join(home, ".venv", "Scripts", "python.exe"), args: ["-P", path.join(bin, "words.py"), ...args], env: { PYTHONPATH: home, PYTHONUTF8: "1" } };
 }
 
 export class Engine {
@@ -59,7 +72,8 @@ export class Engine {
   async start(): Promise<void> {
     if (this.running) return;
     this.stderr = "";
-    const proc = spawn(this.launcher, ["code", "--stdio", "--cwd", this.root], { cwd: this.root, env: process.env });
+    const { file, args, env } = engineCommand(this.launcher, this.root);
+    const proc = spawn(file, args, { cwd: this.root, env: { ...process.env, ...env }, windowsHide: true });
     this.proc = proc;
     const rpc = new Rpc((line) => proc.stdin?.write(line), (m, p) => this.onRequest(m, p), (m, p) => this.onNotify(m, p));
     this.rpc = rpc;

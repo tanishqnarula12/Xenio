@@ -15,7 +15,7 @@ Follow [INSTALLATION.md](INSTALLATION.md), then add the development tools:
 .venv/bin/ruff check .                               # lint: correctness rules, see ruff.toml
 .venv/bin/python -m pytest -q -p no:cacheprovider    # about 3,500 Python tests, about 10 minutes
 (cd ui && npm run typecheck && npm test && npx vite build)
-.venv/bin/pip-audit -r requirements.lock             # known vulnerabilities in the Python dependencies
+.venv/bin/pip-audit -r requirements.lock             # known vulnerabilities in the Python dependencies (CI names the one accepted exception, and why)
 (cd ui && npm audit --omit=dev)                      # and in the interface's
 ```
 
@@ -63,6 +63,7 @@ To update: install the new version into `.venv`, run the checks, then regenerate
 .venv/bin/pip install -U <package>
 .venv/bin/python -m pytest -q && .venv/bin/pip-audit -r requirements.lock
 { echo "# Exact versions, tested together on Python 3.14 / macOS. Regenerate as docs/DEVELOPMENT.md says."; .venv/bin/pip freeze --exclude-editable | sort -f; } > requirements.lock
+# then put back the one line a Mac does not install itself: pillow==...; sys_platform != "darwin"
 ```
 
 The interface's dependencies are locked by `ui/package-lock.json`; update them with `npm install <package>@<version>`

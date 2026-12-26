@@ -90,7 +90,7 @@ class Checkpoints:
         """Called just before XENIO Code changes ``path``: its first state in this turn is kept."""
         if not self.turns:
             return
-        rel = str(Path(path).resolve().relative_to(self.root))
+        rel = Path(path).resolve().relative_to(self.root).as_posix()
         files = self.turns[-1].files
         if rel not in files:
             p = self.root / rel
@@ -100,7 +100,7 @@ class Checkpoints:
     def after_change(self, path: Path) -> None:
         if not self.turns:
             return
-        rel = str(Path(path).resolve().relative_to(self.root))
+        rel = Path(path).resolve().relative_to(self.root).as_posix()
         entry = self.turns[-1].files.get(rel)
         if entry is not None:
             p = self.root / rel

@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 
+from app import host
 from app.logging_setup import event
 
 log = logging.getLogger("xenio.shutdown")
@@ -27,7 +28,7 @@ _armed: threading.Thread | None = None
 def _end_children() -> None:
     """XENIO's own child processes (Hermes, the orb, the screen helpers): direct children of this process only."""
     try:
-        subprocess.run(["/usr/bin/pkill", "-TERM", "-P", str(os.getpid())], check=False, capture_output=True, timeout=3)
+        host.end_own_children()
     except (OSError, subprocess.SubprocessError):
         pass
 

@@ -17,6 +17,7 @@ from email.message import EmailMessage
 from email.utils import make_msgid
 from zoneinfo import ZoneInfo
 
+from app import host
 from app.integrations.base import IntegrationError, clip
 from app.mail import digest, link, reader, rules, say
 from app.mail.diary import Diary
@@ -287,7 +288,7 @@ class Mailroom:
 
     def _soon(self, at: float) -> str:
         minutes = round((at - self.clock()) / 60)
-        return f"in {max(1, minutes)} min" if minutes < 90 else f"{say.day(at, self.now())} at {self.at(at):%-I:%M %p}"
+        return f"in {max(1, minutes)} min" if minutes < 90 else f"{say.day(at, self.now())} at {host.when(self.at(at), '%-I:%M %p')}"
 
     def remind(self, text: str, at: float) -> bool:
         if self._remind is None:

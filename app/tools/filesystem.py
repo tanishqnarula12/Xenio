@@ -125,7 +125,38 @@ MACOS_TRASH = "/usr/bin/trash"  # macOS 15+: Finder-compatible (Put Back works),
 
 
 def _trash_supported() -> bool:
-    return os.name == "nt" or (sys.platform == "darwin" and os.path.exists(MACOS_TRASH))
+    return os.name == "nt" or sys.platform.startswith("linux") or (sys.platform == "darwin" and os.path.exists(MACOS_TRASH))
+
+
+def _linux_trash(path: Path) -> None:
+    """The desktop's own trash: through ``gio``, which knows other drives too, else as freedesktop.org describes it, inside your home folder's drive."""
+    from datetime import datetime
+    from urllib.parse import quote
+
+    path = Path(os.path.abspath(path))
+    if shutil.which("gio"):
+        done = subprocess.run(["gio", "trash", "--", str(path)], capture_output=True, text=True, timeout=60)
+        if done.returncode == 0:
+            return
+    trash = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Trash"
+    (trash / "files").mkdir(parents=True, exist_ok=True)
+    (trash / "info").mkdir(parents=True, exist_ok=True)
+    if os.lstat(path).st_dev != os.stat(trash).st_dev:
+        raise OSError("it is on another drive, and there is no tool here that can put it in that drive's trash")
+    for n in range(1, 1000):
+        name = path.name if n == 1 else f"{path.stem} {n}{path.suffix}"
+        try:
+            with open(trash / "info" / f"{name}.trashinfo", "x", encoding="utf-8") as fh:  # taken by whoever makes it first
+                fh.write(f"[Trash Info]\nPath={quote(str(path))}\nDeletionDate={datetime.now():%Y-%m-%dT%H:%M:%S}\n")
+        except FileExistsError:
+            continue
+        try:
+            os.rename(path, trash / "files" / name)
+        except OSError:
+            (trash / "info" / f"{name}.trashinfo").unlink(missing_ok=True)
+            raise
+        return
+    raise OSError("the trash already holds too many files of that name")
 
 
 def _recycle(path: Path) -> None:
@@ -136,6 +167,9 @@ def _recycle(path: Path) -> None:
         done = subprocess.run([MACOS_TRASH, "-s", str(path)], capture_output=True, text=True, timeout=60)
         if done.returncode != 0:
             raise OSError(f"Trash operation failed: {(done.stderr or done.stdout).strip() or done.returncode}")
+        return
+    if sys.platform.startswith("linux"):
+        _linux_trash(path)
         return
     import ctypes
     from ctypes import wintypes

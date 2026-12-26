@@ -32,6 +32,7 @@ class Notification:
     key: str | None = None
     id: int | None = None
     delivered: str | None = None
+    read: str | None = None
 
     def spoken(self) -> str:
         return f"{self.title}. {self.message}" if self.title and not self.message.startswith(self.title) else self.message
@@ -69,9 +70,14 @@ class NotificationCenter:
         return bool(self.store.query("SELECT 1 FROM notifications WHERE key = ?", (key,)))
 
     def pending(self, limit: int = 20) -> list[Notification]:
-        rows = self.store.query("SELECT * FROM notifications WHERE delivered IS NULL ORDER BY "
+        """What still has to be shown or said: not what you read or cleared in the centre before that."""
+        rows = self.store.query("SELECT * FROM notifications WHERE delivered IS NULL AND read IS NULL AND cleared IS NULL ORDER BY "
                                 "CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id LIMIT ?", (limit,))
         return [_from_row(r) for r in rows]
+
+    def unread(self, limit: int = 20) -> list[Notification]:
+        """What the bell counts, newest first. Chat and the briefing say the same as the bell (2026-12-27: they told of old ones that were cleared long ago)."""
+        return [_from_row(r) for r in self.store.query("SELECT * FROM notifications WHERE read IS NULL AND cleared IS NULL ORDER BY id DESC LIMIT ?", (limit,))]
 
     def recent(self, limit: int = 10) -> list[Notification]:
         return [_from_row(r) for r in self.store.query("SELECT * FROM notifications ORDER BY id DESC LIMIT ?", (limit,))]
@@ -102,12 +108,8 @@ class NotificationCenter:
         return self.store.execute("UPDATE notifications SET read = COALESCE(read, ?), cleared = ? WHERE cleared IS NULL",
                                   (stamp, stamp))[1]
 
-    def clear(self) -> int:
-        _, count = self.store.execute("UPDATE notifications SET delivered = ? WHERE delivered IS NULL", (now_iso(),))
-        return count
-
 
 def _from_row(row: dict) -> Notification:
     return Notification(title=row["title"], message=row["message"], priority=row["priority"], source=row["source"],
                         created=row["created"], action_required=bool(row["action_required"]), key=row["key"],
-                        id=row["id"], delivered=row["delivered"])
+                        id=row["id"], delivered=row["delivered"], read=row["read"])

@@ -136,7 +136,7 @@ export function SystemPage() {
           <dt>Hermes</dt><dd>{assistant?.connection ?? "unknown"}{snapshot?.hermes.name ? ` · ${snapshot.hermes.name} ${snapshot.hermes.version ?? ""}` : ""}</dd>
           <dt>Assistant</dt><dd>{assistant ? assistant.state.toLowerCase().replace(/_/g, " ") : "unknown"}{assistant?.paused ? " (paused)" : ""}</dd>
           <dt>Engineering</dt><dd>{assistant?.background.runs ? `${assistant.background.runs} active run(s), ${assistant.background.agents} agent(s) working` : "nothing running"}</dd>
-          <dt>Platform</dt><dd>{snapshot?.platform === "darwin" ? "macOS" : snapshot?.platform ?? "unknown"}</dd>
+          <dt>Platform</dt><dd>{{ darwin: "macOS", win32: "Windows", linux: "Linux" }[snapshot?.platform ?? ""] ?? snapshot?.platform ?? "unknown"}</dd>
           <dt>CPU, memory, uptime</dt><dd className="meta">Not measured by XENIO</dd>
         </dl>
       </Section>
@@ -247,12 +247,38 @@ function LocationSettings({ deviceLocation, save: saveSetting }: { deviceLocatio
         <Button type="submit" variant="primary">Save</Button>
         {loc && <Button onClick={() => void save("")}>Forget</Button>}
       </form>
-      <label className="choice"><input type="checkbox" checked={deviceLocation} onChange={(e) => void saveSetting({ device_location: e.target.checked })} />
-        Use this Mac's location (macOS asks once; Apple's geocoder turns it into a place name)</label>
+      {!document.documentElement.dataset.platform && <label className="choice"><input type="checkbox" checked={deviceLocation} onChange={(e) => void saveSetting({ device_location: e.target.checked })} />
+        Use this Mac's location (macOS asks once; Apple's geocoder turns it into a place name)</label>}
       <p className="meta" role="status">
         {status ?? (loc ? `XENIO uses ${loc.label || "your position"} (${loc.source === "device" ? "from this Mac" : "set here"}) for weather, local time and "near me".`
           : "Not set: XENIO asks where you are when a question needs it.")}
       </p>
+    </Section>
+  );
+}
+
+/** Closing the window leaves XENIO listening. On a Mac its menu quits it; elsewhere this does. */
+function QuitSection() {
+  const { app } = useApp();
+  const can = useAppState((s) => s.snapshot?.can_quit ?? false);
+  const [state, setState] = useState<"" | "sure" | "going" | string>("");
+  if (!can || !app.api.quit) return null;
+  const quit = async () => {
+    setState("going");
+    try {
+      await app.api.quit?.();
+    } catch (e) {
+      setState(e instanceof Error ? e.message : String(e));
+    }
+  };
+  return (
+    <Section title="Quit XENIO" id="set-quit">
+      <p className="meta">Closing this window leaves XENIO on, so it still hears you and reminds you. Open it again from your apps.</p>
+      <div className="button-row">
+        {state === "sure" ? <><Button variant="primary" onClick={() => void quit()}>Yes, quit XENIO</Button><Button onClick={() => setState("")}>Keep it on</Button></>
+          : <Button onClick={() => setState("sure")} disabled={state === "going"}>{state === "going" ? "XENIO is closing…" : "Quit XENIO"}</Button>}
+      </div>
+      {state && state !== "sure" && state !== "going" && <ErrorNote message={state} />}
     </Section>
   );
 }
@@ -316,6 +342,7 @@ export function SettingsPage({ part }: { part?: string | null } = {}) {
         </select>
         <p className="meta">Locked for this mode only: the chat’s model picker doesn’t change it. Another model is used only if this one fails outright.</p>
       </Section>
+      <QuitSection />
       <PhoneSection />
       <CloudSection here={part === "cloud"} />
       <BackupSection />
@@ -358,7 +385,7 @@ export function SettingsPage({ part }: { part?: string | null } = {}) {
             ))}
           </fieldset>}
         </>}
-        <p className="meta">Mac notifications come from "Script Editor". If none appear, allow them in System Settings &gt; Notifications &gt; Script Editor.</p>
+        {!document.documentElement.dataset.platform && <p className="meta">Mac notifications come from "Script Editor". If none appear, allow them in System Settings &gt; Notifications &gt; Script Editor.</p>}
       </Section>
       <OrbSettings settings={settings} save={save} />
       <LocationSettings deviceLocation={settings.device_location ?? false} save={save} />

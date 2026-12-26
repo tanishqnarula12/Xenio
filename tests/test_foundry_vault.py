@@ -19,6 +19,7 @@ from app.foundry import hands as hands_module
 from app.foundry import vault as vault_module
 from app.foundry.hands import Browser
 from app.foundry.vault import Vault, VaultError, host_matches
+from tests.where import private
 
 BINARY = hands_module.BINARY
 needs_helper = pytest.mark.skipif(not BINARY.is_file(), reason="needs native/build/xenio-hands")
@@ -142,7 +143,7 @@ class TestTheFile:
             assert plain.encode() not in raw
             assert base64.b64encode(plain.encode()) not in raw
         assert USER.encode() in raw  # the CEO asked for XENIO to know which email it would use: the email is readable, and only the password is sealed
-        assert (ready / "vault.json").stat().st_mode & 0o777 == 0o600 and ready.stat().st_mode & 0o777 == 0o700
+        assert private((ready / "vault.json"), 0o600) and private(ready, 0o700)
 
     def test_the_same_password_saved_twice_never_looks_the_same(self, ready):
         add(ready, "one.example.com")

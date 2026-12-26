@@ -8,7 +8,6 @@ turn), STT/TTS are checked for configuration, audio devices are opened briefly.
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +15,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
+from app import host
 from app.config import Settings, default_hermes_home
 from app.hermes.adapter import HermesAcpClient
 from app.hermes.client import HermesError
@@ -51,7 +51,8 @@ def _check_brain(settings: Settings) -> Check:
 
     if has_brain(settings, default_hermes_home()):
         return Check("Brain", "OK", "it has a key" + (" (Nabh's free plan: one model for everything)" if settings.hermes.nabh and settings.hermes.nabh.only_model else ""))
-    return Check("Brain", "FAIL", "XENIO has no key yet, so it cannot answer: open Terminal and run `xenio setup` (a free key is enough)")
+    return Check("Brain", "FAIL", "XENIO has no key yet, so it cannot answer: open "
+                 f"{'Terminal' if host.MAC else 'a terminal'} and run `xenio setup` (a free key is enough)")
 
 
 def _own_voice(settings: Settings) -> bool:
@@ -83,7 +84,7 @@ async def _check_tts(settings: Settings, live: bool) -> tuple[Check, bytes | Non
     s = settings.tts
     if not s.configured:
         if _own_voice(settings):
-            return Check("TTS", "OK", f"Kokoro on this Mac ({s.voice}); no key needed"), None
+            return Check("TTS", "OK", f"Kokoro on this {host.THIS} ({s.voice}); no key needed"), None
         return Check("TTS", "FAIL", "XENIO's voice is not downloaded yet: run `xenio setup`"), None
     detail = f"{urlsplit(s.api_url).netloc} {s.model}/{s.voice}"
     if not live:
@@ -101,11 +102,22 @@ async def _check_tts(settings: Settings, live: bool) -> tuple[Check, bytes | Non
         await tts.aclose()
 
 
+def ears_here(settings: Settings) -> Check:
+    """Hearing without a key: Apple's recognition on a Mac, a model of XENIO's own on Windows and Linux."""
+    if host.MAC:
+        return Check("STT", "OK", "Apple's speech recognition on this Mac; no key needed")
+    from app.voice.local_stt import moonshine_present
+
+    if moonshine_present(settings.models_dir):
+        return Check("STT", "OK", f"Moonshine on this {host.THIS} (English); no key needed")
+    return Check("STT", "WARN", "the model that hears you is not downloaded yet: run `xenio setup`")
+
+
 async def _check_stt(settings: Settings, live: bool, sample_wav: bytes | None) -> Check:
     s = settings.stt
     if not s.configured:
         if settings.voice.stt_engine == "local":
-            return Check("STT", "OK", "Apple's speech recognition on this Mac; no key needed")
+            return ears_here(settings)
         return Check("STT", "FAIL", "XENIO has no ears yet: run `xenio setup`")
     detail = f"{urlsplit(s.api_url).netloc} {s.model}"
     if not live:
@@ -275,7 +287,9 @@ def _check_realtime(settings: Settings) -> Check:
     v = settings.voice
     parts = []
     if v.stt_engine == "local":
-        parts.append("speech recognition on this Mac (Apple's" + (", Moonshine as the backup)" if moonshine_present(settings.models_dir) else ")"))
+        backup = moonshine_present(settings.models_dir)
+        parts.append("speech recognition on this Mac (Apple's" + (", Moonshine as the backup)" if backup else ")") if host.MAC
+                     else f"speech recognition on this {host.THIS} (Moonshine{'' if backup else ', not downloaded yet'})")
     else:
         lang = f", language {settings.stt.language}" if settings.stt.language else ""
         parts.append(f"speech recognition: cloud Whisper ({settings.stt.model}{lang})")
@@ -381,9 +395,14 @@ async def run_mic_test(settings: Settings, seconds: float = 10.0) -> int:
 
 def _check_desktop() -> Check:
     """V5.5 desktop control: on macOS the app XENIO runs in needs Accessibility (hands) and Screen Recording (eyes)."""
+    if sys.platform.startswith("linux"):
+        from app.desktop import linux
+
+        why = linux.why_not()
+        return Check("Desktop", "WARN", f"opening apps and pages works; not the mouse, keyboard and windows: {why}") if why else \
+            Check("Desktop", "OK", "apps, windows, mouse, keyboard and screen through the X server")
     if sys.platform != "darwin":
-        return Check("Desktop", "OK", "apps, windows, mouse and keyboard through Win32 and UI Automation"
-                     if os.name == "nt" else "desktop control is available on Windows and macOS only")
+        return Check("Desktop", "OK", "apps, windows, mouse and keyboard through Win32 and UI Automation")
     try:
         from app.desktop import macos
 
@@ -396,6 +415,12 @@ def _check_desktop() -> Check:
         return Check("Desktop", "OK", "Accessibility and Screen Recording allowed: apps, windows, mouse, keyboard, screen")
     return Check("Desktop", "WARN", "opening/switching apps works; still needed: " + "; ".join(missing)
                  + ". System Settings > Privacy & Security: switch them on for the app XENIO runs in, then restart XENIO")
+
+
+def _sandbox_here() -> bool:
+    from app.foundry import sandbox
+
+    return sandbox.available()
 
 
 def _check_engineering(settings: Settings) -> Check:
@@ -415,8 +440,8 @@ def _check_engineering(settings: Settings) -> Check:
     refused = [r.name for r in roles.roles.values() if r.enabled and r.name not in usable]
     if not shutil.which("git"):
         return Check("Engineer", "FAIL", "git is not installed")
-    sandbox = "sandboxed tests" if (sys.platform == "darwin" and e.sandbox_tests and shutil.which("sandbox-exec")) \
-        else "tests NOT sandboxed"
+    sandbox = "sandboxed tests" if (e.sandbox_tests and _sandbox_here()) \
+        else "its tests cannot run here: no sandbox" if e.sandbox_tests else "tests NOT sandboxed"
     detail = (f"{len(usable)} roles ({', '.join(usable)}), up to {e.max_parallel} agents at once, {sandbox}, team plans "
               + ("start at once" if e.auto_start else "wait for your go-ahead"))
     if refused:

@@ -41,7 +41,7 @@ writing outside, symlinks leading out, reaching the internet, inheriting secrets
 
 - **Deprecated, though still used by Apple itself.** Apple marks `sandbox-exec` deprecated and documents neither the
   profile language nor its future. It works on macOS 26, and macOS's own services use the same mechanism.
-- **macOS only.** On Linux bubblewrap does this work ([below](#linux)); on other systems nothing runs.
+- **macOS only.** On Linux bubblewrap does this work ([below](#linux)). Windows has no wall here, so nothing runs without your yes ([below](#windows)).
 - **No memory limit of its own.** macOS accepts one (`ulimit -v`) and ignores it, so XENIO watches each run itself: see
   the next section.
 - **Same user.** The sandboxed process runs as you, inside the rules. Anything the rules allow, it can do.
@@ -72,9 +72,9 @@ in. There is no value that switches them off. It costs about 2.5 ms per run and 
 
 ## Linux
 
-XENIO itself needs a Mac. Its coding agent, `xenio code`, also runs on Linux, and there the wall is
+On Linux the wall is
 [bubblewrap](https://github.com/containers/bubblewrap), the sandbox under Flatpak: `sudo apt install bubblewrap` (Fedora: `dnf`,
-Arch: `pacman -S`). The rule is the same: **without it XENIO Code reads and edits, but refuses to run anything.**
+Arch: `pacman -S`). The rule is the same: **without it XENIO reads and edits, but refuses to run anything.**
 (`app/foundry/sandbox_linux.py`; the tests run on Linux in CI)
 
 - The system is read-only. Your home folder, other people's, other drives and `/run` are empty, except for the project and the
@@ -95,6 +95,14 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap
 Screenshot or your browser either (the built-in Preview works). Hidden folders are a list: a socket of some other service in an
 unusual place could be reached. There is no seccomp filter, so the kernel's whole interface is open to the code.
 
+## Windows
+
+There is no wall on Windows. So the War Room's agents, their skills and the DSA coach's judge do not run code there; they say why. Only XENIO
+Code runs commands, and each one that is more than reading asks you first, in Auto mode too. Such a run gets none of your keys or
+environment, a home folder of its own, a time limit, and a Job Object: Windows itself then limits its memory and processes, and ends
+everything that it started (`app/foundry/bare.py`). That is order, not a sandbox: a command that you allow can read your files.
+The next step is an AppContainer, which Windows' own browsers use for the same purpose.
+
 ## Where this is going
 
 A replaceable backend, so the same rules can be enforced by something stronger where it exists:
@@ -114,7 +122,8 @@ the backend can change without touching them.
 | `sandbox-exec` (today) | macOS | as above |
 | Apple's Containerization framework (macOS 26) | macOS | a lightweight Linux VM per container: memory and process limits, a separate kernel. Needs the code to run on Linux. |
 | Virtualization.framework VM | macOS | the strongest wall, the most cost per run |
-| bubblewrap (today) | Linux | for XENIO Code, [as above](#linux) |
+| bubblewrap (today) | Linux | [as above](#linux) |
+| AppContainer | Windows | no administrator needed; every folder that a run may see has to be opened to it one by one |
 | gVisor | Linux | a kernel of its own in between; heavier |
 | Docker / OrbStack | both | familiar, but needs a daemon and is heavier than the work it would wrap |
 

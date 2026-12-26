@@ -1,5 +1,6 @@
 """Phantom Mode: only your Go starts it, it answers like you at a person's pace, and it stops for what needs you."""
 
+import sys
 import asyncio
 import random
 
@@ -72,6 +73,8 @@ async def started(p, args):
             break
     p.answer(p.offer.id, True)
     out = await task
+    if out.get("started") and args.get("who"):  # it has read the chat once (in a thread): what is written from now on is new to it
+        await until(lambda: p.session is None or p.session.status != "starting")
     for _ in range(20):
         await asyncio.sleep(0)
     return out
@@ -82,6 +85,10 @@ async def until(cond, rounds=400):
         if cond():
             return True
         await asyncio.sleep(0)
+    for _ in range(1000):  # what runs in a thread takes real time, on a busy machine more of it
+        if cond():
+            return True
+        await asyncio.sleep(0.005)
     return False
 
 
@@ -705,7 +712,7 @@ def test_xenios_hands_act_only_inside_a_request_the_user_started(tmp_path):
     assert work_permitted(tmp_path)
     end_work(tmp_path)
     assert not work_permitted(tmp_path)
-    dead = subprocess.Popen(["/usr/bin/true"])
+    dead = subprocess.Popen([sys.executable, "-c", ""])
     dead.wait()
     (tmp_path / "work_permit.json").write_text(f'{{"pid": {dead.pid}, "turn": "x"}}')
     assert not work_permitted(tmp_path)  # left by a XENIO that is gone: worth nothing

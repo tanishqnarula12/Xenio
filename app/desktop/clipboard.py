@@ -94,6 +94,13 @@ def supported() -> bool:
 
 
 class Clipboard:
+    def __new__(cls, run=subprocess.run):
+        if supported() or run is not subprocess.run:
+            return super().__new__(cls)
+        from app.desktop import clipboard_other
+
+        return clipboard_other.make()
+
     def __init__(self, run=subprocess.run):
         self._run = run
 

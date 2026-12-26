@@ -9,6 +9,7 @@ import pytest
 from app.personal import vault as v
 from app.personal.vault import KeychainKey, ProfileVault, SecretRefused, VaultCorrupt, VaultError, VaultUnavailable
 from app.safety import policy as p
+from tests.where import private
 
 needs_mac = pytest.mark.skipif(sys.platform != "darwin", reason="CommonCrypto is part of macOS")
 
@@ -46,7 +47,7 @@ class TestStored:
 
     def test_the_file_is_only_for_this_user(self, vault):
         vault.add("identity", "City", "Pune")
-        assert stat.S_IMODE(vault.path.stat().st_mode) == 0o600
+        assert private(vault.path, 0o600)
 
     def test_a_changed_record_is_not_believed(self, vault):
         import sqlite3

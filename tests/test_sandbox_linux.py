@@ -12,6 +12,7 @@ import pytest
 
 from app.foundry import limits, sandbox
 from app.foundry import sandbox_linux as linux
+from tests.where import not_on_windows
 
 ROOT = Path(__file__).resolve().parent.parent
 on_linux = pytest.mark.skipif(not (linux.supported() and sandbox.available()), reason="needs Linux with bubblewrap")
@@ -86,6 +87,7 @@ class TestTheCommand:
         git.write_text("gitdir: x")
         assert pairs(self.build(places, protected=[git]), "--ro-bind")[-1] == (str(git), str(git))
 
+    @not_on_windows("its top folder is C:, not /")
     def test_no_home_folder_no_sandbox(self, places):
         with pytest.raises(OSError):
             linux.command(["/bin/true"], places, [places], home=Path("/"))
@@ -181,7 +183,7 @@ class TestForReal:
         assert sandbox.run(["/bin/sh", "-c", "echo hello > /tmp/note"], work, [work, temp]).ok
         assert sandbox.run(["/bin/cat", "/tmp/note"], work, [work, temp]).output == "hello\n" and not os.path.exists("/tmp/note")
 
-    @pytest.mark.parametrize("sign", [signal.SIGTERM, signal.SIGKILL])
+    @pytest.mark.parametrize("sign", [signal.SIGTERM, getattr(signal, "SIGKILL", None)])
     def test_stopping_the_first_process_stops_all_of_it(self, work, sign):
         """KillShell sends one signal to one group, and what runs inside has left that group."""
         code = "import os, time\nif os.fork() == 0:\n    os.setsid()\nopen(f'pid{os.getpid()}', 'w').close()\ntime.sleep(60)\n"
@@ -259,7 +261,7 @@ class TestXenioCodeForReal:
 
 
 class TestTheCommandLine:
-    @pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac this opens XENIO")
+    @pytest.mark.skipif(not (ROOT / ".venv" / ".code-only").exists(), reason="all of XENIO is here, so this opens it")
     @pytest.mark.parametrize("word", [[], ["health"], ["chat"]])
     def test_xenio_itself_says_that_it_needs_a_mac(self, word):
         done = subprocess.run(["sh", str(ROOT / "bin" / "xenio"), *word], capture_output=True, text=True, timeout=20)

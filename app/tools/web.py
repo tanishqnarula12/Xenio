@@ -48,7 +48,8 @@ MAX_MB_LIMIT = 2048
 TIMEOUT_SECONDS = 30
 _CHUNK = 64 * 1024
 _USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) XENIO/0.3 (personal assistant)" if sys.platform == "darwin"
-               else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XENIO/0.3 (personal assistant)")
+               else "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XENIO/0.3 (personal assistant)" if os.name == "nt"
+               else "Mozilla/5.0 (X11; Linux x86_64) XENIO/0.3 (personal assistant)")
 
 
 def _default_opener(url: str) -> bool:

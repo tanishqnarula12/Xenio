@@ -310,6 +310,9 @@ RUNTIME = _RUNTIME % {"steps": MAX_STEPS, "calls": MAX_CALLS, "items": MAX_ITEMS
 
 def _syntax_tree(code: str) -> tuple[dict | None, str, int]:
     """clang's JSON syntax tree of the learner's code (wrapped in a namespace so only their code is dumped), from inside the sandbox."""
+    clang = sandbox.clang_cpp()
+    if clang is None:
+        raise StepError("stepping through C++ needs clang on this computer (for example: sudo apt install clang). Run and Submit work without it.")
     head = judge._CPP_PRELUDE + f"namespace {_NS} {{\n" + '#line 1 "solution.cpp"\n'
     source = head + code + "\n}\n"
     with tempfile.TemporaryDirectory(prefix="xenio-ast-") as raw:
@@ -317,7 +320,7 @@ def _syntax_tree(code: str) -> tuple[dict | None, str, int]:
         (Path(work) / "main.cpp").write_text(source, encoding="utf-8")
         (Path(work) / "bits").mkdir()
         (Path(work) / "bits" / "stdc++.h").write_text(sandbox.STDCXX, encoding="utf-8")
-        argv = [sandbox._clang(True), *sandbox._sdk(), "-std=c++17", "-I.", "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json", "-Xclang", f"-ast-dump-filter={_NS}", "main.cpp"]
+        argv = [clang, *sandbox._sdk(), "-std=c++17", "-I.", "-fsyntax-only", "-w", "-Xclang", "-ast-dump=json", "-Xclang", f"-ast-dump-filter={_NS}", "main.cpp"]
         done = sandbox._sandboxed(argv, work, "", sandbox.COMPILE_SECONDS)
     if done["timed_out"]:
         raise StepError("clang took too long to read the code")

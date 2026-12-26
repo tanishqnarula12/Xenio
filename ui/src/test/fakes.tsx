@@ -111,11 +111,15 @@ export class FakeApi implements XenioApi {
   meetingUpcoming = vi.fn(async (_fresh?: boolean) => ({ connected: false, why: "Google Calendar is not set up in this XENIO", events: [] as import("../api/types").UpcomingEvent[] }));
   meetingBriefing = vi.fn(async (_event: string, _fresh?: boolean): Promise<import("../api/types").Briefing> => { throw new Error("no briefing in this test"); });
   catalog: import("../api/types").ModelCatalog = { current: "openrouter:nvidia/nemotron-3.5-super-vl:free", in_use: "openrouter:nvidia/nemotron-3.5-super-vl:free", listed_at: 1,
-    measured: [{ id: "openrouter:nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super (free)", provider: "OpenRouter", seconds: 2.5, free: true, expires: true, note: "" },
-               { id: "custom:nabh:deepseek-v4-pro", label: "DeepSeek V4 Pro", provider: "Nabh", seconds: 5, free: false, expires: false, note: "" }],
-    more: [{ id: "openrouter:acme/new:free", label: "New thing", provider: "OpenRouter", seconds: null, free: true, expires: true, note: "not measured here" }] };
+    measured: [{ id: "openrouter:nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super (free)", provider: "OpenRouter", seconds: 2.5, free: true, expires: true, note: "", effort: "medium", thinks: "graded" },
+               { id: "custom:nabh:deepseek-v4-pro", label: "DeepSeek V4 Pro", provider: "Nabh", seconds: 5, free: false, expires: false, note: "", effort: "high", thinks: "switch" }],
+    more: [{ id: "openrouter:acme/new:free", label: "New thing", provider: "OpenRouter", seconds: null, free: true, expires: true, note: "not measured here", effort: "medium", thinks: "graded" }] };
   models = vi.fn(async () => this.catalog);
   chooseModel = vi.fn(async (model: string) => { this.catalog = { ...this.catalog, current: model, in_use: model }; return this.catalog; });
+  chooseEffort = vi.fn(async (effort: import("../api/types").Effort) => {
+    this.catalog = { ...this.catalog, measured: this.catalog.measured.map((m) => (m.id === this.catalog.in_use ? { ...m, effort } : m)) };
+    return this.catalog;
+  });
   meetingList = vi.fn(async () => ({ meetings: [] as import("../api/types").MeetingSummary[], live: "" }));
   meetingTranscript = vi.fn(async (_meeting?: string) => ({ meeting: null as { id: string; title: string } | null, lines: [] as import("../api/types").MeetingLine[], items: [] as import("../api/types").MeetingItem[] }));
   meetingCapture = vi.fn(async (action: string) => ({ session: "m1", state: action === "start" ? "starting" : action === "pause" ? "paused" : action === "stop" ? "stopped" : "capturing",

@@ -10,11 +10,11 @@ from __future__ import annotations
 import array
 import base64
 import math
-import mimetypes
 import re
 import subprocess
 from pathlib import Path
 
+from app import host
 from app.integrations.nabh import Nabh, NabhError
 from app.safety.policy import redact_secrets
 from app.teacher.store import LearningStore, now_iso
@@ -65,13 +65,15 @@ def read_pages(path: Path, nabh: Nabh | None = None, pdf_reader=None, runner=sub
             return {"kind": "image", "pages": [(0, words)], "unread": 0, "ocr": 1}
         if nabh is None:
             raise MaterialError("no words could be read from that picture")
-        mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+        mime = host.file_type(path.name) or "image/jpeg"
         data, mime = _jpeg_for(path, mime, runner)
         try:
             return {"kind": "image", "pages": [(0, nabh.read_image(data, mime))], "unread": 0, "ocr": 1}
         except NabhError as exc:
             raise MaterialError(f"the image could not be read: {exc}") from None
     if suffix in _OFFICE_SUFFIXES:
+        if not host.MAC:
+            return {"kind": "document", "pages": [(0, _office_text(path))], "unread": 0, "ocr": 0}
         out = runner(["/usr/bin/textutil", "-convert", "txt", "-stdout", str(path)], capture_output=True, text=True, timeout=60)
         if out.returncode != 0:
             raise MaterialError("that document could not be read")
@@ -85,6 +87,35 @@ def read_pages(path: Path, nabh: Nabh | None = None, pdf_reader=None, runner=sub
             text = _notebook_text(text)
         return {"kind": "text", "pages": [(0, text)], "unread": 0, "ocr": 0}
     raise MaterialError(f"XENIO cannot read {suffix} files yet: PDF, Word, RTF, text, code and photos work")
+
+
+def _office_text(path: Path) -> str:
+    """The words of a Word, OpenDocument or RTF file without macOS's textutil. The old binary .doc is a format of its own that nothing here reads."""
+    import html
+    import re
+    import zipfile
+
+    suffix = path.suffix.lower()
+    inside = {".docx": "word/document.xml", ".odt": "content.xml"}.get(suffix)
+    if inside:
+        try:
+            with zipfile.ZipFile(path) as z:
+                if z.getinfo(inside).file_size > 80_000_000:
+                    raise MaterialError("that document is too big to read")
+                text = z.read(inside).decode("utf-8", "replace")
+        except (OSError, KeyError, zipfile.BadZipFile):
+            raise MaterialError("that document could not be read") from None
+        text = re.sub(r"<(?:w:tab|text:tab)\b[^>]*/>", "\t", text)
+        text = re.sub(r"</(?:w:p|text:p|text:h)>|<(?:w:br|text:line-break)\b[^>]*/>", "\n", text)
+        return html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+    if suffix == ".rtf":
+        text = path.read_text(encoding="latin-1")
+        text = re.sub(r"\{\\(?:fonttbl|colortbl|stylesheet|info|\*)(?:[^{}]|\{[^{}]*\})*\}", "", text)
+        text = re.sub(r"\\u(-?\d+)\s?\??", lambda m: chr(int(m[1]) % 65536), text)
+        text = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: bytes.fromhex(m[1]).decode("cp1252", "replace"), text)
+        text = re.sub(r"\\(?:par|line)\b\s?", "\n", text)
+        return re.sub(r"[{}]", "", re.sub(r"\\[a-zA-Z]+-?\d*\s?|\\\*", "", text)).strip()
+    raise MaterialError(f"XENIO cannot read {suffix} files on {host.SYSTEM}: save it as .docx or PDF")
 
 
 def local_image_text(path: Path, reader=None) -> str:
@@ -102,6 +133,13 @@ def local_image_text(path: Path, reader=None) -> str:
 def _jpeg_for(path: Path, mime: str, runner) -> tuple[bytes, str]:
     if mime in ("image/jpeg", "image/png", "image/webp") and path.stat().st_size < 8_000_000:
         return path.read_bytes(), mime
+    if not host.MAC:
+        from app import pictures
+
+        made = pictures.fit(path, 2200, "jpeg")
+        if made is None:
+            raise MaterialError("that image could not be read" + (": save it as JPEG or PNG" if path.suffix.lower() == ".heic" else ""))
+        return made, "image/jpeg"
     import tempfile
 
     with tempfile.TemporaryDirectory() as folder:  # HEIC, TIFF and very large photos: macOS's own converter

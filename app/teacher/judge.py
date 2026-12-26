@@ -20,6 +20,7 @@ import keyword
 import math
 import re
 
+from app import host
 from app.teacher import sandbox
 
 LANGUAGES = {"python": "Python", "cpp": "C++", "javascript": "JavaScript"}
@@ -594,7 +595,8 @@ def _build(sig: dict, language: str, code: str) -> tuple[str, dict, tuple]:
     program = _CPP_PRELUDE + '#line 1 "solution.cpp"\n' + code + '\n#line 1 "xenio_judge.cpp"\n' + main
     # as LeetCode: -O2 with AddressSanitizer and UndefinedBehaviorSanitizer, so a null pointer or an index out of range is a Runtime Error
     # with the line, not a wrong answer by luck (without them, -O2 optimises such code into garbage that "works")
-    return program, {}, ("-O2", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer", "-Wl,-stack_size,0x3F00000")
+    return program, {}, ("-O2", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer",
+                         *(("-Wl,-stack_size,0x3F00000",) if host.MAC else ()))  # on Linux the stack is a limit of the process (app/teacher/sandbox.py)
 
 
 _SIGNALS = {-11: "Segmentation fault: the code read or wrote memory it should not (an index out of range, or a null pointer)",

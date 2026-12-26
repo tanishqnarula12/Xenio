@@ -8,6 +8,7 @@ and pages that refuse pastes or copies. No real keys are sent."""
 
 import json
 import re
+import sys
 
 import pytest
 
@@ -39,6 +40,8 @@ int main() {
 
 VK = {v: k for k, v in _VK.items() if k in ("shift", "cmd", "enter", "esc", "right", "left", "down", "up", "pagedown",
                                             "a", "c", "v", "forwarddelete", "backspace")}
+if sys.platform != "darwin":  # an editor on Windows and Linux: Ctrl does what Cmd does on a Mac, and Home and End move the caret
+    VK.update({_VK["ctrl"]: "cmd", _VK["home"]: "home", _VK["end"]: "end"})
 PAIRS = {"(": ")", "[": "]", "{": "}", '"': '"', "'": "'"}
 WORDS = ["include", "integer", "just", "justify", "vector", "size", "string", "return", "cout", "main", "namespace",
          "possible"]
@@ -151,6 +154,8 @@ class EditorBackend(FakeBackend):
         mods = self.down - {name}
         if name in ("cmd", "shift"):
             return
+        if name in ("home", "end"):  # with Ctrl to the first or last line, with Shift alone to the line's start: as Cmd and an arrow on a Mac
+            name, mods = ({"home": "up", "end": "down"}[name] if "cmd" in mods else "left"), mods | {"cmd"}
         if name == "a" and "cmd" in mods:
             self.anchor, self.cur = 0, len(self.buf)
         elif name == "c" and "cmd" in mods:

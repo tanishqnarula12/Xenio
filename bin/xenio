@@ -11,16 +11,17 @@ while [ -L "$SELF" ]; do
   esac
 done
 HERE="$(cd "$(dirname "$SELF")/.." && pwd)"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exec cmd.exe //c "$(cygpath -w "$HERE/bin/xenio.cmd")" "$@" ;; esac  # Git's bash on Windows
 PY="$HERE/.venv/bin/python"
 if [ "$1" = "update" ]; then
   shift
   exec sh "$HERE/install.sh" --upgrade "$@"
 fi
-if [ "$(uname -s)" != Darwin ]; then  # XENIO itself drives a Mac; its coding agent does not need one
+if [ "$(uname -s)" != Darwin ] && [ -f "$HERE/.venv/.code-only" ]; then  # only the coding agent was installed here
   case "${1:-}" in
     code|help|-h|--help) ;;
     setup) shift; set -- code --setup "$@" ;;
-    *) echo "xenio: only XENIO Code runs on this system. In a project folder: xenio code      Its key: xenio setup      Newest version: xenio update" >&2; exit 1 ;;
+    *) echo "xenio: only XENIO Code is installed here. In a project folder: xenio code      Its key: xenio setup      All of XENIO: run its install line without --code-only" >&2; exit 1 ;;
   esac
 fi
 if [ ! -x "$PY" ]; then
@@ -34,6 +35,9 @@ case "${1:-open}" in
   code) shift; exec "$PY" -P -m app.code --cwd "$PWD" "$@" ;;
   open)
     if [ -d "$HERE/native/build/XENIO Orb.app" ]; then exec /usr/bin/open "$HERE/native/build/XENIO Orb.app"; fi
+    if [ "$(uname -s)" != Darwin ] && [ -t 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then  # it goes on when this terminal is closed
+      exec "$PY" -P -c 'from app.firstrun import open_xenio; open_xenio(); print("XENIO is opening in a window of its own.")'
+    fi
     cd "$HERE" && exec "$PY" -P -m app.main --ui ;;
   setup|health|voice) WORD="$1"; shift; exec "$PY" -P -m app.main "--$WORD" "$@" ;;
   chat) shift; exec "$PY" -P -m app.main "$@" ;;

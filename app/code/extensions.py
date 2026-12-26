@@ -166,7 +166,7 @@ def _listing(base: Path) -> str:
         if p not in picked:
             top = "/".join(p.parts[:min(3, len(p.parts) - 1)]) or "."
             rest[top] = rest.get(top, 0) + 1
-    text = "\n\nFiles in this skill (read one with Skill, file=…): " + ", ".join(str(p) for p in sorted(shown, key=lambda p: (len(p.parts), str(p))))
+    text = "\n\nFiles in this skill (read one with Skill, file=…): " + ", ".join(p.as_posix() for p in sorted(shown, key=lambda p: (len(p.parts), str(p))))
     if rest:
         text += "\nAlso (not listed): " + ", ".join(f"{k}/ ({n} files)" for k, n in sorted(rest.items()))
     return text

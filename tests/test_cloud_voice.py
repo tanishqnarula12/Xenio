@@ -22,6 +22,7 @@ from app.mail import aloud
 from app.voice import kokoro
 from tests.test_phone_app import phone  # noqa: F401 - fixture
 from tests.test_talk import me  # noqa: F401 - fixture
+from tests.where import private
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -74,7 +75,7 @@ def test_only_the_last_sounds_are_kept(speaks, monkeypatch):
     monkeypatch.setattr(voice, "KEEP", 3)
     for i in range(6):
         speaks.voice.get(f"Number {i}.")
-    assert len(list(speaks.voice.folder.iterdir())) == 3 and speaks.voice.folder.stat().st_mode & 0o77 == 0
+    assert len(list(speaks.voice.folder.iterdir())) == 3 and private(speaks.voice.folder, 0o700)
 
 
 def test_the_model_leaves_the_memory_when_nothing_is_said(tmp_path):

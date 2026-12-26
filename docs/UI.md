@@ -107,6 +107,25 @@ XENIO is doing while it does it. Both are the same conversation, so you can move
 **Your chats** are listed on the Chat page, newest first, as in Claude or ChatGPT (`app/ui/history.py`, `chats.db` in XENIO's data folder, readable by you alone, words kept after redaction). Open one and carry on: nothing goes to a model until you write, and then it gets a fresh session
 with a record of how that chat went, marked so that nothing in it can count as a request or a yes today. Search looks through the words as well as the names. Delete one or all; the chats that came over from Hermes the first time stay in Hermes' own record. No chat is created until you write in it.
 
+## Model and effort
+
+The button in the message box names the model and its effort; it opens a panel with both (`ui/src/components/ModelPicker.tsx`, `ui/src/effort/`). The choice is kept for each model in
+`model_choice.json` and does two things (`app/hermes/effort.py`):
+
+- **The thinking.** Hermes' `agent.reasoning_overrides` in its config.yaml gets the level for that model (`hermes config set`, after a backup, beside what you set there yourself). It is
+  written a moment after the slider rests, and used from the next message on.
+- **The way of working.** Low, Extra and Ultra add one line to each message: answer straight away, or take the time to check.
+
+| Model | What the slider does to its thinking |
+| --- | --- |
+| Free models on OpenRouter that take an effort | Low, medium, high, xhigh, max; Hermes brings a level down to what the model offers |
+| GPT-OSS | Low, medium, high (Extra and Ultra think as long as High) |
+| DeepSeek | Low answers without thinking first; above that it decides itself how long |
+| GLM, Kimi, MiniMax | They decide themselves; only the way of working changes |
+| Llama 3 | Never thinks first; only the way of working changes |
+
+`GET /api/v1/models` lists the models with `effort` and `thinks`; `POST /api/v1/models/effort` with `{"effort": "ultra"}` sets it for the model in use.
+
 ## The orb
 
 Sixteen states. The backend decides what XENIO is doing (`app/ui/assistant.py`), including what its talk engine is

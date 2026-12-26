@@ -4,6 +4,7 @@ may, and it degrades to the browser path with a reason when it cannot run. Fakes
 speaker and the speech services; the controller, the server and the assistant state are real."""
 
 import asyncio
+import sys
 import time
 from types import SimpleNamespace
 
@@ -337,8 +338,15 @@ def test_quiet_requests_are_answered_on_screen_only(stack):  # noqa: F811
     assert stack.ctl.ui_settings()["orb_summon_mode"] == "choose" and stack.ctl.ui_settings()["speak_replies"] is True
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="there Reflex works")
+def test_reflex_says_plainly_that_it_needs_a_mac(stack):  # noqa: F811
+    status, body, _ = call(stack.server, "POST", "/api/v1/voice/hands", {"on": True})
+    assert status == 409 and "Mac" in str(body)
+
+
 # ---- hands mode (the chat's hands button, Skydive-style) ---------------------------------------------------------
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Reflex works on a Mac only")
 def test_hands_button_listens_shows_the_words_and_stays_quiet(stack):  # noqa: F811
     engine = engine_for(stack)
     status, body, _ = call(stack.server, "POST", "/api/v1/voice/hands", {"on": True})

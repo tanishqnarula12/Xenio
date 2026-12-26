@@ -21,12 +21,13 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+
+from app import host, lines as ends
 
 READ_LINES = 2000
 LINE_CHARS = 2000
@@ -139,7 +140,7 @@ async def _commit(ctx: ToolContext, path: Path, text: str) -> None:
 
 def _rel(ctx: ToolContext, path: Path) -> str:
     try:
-        return str(path.relative_to(ctx.root)) or "."
+        return path.relative_to(ctx.root).as_posix() or "."
     except ValueError:
         return str(path)
 
@@ -197,6 +198,9 @@ def find_browser() -> Path | None:
     """A Chromium to take screenshots with: Playwright's headless shell if it is there, else Chrome, Chromium, Edge or Brave."""
     import glob
 
+    if host.WINDOWS:
+        found = host.app_browser()  # Edge comes with Windows
+        return Path(found) if found else None
     if sys.platform.startswith("linux"):
         cache = Path.home() / ".cache" / "ms-playwright"
         found = sorted(glob.glob(str(cache / "chromium_headless_shell-*" / "*" / "*headless*shell")), reverse=True)
@@ -215,7 +219,7 @@ async def screenshot(args: dict, ctx: ToolContext) -> str:
     the sandbox (network on for its fonts and images), saved as a PNG, read by XENIO's vision model, and shown in the
     editor. Only the project's own files and localhost: other sites are WebFetch's."""
     from app.code import images
-    from app.foundry import sandbox
+    from app.foundry import bare, sandbox
 
     target = str(args.get("target") or "").strip()
     width = max(320, min(int(args.get("width") or 1280), 2560))
@@ -237,10 +241,11 @@ async def screenshot(args: dict, ctx: ToolContext) -> str:
     n = len(list(folder.glob("*.png"))) + 1
     out = folder / f"{n:03d}-{os.urandom(2).hex()}-{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')[:40] or 'page'}-{width}x{height}.png"
     profile = Path(tempfile.mkdtemp(prefix="xenio-shot-"))
-    argv = [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+    own = [] if host.WINDOWS else ["--no-sandbox"]  # on Windows the browser's own wall is the only one, so it stays
+    argv = [str(browser), "--headless", *own, "--disable-gpu", "--hide-scrollbars", "--no-first-run",
             f"--window-size={width},{height}", f"--screenshot={out}", "--virtual-time-budget=4000",
             f"--user-data-dir={profile / 'profile'}", url]
-    runner = ctx.runner or sandbox.run
+    runner = ctx.runner or (bare.run if host.WINDOWS else sandbox.run)
     readable = [ctx.root, browser.parents[2] if ".app/" in str(browser) else browser.parent]
     try:
         result = await asyncio.to_thread(runner, argv, ctx.root, [folder, profile], network=True, timeout=90,
@@ -292,7 +297,7 @@ async def glob(args: dict, ctx: ToolContext) -> str:
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for name in filenames:
             full = Path(dirpath) / name
-            rel = str(full.relative_to(base))
+            rel = full.relative_to(base).as_posix()
             if _glob_match(rel, name, pattern):
                 found.append(full)
         if len(found) > 5000:
@@ -365,6 +370,8 @@ def _replace(text: str, old: str, new: str, replace_all: bool, rel: str) -> tupl
         raise ToolError("old_string and new_string are the same")
     if not old:
         raise ToolError("old_string is empty: use Write for a new file")
+    if ends.windows(text):
+        old, new = ends.like(old, True), ends.like(new, True)
     count = text.count(old)
     if count == 0:
         raise ToolError(f"old_string is not in {rel}: copy it exactly from the file, with its spacing")
@@ -421,6 +428,8 @@ async def write(args: dict, ctx: ToolContext) -> str:
     if existed:
         _need_fresh_read(ctx, path, rel)
     content = str(args["content"])
+    if existed and host.WINDOWS and ends.windows(path.read_bytes().decode("utf-8", "replace")):
+        content = ends.like(content, True)
     await _commit(ctx, path, content)
     ctx.seen[str(path)] = _stamp(path)
     done = f"{'replaced' if existed else 'created'} {rel} ({content.count(chr(10)) + (1 if content else 0)} lines)"
@@ -430,6 +439,19 @@ async def write(args: dict, ctx: ToolContext) -> str:
 
 
 # ---- run -------------------------------------------------------------------------------------------------------------
+
+
+def _shell(command: str) -> list[str]:
+    return host.shell(command) if host.WINDOWS else ["/bin/bash", "-c", command]
+
+
+def _open_run(what: str = "run"):
+    """Windows has no wall for a command (app/foundry/bare.py): every one that is more than reading asked you first."""
+    if not host.WINDOWS:
+        return None
+    from app.foundry import bare
+
+    return getattr(bare, what)
 
 
 PROGRAMS = ("node", "npm", "python3", "uv", "git")
@@ -515,7 +537,7 @@ _SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
 def _host_run(argv: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
     import subprocess
 
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", **host.git_env()}
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS"):
         env.pop(k, None)
     try:
@@ -697,7 +719,7 @@ async def bash(args: dict, ctx: ToolContext) -> str:
     if args.get("run_in_background"):
         return _background(command, ctx)
     timeout = max(1.0, min(float(args.get("timeout") or 120), 600.0))
-    runner = ctx.runner or sandbox.run
+    runner = ctx.runner or _open_run() or sandbox.run
     started: list = []
 
     def on_start(proc):
@@ -707,14 +729,14 @@ async def bash(args: dict, ctx: ToolContext) -> str:
     env = _command_env(ctx.root)
 
     def go():
-        return runner(["/bin/bash", "-c", command], ctx.root, _writable(ctx, env), network=bool(args.get("network")), timeout=timeout,
+        return runner(_shell(command), ctx.root, _writable(ctx, env), network=bool(args.get("network")), timeout=timeout,
                       readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, on_start=on_start)
     try:
         result = await asyncio.to_thread(go)
     except asyncio.CancelledError:
         for proc in started:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                host.end_tree(proc.pid)
             except OSError:
                 pass
         raise
@@ -741,7 +763,7 @@ _NO_LOGIN = re.compile(r"could not read Username|Authentication failed|Permissio
 def sandbox_note(out: str, network: bool, code) -> str:
     """Why a command failed when the reason is the sandbox, said plainly, so the model never blames the user's Wi-Fi
     (seen 2026-12-06: a push failed offline and XENIO told the user to check their internet)."""
-    if code == 0 or not out:
+    if code == 0 or not out or host.WINDOWS:
         return ""
     if not network and _OFFLINE.search(out):
         return ("\n[XENIO: this command ran with the network off, which is the sandbox's default; the user's internet is fine. "
@@ -764,10 +786,10 @@ def _background(command: str, ctx: ToolContext) -> str:
     jid = f"bg{n}"
     log = Path(tempfile.gettempdir()) / f"xenio-code-{os.getpid()}-{jid}.log"
     log.write_bytes(b"")
-    spawn = ctx.spawner or sandbox.spawn
+    spawn = ctx.spawner or _open_run("spawn") or sandbox.spawn
     env = _command_env(ctx.root)
     try:
-        proc = spawn(["/bin/bash", "-c", command], ctx.root, _writable(ctx, env), readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, log=log)
+        proc = spawn(_shell(command), ctx.root, _writable(ctx, env), readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, log=log)
     except sandbox.SandboxUnavailable as exc:
         raise ToolError(str(exc)) from None
     ctx.background[jid] = {"proc": proc, "log": log, "pos": 0, "command": command}
@@ -799,7 +821,7 @@ async def kill_shell(args: dict, ctx: ToolContext) -> str:
     if job is None:
         raise ToolError(f"no background command {jid!r}")
     try:
-        os.killpg(job["proc"].pid, signal.SIGTERM)
+        host.end_tree(job["proc"].pid, gently=True)
     except OSError:
         pass
     return f"stopped {jid} ({job['command'][:80]})"

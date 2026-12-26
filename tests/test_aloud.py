@@ -86,7 +86,11 @@ def test_the_mac_words_it_too_and_leaves_the_voice_to_the_phone(stack, monkeypat
 
     async def once():
         task = asyncio.ensure_future(ctl.keep_briefing(0.05))
-        await asyncio.sleep(1.2)
+        for _ in range(400):  # up to 20 s: the first brief of a day opens everything
+            await asyncio.sleep(0.05)
+            if told and ctl.daily_brief._state().get("delivered"):
+                break
+        await asyncio.sleep(0.3)
         task.cancel()
 
     try:

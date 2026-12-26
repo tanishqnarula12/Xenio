@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import time
@@ -15,6 +14,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from app import host
 from app.foundry import sandbox
 
 START_SECONDS = 25.0
@@ -22,6 +22,9 @@ RUN_FILE = ".xenio-run"
 _SKIP = shutil.ignore_patterns(".git", "node_modules", ".venv", ".deps", "__pycache__", ".pytest_cache")
 _STATIC_DIRS = ("", "web", "public", "dist", "build", "site", "static", "frontend", "client")
 _ENTRY_FILES = ("run.py", "app.py", "main.py", "server.py", "wsgi.py", "asgi.py")
+
+
+_PYTHON3 = "/usr/bin/python3" if host.MAC else shutil.which("python3") or "python3"
 
 
 @dataclass
@@ -56,7 +59,7 @@ def _python_entry(root: Path, python: str) -> Command | None:
             return Command(f'"{python}" -m flask --app {module} run --host 127.0.0.1 --port $PORT --no-reload', "flask")
     for path, _module in candidates:
         if path.is_file() and path.name != "__init__.py" and re.search(r"__main__|http\.server|listen\(|serve\(", _read(path)):
-            return Command(f'"{python}" {path.relative_to(root)}', "python")
+            return Command(f'"{python}" {path.relative_to(root).as_posix()}', "python")
     return None
 
 
@@ -78,7 +81,7 @@ def detect(root: Path, python: str) -> Command | None:
             scripts = json.loads(_read(manifest)).get("scripts") or {}
         except ValueError:
             continue
-        where = "" if folder == root else f'cd "{folder.relative_to(root)}" && '
+        where = "" if folder == root else f'cd "{folder.relative_to(root).as_posix()}" && '
         script = "dev" if "dev" in scripts else "start" if "start" in scripts else ""
         if script:
             body = str(scripts[script])
@@ -89,7 +92,7 @@ def detect(root: Path, python: str) -> Command | None:
         return found
     for name in _STATIC_DIRS:
         if (root / name / "index.html").is_file():
-            return Command(f'/usr/bin/python3 -m http.server $PORT --bind 127.0.0.1 --directory "{name or "."}"', "static")
+            return Command(f'{_PYTHON3} -m http.server $PORT --bind 127.0.0.1 --directory "{name or "."}"', "static")
     return None
 
 
@@ -131,7 +134,7 @@ class Previews:
         if one is None:
             return False
         try:
-            os.killpg(one["process"].pid, signal.SIGKILL)
+            host.end_tree(one["process"].pid)
         except OSError:
             pass
         return True
@@ -162,7 +165,7 @@ class Previews:
         port = _free_port()
         bins = [str(Path(python).parent)] if os.path.isabs(python) else []
         env = {"PORT": str(port), "HOST": "127.0.0.1", "FLASK_RUN_PORT": str(port), "HOME": str(home), "TMPDIR": str(home), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1", "npm_config_cache": str(home), "BROWSER": "none",
-               "PATH": ":".join([f"{copy}/node_modules/.bin", *bins, sandbox._SYSTEM_PATH])}
+               "PATH": os.pathsep.join([f"{copy}/node_modules/.bin", *bins, sandbox._SYSTEM_PATH])}
         allowed = [Path(p) for p in [*(readable or []), source] if Path(p).exists()] + sandbox.tool_roots("node", "npm", "python3", python)  # a venv only points at its Python, which may live in the home folder
         if os.path.isabs(python):
             allowed.append(Path(python).parent.parent)
@@ -182,7 +185,7 @@ class Previews:
         tail = _read(log)[-1500:].strip()
         if process.poll() is not None or status is None or status >= 500:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                host.end_tree(process.pid)
             except OSError:
                 pass
             why = "it stopped as soon as it started" if process.poll() is not None and status is None else f"it answered with an error ({status})" if status else f"it did not answer within {int(START_SECONDS)} s"
@@ -194,7 +197,7 @@ class Previews:
             self.running[key] = {"process": process, "url": url, "command": command.how, "kind": command.kind, "since": time.time(), "status": status}
         else:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                host.end_tree(process.pid)
             except OSError:
                 pass
         return {"ok": True, "state": "running" if keep else "checked", "url": url, "command": command.how, "kind": command.kind, "status": status}

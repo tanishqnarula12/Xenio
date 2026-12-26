@@ -19,6 +19,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -144,10 +145,12 @@ class Music:
 
     @property
     def spotify_ready(self) -> bool:
-        return bool(self._spotify_id and self._spotify_secret) and sys.platform == "darwin" and self.spotify_installed
+        return bool(self._spotify_id and self._spotify_secret) and (sys.platform == "darwin" or sys.platform.startswith("linux")) and self.spotify_installed
 
     @property
     def spotify_installed(self) -> bool:
+        if self._spotify_installed is None and sys.platform.startswith("linux"):
+            self._spotify_installed = shutil.which("spotify") is not None and shutil.which("playerctl") is not None
         if self._spotify_installed is None:
             self._spotify_installed = any(os.path.isdir(p) for p in ("/Applications/Spotify.app",
                                                                      os.path.expanduser("~/Applications/Spotify.app")))
@@ -226,6 +229,8 @@ class Music:
         """Start ``track`` in the Spotify app and read back what is playing (opens Spotify when it is closed)."""
         if not re.fullmatch(r"spotify:track:[A-Za-z0-9]{8,40}", str(track.url or "")):  # it goes into a script: only a real track address may
             raise MediaError("that is not a Spotify track address")
+        if sys.platform.startswith("linux"):
+            return self._linux_spotify(track)
         # just opened, Spotify has no current track for a moment, and asking for its name is an error: asked again, up to 5 s
         out = _osascript(f'tell application "Spotify"\nplay track "{track.url}"\nrepeat 24 times\ndelay 0.2\ntry\n'
                          f'if (id of current track) is "{track.url}" and player state is playing then exit repeat\n'
@@ -240,6 +245,8 @@ class Music:
 
     def _players(self) -> dict[str, tuple[str, str]]:
         """Spotify and Music when running: app -> (player state, "track by artist"). Nothing is started to ask."""
+        if sys.platform.startswith("linux"):
+            return {p["app"]: (p["state"], f"{p['title']} by {p['artist']}" if p["artist"] else p["title"]) for p in self._linux_players()}
         found = {}
         for app in ("Spotify", "Music"):
             if _running(app, self._run):
@@ -253,6 +260,10 @@ class Music:
     def playing_now(self) -> tuple[bool, dict | None]:
         """(is a player open, the song that is really playing or None), in one quick question to Spotify and Music. It never
         opens either. MediaError when macOS does not let XENIO ask."""
+        if sys.platform.startswith("linux"):
+            players = self._linux_players()
+            now = next((p for p in players if p["state"] == "playing"), None)
+            return bool(players), {k: now[k] for k in ("app", "title", "artist")} if now else None
         ask = "".join(f'''if application "{app}" is running then
 set found to found & "o"
 tell application "{app}"
@@ -271,6 +282,8 @@ end if
         """play | pause | next | previous, for the player that is really playing. Spotify or Music only count when they
         play (a paused Spotify is not what "pause" means while a browser tab plays); with nothing identifiable the
         system media keys go to whatever played last, which XENIO cannot read back (unverified)."""
+        if sys.platform.startswith("linux") and (done := self._linux_control(action)) is not None:
+            return done
         if sys.platform != "darwin":
             return self._keys({"play": "playpause", "pause": "playpause", "next": "medianext",
                                "previous": "mediaprev"}[action])
@@ -306,12 +319,65 @@ end if
 
     def now_playing(self) -> dict:
         """What Spotify and Music are playing (read from the apps). A browser tab's audio cannot be identified."""
+        if sys.platform.startswith("linux"):
+            players = [{"player": p["app"], "state": p["state"], "track": f"{p['title']} by {p['artist']}" if p["artist"] else p["title"] or None} for p in self._linux_players()]
+            return {"players": players, "playing": [p for p in players if p["state"] == "playing"], "note": "" if shutil.which("playerctl") else "playerctl is not installed, so XENIO cannot read what plays"}
         if sys.platform != "darwin":
-            raise MediaError("reading what is playing is supported on macOS only")
+            raise MediaError("Windows does not tell XENIO what is playing; it can only press the media keys")
         players = [{"player": app, "state": state, "track": track or None} for app, (state, track) in self._players().items()]
         return {"players": players, "playing": [p for p in players if p["state"] == "playing"],
                 "note": "Only Spotify and Apple Music can be read. Audio from a browser tab (YouTube) is not visible "
                         "to XENIO, so never say what a browser is playing."}
+
+    # ---- Linux: every player there answers the same questions (MPRIS), browsers too ----
+
+    def _playerctl(self, *args: str) -> str:
+        if shutil.which("playerctl") is None:
+            return ""
+        try:
+            return (self._run(["playerctl", *args], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout or "").strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    def _linux_players(self) -> list[dict]:
+        out = []
+        for line in self._playerctl("--all-players", "metadata", "--format", "{{playerName}}\x1f{{lc(status)}}\x1f{{title}}\x1f{{artist}}").splitlines():
+            parts = (line.split("\x1f") + ["", "", "", ""])[:4]
+            if parts[0]:
+                out.append({"app": parts[0].capitalize(), "name": parts[0], "state": parts[1], "title": parts[2][:120], "artist": parts[3][:80]})
+        return out
+
+    def _linux_control(self, action: str) -> dict | None:
+        """None: no player that can be asked, so the media key is pressed instead."""
+        players = self._linux_players()
+        playing = [p for p in players if p["state"] == "playing"]
+        target = playing[0] if playing else None
+        if target is None and action != "pause":
+            loaded = [p for p in players if p["state"] == "paused"]
+            if len(loaded) > 1:
+                raise MediaChoice(f"Both {' and '.join(p['app'] for p in loaded[:2])} are paused: which one should I {action}?")
+            target = loaded[0] if loaded else None
+        if target is None:
+            return None
+        self._playerctl(f"--player={target['name']}", action)
+        time.sleep(0.4)
+        now = next((p for p in self._linux_players() if p["name"] == target["name"]), None) or {**target, "state": "stopped"}
+        ok = now["state"] == "paused" if action == "pause" else now["title"] != target["title"] if action in ("next", "previous") else now["state"] == "playing"
+        return {"player": target["app"], "verified": ok, "state": now["state"], "now_playing": f"{now['title']} by {now['artist']}" if now["artist"] else now["title"]}
+
+    def _linux_spotify(self, track: Track) -> dict:
+        if not any(p["name"] == "spotify" for p in self._linux_players()):
+            subprocess.Popen(["spotify"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        now: dict = {}
+        for turn in range(24):  # just opened, it takes some seconds before it listens
+            if turn % 8 == 0:
+                self._playerctl("--player=spotify", "open", track.url)
+            time.sleep(0.4)
+            now = next((p for p in self._linux_players() if p["name"] == "spotify"), {})
+            if now.get("state") == "playing" and now.get("title", "").strip().lower() == track.title.lower():
+                break
+        title, artist = now.get("title", ""), now.get("artist", "")
+        return {"player": "Spotify", "verified": now.get("state") == "playing" and title.strip().lower() == track.title.lower(), "state": now.get("state", "stopped"), "now_playing": f"{title} by {artist}" if artist else title}
 
     def _keys(self, key: str) -> dict:
         from app.desktop.input import DesktopController
@@ -324,9 +390,14 @@ end if
     def volume(self, change: str) -> dict:
         """up | down | mute | unmute | "0".."100". Returns the volume read back afterwards."""
         if sys.platform != "darwin":
-            if change.isdigit():
-                raise MediaError("setting an exact volume is supported on macOS only")
-            return self._keys({"up": "volumeup", "down": "volumedown", "mute": "volumemute", "unmute": "volumemute"}[change])
+            from app.desktop import volume
+
+            try:
+                return volume.change(change, VOLUME_STEP)
+            except volume.VolumeError as exc:
+                if change in ("up", "down"):
+                    return self._keys({"up": "volumeup", "down": "volumedown"}[change])
+                raise MediaError(str(exc)) from None
         read = 'return (output volume of (get volume settings) as string) & "|" & (output muted of (get volume settings) as string)'
         if change.isdigit():
             script = f"set volume output volume {max(0, min(int(change), 100))} without output muted\n{read}"

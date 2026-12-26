@@ -21,7 +21,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +28,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from app import host
 from app.foundry import limits as bounds
 from app.foundry import sandbox as wall
 from app.foundry import sandbox_linux as linux
@@ -144,7 +144,7 @@ def focused(commands: list[TestCommand], changed: list[str], worktree: Path) -> 
             if p.name.startswith("test_") or p.name.endswith("_test.py"):
                 targets.append(path)
             else:
-                targets += [str(t.relative_to(worktree)) for t in worktree.glob(f"**/test_{p.stem}.py")
+                targets += [t.relative_to(worktree).as_posix() for t in worktree.glob(f"**/test_{p.stem}.py")
                             if ".git" not in t.parts and "node_modules" not in t.parts]
         targets = sorted({t for t in targets if (worktree / t).exists()})
         if targets:
@@ -183,7 +183,8 @@ def _linux_command(argv: list[str], worktree: Path, program: str) -> list[str]:
     home = Path.home()
     caches = [p for d in (".cache/pip", ".cache/uv", ".cache/go-build", ".cache/yarn", ".cache/node", ".npm", ".cargo/registry", "go/pkg") if (p := home / d).is_dir()]
     exe = Path(os.path.abspath(shutil.which(program) or program))
-    tools = [folder for found in (exe, exe.resolve()) for folder in ([found.parents[1]] if found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
+    tools = [folder for found in (exe, exe.resolve()) for folder in ([found.parents[1]] if len(found.parents) > 2 and not found.is_relative_to(home.resolve()) and not found.is_relative_to("/usr")
+                                                               or found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
     readable = [*tools, *(p for d in _TOOL_HOMES if not d.startswith((".cache", "Library")) and (p := home / d).is_dir())]
     return linux.command(argv, worktree, [worktree, *caches], readable=readable)
 
@@ -211,7 +212,7 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     started = time.monotonic()
     try:
         proc = subprocess.Popen(argv, cwd=str(worktree), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
+                                stdin=subprocess.DEVNULL, text=True, errors="replace", **host.apart())
     except FileNotFoundError:
         return TestRun(label, "blocked", detail=f"{cmd.argv[0]} is not installed", sandboxed=sandboxed)
     try:
@@ -219,7 +220,7 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
         output, _ = proc.communicate(timeout=timeout)
         code = proc.returncode
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)  # the whole tree: a test runner's workers too
+        host.end_tree(proc.pid)  # the whole tree: a test runner's workers too
         if watch:
             watch.end()
         output, _ = proc.communicate()

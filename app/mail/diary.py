@@ -8,6 +8,7 @@ import secrets
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
+from app import host
 from app.integrations.base import IntegrationError, clip
 from app.mail import freetime, reader, rules, say
 from app.mail.meter import OverBudget
@@ -59,7 +60,7 @@ class Diary:
             return "your calendar could not be read"
         try:
             if they_set and not any(times.fits(t) for t in they_set):  # it is set, and you have something else then: which of the two is yours to say. (To "are you free then?" XENIO offers other times itself)
-                return f"you are not free at the time that they set ({they_set[0]:%A at %-I:%M %p})"
+                return f"you are not free at the time that they set ({host.when(they_set[0], '%A at %-I:%M %p')})"
             if None in named:
                 return "it names an hour, but not clearly the day"
             if not named:

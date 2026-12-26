@@ -1,5 +1,6 @@
 """The mail page's routes on the Mac and the phone, the model's writing tool, the server's set-up, and the private line."""
 
+import os
 import io
 import json
 import re
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import host
 from app.cloud import setup as setting
 from app.cloud.setup import Setup, SetupError, bundle
 from app.integrations.base import IntegrationError
@@ -147,7 +149,7 @@ def test_the_bundle_runs_by_itself_and_holds_nothing_of_yours(page, tmp_path):
         tar.extractall(tmp_path / "out", filter="data")
     assert "page/cloud.html" in names and not [n for n in names if n.endswith((".map", ".env", ".db")) or "token" in n]
     done = subprocess.run([sys.executable, "-c", "import app.cloud.service, app.cloud.watch, app.reminders, sys; print(app.__file__, 'numpy' in sys.modules)"], cwd=tmp_path / "out",
-                          capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+                          capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **{k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}})
     assert done.returncode == 0, done.stderr
     assert str(tmp_path) in done.stdout and "False" in done.stdout
 
@@ -313,8 +315,9 @@ def test_only_the_line_azure_printed(tmp_path, page, line):
 
 
 def test_the_server_scripts_are_valid_bash():
+    bash = host.git_bash() if host.WINDOWS else "bash"  # the first "bash" on a PC may be the one of a Linux that is not installed
     for name in ("make.sh", "install.sh"):
-        assert subprocess.run(["bash", "-n", str(setting.HERE / name)], capture_output=True).returncode == 0
+        assert subprocess.run([bash, "-n", str(setting.HERE / name)], capture_output=True).returncode == 0
 
 
 def test_the_private_line_is_closed_when_tailscale_is_not_running(phone):  # noqa: F811

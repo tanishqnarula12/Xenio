@@ -11,6 +11,7 @@ from app.code.models import Reply
 from app.code.permissions import Permissions, Rules
 from app.code.tools import BY_NAME, ToolContext, ToolError
 from tests.test_code_engine import FakeModel, agent, call, fresh_scripts, project, results, run  # noqa: F401
+from tests.where import WINDOWS
 
 
 def edit_turns(tmp_path, root):
@@ -72,7 +73,7 @@ class FakeProc:
 def test_background_commands_run_report_and_stop(tmp_path, monkeypatch):
     root = project(tmp_path)
     killed = []
-    monkeypatch.setattr("os.killpg", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr("app.host.end_tree" if WINDOWS else "os.killpg", lambda pid, *_, **__: killed.append(pid))
 
     def spawner(argv, cwd, writable, **kw):
         kw["log"].write_text("ready on http://localhost:5173\n")

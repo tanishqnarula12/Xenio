@@ -40,6 +40,17 @@ const ROLES: [string, string][] = [["planner", "Planner"], ["frontend", "Fronten
   ["database", "Database engineer"], ["tester", "Tester"], ["security", "Security reviewer"], ["reviewer", "Code reviewer"],
   ["docs", "Documentation writer"]];
 
+const DEMO_MODELS: import("./types").ModelCatalog = {
+  current: "openrouter:nvidia/nemotron-3.5-super-vl:free", in_use: "openrouter:nvidia/nemotron-3.5-super-vl:free", listed_at: null,
+  measured: [
+    { id: "openrouter:nvidia/nemotron-3.5-super-vl:free", label: "Nemotron 3.5 Super (free)", provider: "OpenRouter", seconds: 2.5, free: true, expires: true, note: "", effort: "medium", thinks: "graded" },
+    { id: "custom:nabh:deepseek-v4-1-flash", label: "DeepSeek V4.1 Flash", provider: "Nabh", seconds: 4.7, free: false, expires: false, note: "", effort: "medium", thinks: "switch" },
+    { id: "custom:nabh:glm-5-2", label: "GLM 5.2", provider: "Nabh", seconds: 5.5, free: false, expires: false, note: "", effort: "medium", thinks: "own" },
+    { id: "custom:nabh:gpt-oss-20b", label: "GPT-OSS 20B", provider: "Nabh", seconds: 5.6, free: false, expires: false, note: "", effort: "medium", thinks: "graded" },
+  ],
+  more: [{ id: "openrouter:google/gemma-4-26b-a4b-it:free", label: "Gemma 4 26B", provider: "OpenRouter", seconds: null, free: true, expires: true, note: "", effort: "medium", thinks: "graded" }],
+};
+
 export class DemoApi implements XenioApi {
   readonly demo = true;
   private seq = 1;
@@ -130,8 +141,12 @@ export class DemoApi implements XenioApi {
   async meetingBoard(meeting: string): Promise<import("../pages/Whiteboard").BoardState> {
     return { meeting, items: [], version: 0, history: [], miro: { connected: false, linked: false, url: "", name: "", error: "", sent: 0, failed: 0 } };
   }
-  async models(): Promise<import("./types").ModelCatalog> { throw new Error("Only in the real XENIO on your Mac."); }
-  async chooseModel(): Promise<import("./types").ModelCatalog> { throw new Error("Only in the real XENIO on your Mac."); }
+  private catalog = DEMO_MODELS;
+  async models() { return this.catalog; }
+  async chooseModel(model: string) { return (this.catalog = { ...this.catalog, current: model, in_use: model }); }
+  async chooseEffort(effort: import("./types").Effort) {
+    return (this.catalog = { ...this.catalog, measured: this.catalog.measured.map((m) => (m.id === this.catalog.in_use ? { ...m, effort } : m)) });
+  }
   async meetingUpcoming(): Promise<import("./types").Upcoming> { return { connected: false, why: "Only in the real XENIO on your Mac.", events: [] }; }
   async meetingBriefing(): Promise<import("./types").Briefing> { throw new Error("Only in the real XENIO on your Mac."); }
   async meetingParticipation(): Promise<import("./types").ParticipationState> { throw new Error("Only in the real XENIO on your Mac."); }
@@ -185,7 +200,12 @@ export class DemoApi implements XenioApi {
   }
   async memory() { return { available: true, editable: false, entries: [{ id: "demo-m1", store: "user" as const, text: "Prefers short answers. (demo)" }] }; }
   async changeMemory(): Promise<{ ok: boolean; store: string; action: string }> { throw new Error("memory cannot be changed in demo mode"); }
-  async chats() { return { chats: [], current: null }; }
+  async chats() {
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    const made: [string, number][] = [["Plan for the week", 0], ["How rockets steer", 0], ["Binary search, step by step", 1], ["Packing list for the mountains", 1], ["A better project readme", 1], ["Three dinners under 30 minutes", 3],
+      ["What is a hash map?", 4], ["Notes from the design talk", 5], ["Running plan, eight weeks", 6], ["Questions for the first interview round", 12], ["Birthday ideas", 15], ["Why the sky is blue", 18]];
+    return { chats: made.map(([title, ago], i) => ({ id: `demo-${i}`, title, created: days(ago), updated: days(ago), messages: 4, imported: false })), current: null };
+  }
   async changeChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
   async renameChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
   async deleteAllChats() { return { ok: true, removed: 0 }; }

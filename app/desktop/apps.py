@@ -222,7 +222,27 @@ def _mac_apps(dirs=_MAC_APP_DIRS, singles=_MAC_SINGLE_APPS) -> list[AppEntry]:
     return out
 
 
+def _linux_apps(folders=None) -> list[AppEntry]:
+    """Every app that the desktop's menu shows. A file in a folder that comes first hides the one of the same name after it, as the menu does it."""
+    from app.desktop import linux
+
+    out, seen = [], set()
+    for folder in linux.app_folders() if folders is None else folders:
+        for path in sorted(folder.rglob("*.desktop")) if folder.is_dir() else []:
+            ident = "-".join(path.relative_to(folder).parts)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            info = linux.read_entry(path)
+            if info.get("Type", "Application") != "Application" or not info.get("Name") or not info.get("Exec") or "true" in (info.get("NoDisplay", "").lower(), info.get("Hidden", "").lower()):
+                continue
+            out.append(AppEntry(info["Name"], str(path), info.get("StartupWMClass") or linux.program_of(info["Exec"]), "menu"))
+    return out
+
+
 def _default_loader() -> list[AppEntry]:
+    if sys.platform.startswith("linux"):
+        return _linux_apps()
     return _mac_apps() if sys.platform == "darwin" else _start_apps() + _app_paths()
 
 
@@ -318,6 +338,10 @@ def default_browser() -> str:
     """The user's default browser as an app word ("chrome", "edge", "safari"...), from the system's https handler."""
     if sys.platform == "darwin":
         return _mac_default_browser()
+    if sys.platform.startswith("linux"):
+        from app.desktop import linux
+
+        return linux.default_browser()
     try:
         import winreg
 
@@ -339,6 +363,8 @@ def _on_path(query: str) -> str:
         return ""  # command-line tools are not apps on a Mac; everything you can open is an .app bundle
     if not re.fullmatch(r"[a-z0-9_.+-]{2,40}", word):
         return ""
+    if os.name != "nt":
+        return shutil.which(word) or ""
     return shutil.which(word if word.endswith(".exe") else word + ".exe") or ""
 
 
@@ -477,6 +503,14 @@ def launch(entry: AppEntry, starter=None) -> None:
             _open_on_mac(entry.app_id if entry.source == "applications" and entry.app_id else entry.path)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise AppError(f"macOS could not start {entry.name} ({exc})") from None
+        return
+    if sys.platform.startswith("linux") and starter is None:
+        from app.desktop import linux
+
+        try:
+            linux.start(entry.app_id) if entry.app_id else subprocess.Popen([entry.path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except (OSError, ValueError) as exc:
+            raise AppError(f"{entry.name} could not be started ({exc})") from None
         return
     starter = starter or os.startfile  # type: ignore[attr-defined]
     target = f"shell:AppsFolder\\{entry.app_id}" if entry.app_id else entry.path

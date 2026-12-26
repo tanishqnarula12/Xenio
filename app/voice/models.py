@@ -17,7 +17,9 @@ log = logging.getLogger("xenio.voice.models")
 
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 KOKORO_URL = f"{RELEASES}/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2"
-KOKORO_SHA256 = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"
+# The makers replaced this file on 2026-12-26: its voices had a faint whistle at 4.8 and 9.6 kHz (their pull request 4603). Compared file by file with the
+# one before: only the model and the Chinese word list are new. A voice that is here already stays.
+KOKORO_SHA256 = "986f8279096a8feeba7debbb229c9d878cb52caed46ad53279b2a0557bf121d7"
 KOKORO_MB = 126
 TRIES = 8  # each one goes on where the last stopped
 CHUNK = 256 * 1024
@@ -27,6 +29,17 @@ Progress = Callable[[int, int], None]  # bytes so far, bytes in all (0: not know
 
 class DownloadError(Exception):
     pass
+
+
+def _when_free(change: Callable[[], object], sleep=time.sleep) -> None:
+    """On Windows a virus scanner holds a new file for a moment, and until it lets go the file can be neither renamed nor deleted."""
+    for wait in (0.2, 0.5, 1, 2, 4, 8):
+        try:
+            change()
+            return
+        except PermissionError:
+            sleep(wait)
+    change()
 
 
 def fetch(url: str, to: Path, sha256: str, progress: Progress | None = None, opener=urllib.request.urlopen, sleep=time.sleep) -> Path:
@@ -64,7 +77,7 @@ def fetch(url: str, to: Path, sha256: str, progress: Progress | None = None, ope
             sleep(min(2 ** attempt, 20))
             continue
         if _sha256(part) == sha256:
-            os.replace(part, to)
+            _when_free(lambda: os.replace(part, to), sleep)
             return to
         part.unlink(missing_ok=True)  # damaged on the way: from the start
         why = "the file arrived damaged"
@@ -81,7 +94,10 @@ def fetch_archive(url: str, models_dir: Path, sha256: str, progress: Progress | 
     archive = fetch(url, Path(models_dir) / url.rsplit("/", 1)[1], sha256, progress, **how)
     with tarfile.open(archive, mode="r:bz2") as tar:
         tar.extractall(models_dir, filter="data")
-    archive.unlink(missing_ok=True)
+    try:
+        _when_free(lambda: archive.unlink(missing_ok=True))
+    except OSError as exc:  # it is unpacked, and that is what counts
+        log.info("The archive %s could not be deleted: %s", archive.name, exc)
 
 
 def ensure_kokoro(models_dir: Path, progress: Progress | None = None) -> Path:

@@ -34,6 +34,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from app import host
 from app.config import Settings
 from app.engineering import repo as R
 from app.engineering.agents import AgentSessions, SessionRegistry
@@ -91,13 +92,14 @@ class EngineeringService:
         if len(str(self.socket_path)) > 100:  # macOS: a Unix socket path holds at most 104 bytes
             tag = hashlib.sha256(str(self.root).encode()).hexdigest()[:10]
             self.socket_path = Path(tempfile.gettempdir()) / f"xenio-eng-{tag}.sock"  # the per-user temp folder
+        self.address = str(self.socket_path)
         self.registry.path.unlink(missing_ok=True)  # nothing is registered from an earlier XENIO
 
     # ---- plumbing ---------------------------------------------------------------------------------------------
 
     def endpoint_env(self) -> dict[str, str]:
         """Only for the chat's Hermes process: how its xenio_engineering tool reaches this service."""
-        return {"XENIO_ENGINEERING_SOCKET": str(self.socket_path), "XENIO_ENGINEERING_TOKEN": self.token}
+        return {"XENIO_ENGINEERING_SOCKET": self.address, "XENIO_ENGINEERING_TOKEN": self.token}
 
     def _notify(self, kind: str, text: str) -> None:
         if self.notifications is None or kind in ("inspected", "verifying"):
@@ -360,12 +362,16 @@ class EngineeringService:
     # ---- the local socket (the xenio_engineering tool in the chat's Hermes) -------------------------------------
 
     async def serve(self) -> None:
-        self.socket_path.unlink(missing_ok=True)
-        self._server = await asyncio.start_unix_server(self._handle, path=str(self.socket_path))
-        os.chmod(self.socket_path, 0o600)
+        if host.WINDOWS:  # Python has no Unix sockets there: a port that only this PC can reach, and the same questions about who is calling
+            self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+            self.address = f"tcp:127.0.0.1:{self._server.sockets[0].getsockname()[1]}"
+        else:
+            self.socket_path.unlink(missing_ok=True)
+            self._server = await asyncio.start_unix_server(self._handle, path=str(self.socket_path))
+            os.chmod(self.socket_path, 0o600)
         tmp = self.token_file.with_name(TOKEN_FILE + ".tmp")
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
-            json.dump({"socket": str(self.socket_path), "token": self.gateway_token, "pid": os.getpid()}, fh)
+            json.dump({"socket": self.address, "token": self.gateway_token, "pid": os.getpid()}, fh)
         os.replace(tmp, self.token_file)
 
     def _authorized(self, token: str, writer: asyncio.StreamWriter) -> bool:
@@ -374,11 +380,13 @@ class EngineeringService:
         pid = _peer_pid(writer.get_extra_info("socket"))
         if pid is None:
             return False
-        if pid == os.getpid() or _parent_pid(pid) == os.getpid():
+        if pid == os.getpid() or (host.own_child(pid, os.getpid()) if host.WINDOWS else _parent_pid(pid) == os.getpid()):
             return True  # XENIO itself, or its own `hermes acp` (Hermes before 0.22 runs the chat's tools there)
         from app.hermes.guard import gateway_pid, guard_live
 
-        return pid == gateway_pid() and guard_live(self.settings.data_dir)[0] is True
+        gateway = gateway_pid()
+        mine = pid == gateway or (host.WINDOWS and gateway is not None and host.only_starts(gateway) and host.own_child(pid, gateway))
+        return mine and guard_live(self.settings.data_dir)[0] is True
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -460,6 +468,8 @@ class EngineeringService:
 def _peer_pid(sock) -> int | None:
     """The process at the other end of a local socket (macOS LOCAL_PEERPID, Linux SO_PEERCRED)."""
     try:
+        if host.WINDOWS:
+            return host.port_owner(sock.getpeername()[1], sock.getsockname()[1])
         if sys.platform == "darwin":
             return int(sock.getsockopt(0, 0x002))  # SOL_LOCAL, LOCAL_PEERPID
         if hasattr(socket, "SO_PEERCRED"):

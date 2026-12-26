@@ -24,6 +24,7 @@ from app.ui.audit import tool_calls
 from app.ui.events import EventHub
 from tests.test_ui_backend import call, stack  # noqa: F401 - fixtures
 from tests.test_engineering_service import repo, settings  # noqa: F401 - fixtures
+from tests.where import WINDOWS, private
 
 
 # ---- memory: Hermes' files, Hermes' lock, XENIO's policy -------------------------------------------------------------
@@ -46,7 +47,7 @@ def test_memory_edits_keep_hermes_format_and_owner_only_files(tmp_path):
     path = home / "memories" / "USER.md"
     assert path.read_text(encoding="utf-8") == "Prefers short answers in the morning\n§\nWorks on the snake game"
     assert parse(path.read_text(encoding="utf-8")) == files.entries("user")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert private(path, 0o600)
     assert not [p for p in path.parent.iterdir() if p.name.startswith(".mem_")]  # no temp file left behind
 
 
@@ -59,13 +60,14 @@ def test_memory_edits_wait_for_hermes_lock(tmp_path):
     """While Hermes holds USER.md.lock (another process), XENIO's change waits - so neither loses the other's entry."""
     files, home = _memory(tmp_path, user=["Prefers tea"])
     lock = home / "memories" / "USER.md.lock"
+    take = "import msvcrt\nmsvcrt.locking(fd, msvcrt.LK_LOCK, 1)\n" if WINDOWS else "import fcntl\nfcntl.flock(fd, fcntl.LOCK_EX)\n"  # as Hermes does
     holder = subprocess.Popen([sys.executable, "-c", (
-        "import fcntl, os, sys, time\n"
+        "import os, sys, time\n"
         f"fd = os.open({str(lock)!r}, os.O_RDWR | os.O_CREAT, 0o600)\n"
-        "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+        f"{take}"
         "print('locked', flush=True)\n"
         "time.sleep(0.6)\n"
-        f"open({str(home / 'memories' / 'USER.md')!r}, 'a').write('\\n§\\nAdded by Hermes')\n")],
+        f"open({str(home / 'memories' / 'USER.md')!r}, 'a', encoding='utf-8', newline='').write('\\n\\u00a7\\nAdded by Hermes')\n")],
         stdout=subprocess.PIPE, text=True)
     assert holder.stdout.readline().strip() == "locked"
     started = time.monotonic()
@@ -365,8 +367,8 @@ def _skills_home(tmp_path):
     state.write_text(json.dumps({"disabled": None, "calls": []}))
     script = tmp_path / "fake_hermes.py"
     script.write_text(FAKE_HERMES.format(state=str(state)))
-    exe = tmp_path / "hermes-bin"  # a shell wrapper: the interpreter's path may hold spaces, which a #! line cannot
-    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    exe = tmp_path / ("hermes-bin.cmd" if WINDOWS else "hermes-bin")  # a wrapper: the interpreter's path may hold spaces, which a #! line cannot
+    exe.write_text(f'@"{sys.executable}" "{script}" %*\n' if WINDOWS else f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
     exe.chmod(0o755)
     return home, str(exe), state
 

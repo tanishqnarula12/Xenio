@@ -17,7 +17,9 @@ import tempfile
 import time
 from pathlib import Path
 
+from app import host
 from app.foundry import limits as bounds
+from app.foundry import sandbox as wall
 
 MAX_CODE = 40_000
 MAX_INPUT = 20_000
@@ -60,6 +62,8 @@ def language_of(name: str) -> str | None:
 
 
 def _python() -> str | None:
+    if not host.MAC:
+        return shutil.which("python3", path="/usr/bin:/bin:/usr/local/bin")
     for candidate in (f"{_TOOLS}/usr/bin/python3", "/usr/bin/python3"):
         if os.path.exists(candidate):
             return candidate
@@ -67,6 +71,8 @@ def _python() -> str | None:
 
 
 def _node() -> str | None:
+    if not host.MAC:
+        return shutil.which("node")
     for candidate in ("/opt/homebrew/bin/node", "/usr/local/bin/node", shutil.which("node")):
         if candidate and os.path.exists(candidate):
             return candidate
@@ -74,6 +80,8 @@ def _node() -> str | None:
 
 
 def _clang(cpp: bool) -> str | None:
+    if not host.MAC:
+        return shutil.which("g++" if cpp else "gcc", path="/usr/bin:/usr/local/bin") or shutil.which("clang++" if cpp else "clang", path="/usr/bin:/usr/local/bin")
     name = "clang++" if cpp else "clang"
     for candidate in (f"{_TOOLS}/usr/bin/{name}", f"/usr/bin/{name}"):
         if os.path.exists(candidate):
@@ -81,8 +89,15 @@ def _clang(cpp: bool) -> str | None:
     return None
 
 
+def clang_cpp() -> str | None:
+    """clang itself, not only a C++ compiler: the step-through reads its view of the code. Linux has it only where somebody installed it."""
+    if host.MAC:
+        return _clang(True)
+    return next((found for name in ("clang++", *(f"clang++-{n}" for n in range(30, 13, -1))) if (found := shutil.which(name, path="/usr/bin:/usr/local/bin"))), None)
+
+
 @functools.lru_cache(maxsize=1)
-def _sdk() -> list[str]:
+def _sdk() -> list[str]:  # on Linux there is no such folder, so nothing is added
     """An SDK this Mac's linker can really use, found by trying. After a macOS update the Command Line Tools shipped a
     MacOSX27 SDK their own linker could not read ("unknown architecture"), and every C and C++ lesson stopped compiling."""
     folder = Path(_TOOLS) / "SDKs"
@@ -105,7 +120,7 @@ def _sdk() -> list[str]:
 
 def available() -> dict:
     """Which languages can really run here."""
-    if sys.platform != "darwin" or not os.path.exists(_SANDBOX) or not bounds.available():
+    if not (wall.available() if host.LINUX else sys.platform == "darwin" and os.path.exists(_SANDBOX) and bounds.available()):
         return {}
     return {name: LANGUAGES[name] for name, there in (("python", _python()), ("javascript", _node()), ("c", _clang(False)), ("cpp", _clang(True))) if there}
 
@@ -128,11 +143,26 @@ def _limits(cpu: int, processes: int) -> None:
     os.setsid()
 
 
+def _deep_stack() -> None:
+    """Linux gives a program 8 MB of stack, and a deep recursion in a right answer needs more: 63 MB, as the linker's option gives it on a Mac."""
+    import resource
+
+    most = resource.getrlimit(resource.RLIMIT_STACK)[1]
+    want = 63 * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_STACK, (want if most == resource.RLIM_INFINITY else min(want, most), most))
+
+
 def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float, cpu: int = CPU_SECONDS) -> dict:
     started = time.monotonic()
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": work, "TMPDIR": work, "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
-    mark = bounds.Mark()
-    process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work) + mark.rule, *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=functools.partial(_limits, cpu, bounds.process_ceiling(LIMITS)))
+    if host.LINUX:
+        argv = [str(Path(work) / argv[0]) if argv[0].startswith("./") else argv[0], *argv[1:]]
+        command, mark = wall.walled(argv, Path(work), [Path(work)], readable=wall.tool_roots(argv[0]), limits=LIMITS, cpu_seconds=cpu, file_mb=10)
+        env["ASAN_OPTIONS"] = "detect_leaks=0"  # Linux only: it would call memory that was never freed an error, which no judge site does
+        process = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True, preexec_fn=_deep_stack)
+    else:
+        mark = bounds.Mark()
+        process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work) + mark.rule, *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=functools.partial(_limits, cpu, bounds.process_ceiling(LIMITS)))
     with bounds.Watch(process, mark, LIMITS) as watch:
         try:
             out, err = process.communicate(stdin.encode("utf-8"), timeout=timeout)
@@ -146,7 +176,7 @@ def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float, cpu: int 
             out, err = process.communicate()
             timed_out = True
     code = process.returncode
-    cpu_out = code in (-24, -9, 152) and not timed_out and not watch.stopped
+    cpu_out = code in (-24, -9, 152, 137) and not timed_out and not watch.stopped
     errors = _NOISE.sub("", err.decode("utf-8", "replace"))
     if watch.stopped:
         code, errors = code or -9, f"{errors.rstrip()}\n{LIMITS.words(watch.stopped)}\n".lstrip()
@@ -179,7 +209,7 @@ def run_many(language: str, code: str, stdins: list[str], stop_after_timeouts: i
     if name is None:
         raise CodeError(f"XENIO can run {', '.join(LANGUAGES.values())}, not {language}")
     if name not in available():
-        raise CodeError(f"{LANGUAGES[name]} cannot run on this Mac: it is not installed, or the sandbox is missing")
+        raise CodeError(f"{LANGUAGES[name]} cannot run on this {host.THIS}: it is not installed, or the sandbox is missing")
     if len(code) > MAX_CODE + 60_000 * bool(files is not None) or any(len(s) > max_input for s in stdins):
         raise CodeError("that is too long to run")
     with tempfile.TemporaryDirectory(prefix="xenio-run-") as raw:

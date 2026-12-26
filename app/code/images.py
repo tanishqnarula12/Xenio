@@ -12,6 +12,8 @@ import base64
 import time
 from dataclasses import dataclass
 
+from app import host
+
 MAX_BYTES = 12 * 1024 * 1024
 KINDS = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 PROMPT = ("The user attached this image to a request for a coding agent. Describe it so someone who cannot see it can act "
@@ -53,6 +55,11 @@ def shrink(image: Attached, max_edge: int = MAX_EDGE) -> Attached:
 
     if len(image.data) < 400_000:
         return image
+    if not host.MAC:
+        from app import pictures
+
+        small = pictures.fit(image.data, max_edge, "png")
+        return Attached(image.name, "image/png", small) if small else image
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / f"in.{KINDS[image.mime]}"
         out = Path(tmp) / "out.png"

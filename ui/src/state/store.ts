@@ -227,6 +227,10 @@ export class Store {
       case "meeting.transcript.gap":
         this.set({ ...at, meeting: { ...s.meeting, gaps: s.meeting.gaps + 1 } });
         return;
+      case "effort.changed":  // the slider was moved, here or in the other window
+      case "models.listed":  // today's free models have arrived
+        this.set({ ...at, modelChanged: `${event.type}@${event.at}` });
+        return;
       case "model.changed":
         this.set({ ...at, modelChanged: `${String(d.model)}@${event.at}` });
         if (d.was) {  // "openrouter:particle-ai/particle-1:free" -> "particle-1:free"; "custom:nabh:glm-5-2" -> "glm-5-2"

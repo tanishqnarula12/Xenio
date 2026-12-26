@@ -14,10 +14,10 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import time
 from pathlib import Path
 
+from app import host, lines as ends
 from app.engineering.agents import AgentTurn, ProviderUnavailable
 from app.foundry import sandbox
 from app.hermes.client import HermesError, HermesTimeout, ToolActivity
@@ -152,7 +152,7 @@ class NativeSessions:
         proc = turn.get("proc")
         if proc is not None:
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                host.end_tree(proc.pid)
             except OSError:
                 pass
 
@@ -644,7 +644,7 @@ def _search(args: dict, root: Path) -> tuple[str, bool]:
                     continue
                 for number, line in enumerate(path.read_text(encoding="utf-8", errors="strict").splitlines(), 1):
                     if pattern.search(line):
-                        hits.append(f"{path.relative_to(root)}:{number}: {line.strip()[:200]}")
+                        hits.append(f"{path.relative_to(root).as_posix()}:{number}: {line.strip()[:200]}")
                         if len(hits) >= 60:
                             return "\n".join(hits) + "\n(stopped at 60 matches: narrow the search)", True
             except (OSError, UnicodeDecodeError):
@@ -761,22 +761,24 @@ def _write(args: dict, root: Path) -> tuple[str, bool]:
     path = _target(args, root)
     path.parent.mkdir(parents=True, exist_ok=True)
     content = str(args.get("content") if args.get("content") is not None else "")
-    path.write_text(content, encoding="utf-8")
-    return f"Wrote {path.relative_to(Path(os.path.realpath(root)))} ({len(content)} characters).", True
+    path.write_text(content, encoding="utf-8", newline="\n")
+    return f"Wrote {path.relative_to(Path(os.path.realpath(root))).as_posix()} ({len(content)} characters).", True
 
 
 def _patch(args: dict, root: Path) -> tuple[str, bool]:
     path = _target(args, root)
     if not path.is_file():
         return f"There is no file {args.get('path')}: use write_file to create it.", False
-    text = path.read_text(encoding="utf-8")
+    text = path.read_bytes().decode("utf-8")
+    kept = ends.windows(text)  # a file that Git for Windows wrote keeps its line ends
+    text = ends.like(text, False)
     old, new = str(args.get("old_string") or ""), str(args.get("new_string") if args.get("new_string") is not None else "")
     count = text.count(old) if old else 0
     if not count:
         return "That text is not in the file, so nothing was changed. Read the file and use its exact text.", False
     if count > 1 and not args.get("replace_all"):
         return f"That text appears {count} times. Give more of it, or set replace_all.", False
-    path.write_text(text.replace(old, new) if args.get("replace_all") else text.replace(old, new, 1), encoding="utf-8")
+    path.write_text(ends.like(text.replace(old, new) if args.get("replace_all") else text.replace(old, new, 1), kept), encoding="utf-8", newline="")
     return f"Changed {count if args.get('replace_all') else 1} place(s).", True
 
 

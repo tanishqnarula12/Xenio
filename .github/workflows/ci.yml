@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Only the jobs of one kind: windows, linux or mac (empty: all of them)"
+        default: ""
 
 permissions:
   contents: read
@@ -18,6 +22,7 @@ jobs:
     name: Python (lint + tests, ${{ matrix.python }})
     # The sandbox (sandbox-exec), AppleScript and Accessibility code is macOS-only, so the tests run on macOS.
     # Tests that need XENIO's compiled native helpers, Touch ID or an unlocked screen skip themselves here.
+    if: ${{ !inputs.only || contains(inputs.only, 'mac') }}
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -46,7 +51,8 @@ jobs:
 
   linux:
     name: XENIO Code on Linux
-    # XENIO itself needs a Mac; its coding agent does not. Installed with the real install line, then tested with bubblewrap as the sandbox.
+    # Only the coding agent, as on a server without a screen. Installed with the real install line, then tested with bubblewrap as the sandbox.
+    if: ${{ !inputs.only || contains(inputs.only, 'linux') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -69,6 +75,124 @@ jobs:
           .venv/bin/python -m pip install -q $(grep -E '^(pytest|pytest-asyncio)==' requirements.lock)
           .venv/bin/python -c "from app.foundry import sandbox; print(sandbox.why_not() or 'the sandbox works'); raise SystemExit(not sandbox.available())"
           .venv/bin/python -m pytest -q -p no:cacheprovider -rfEs tests/test_code_*.py tests/test_sandbox_linux.py tests/test_sandbox_limits.py tests/test_foundry_sandbox.py tests/test_engineering_verify.py tests/test_engineering_core.py tests/test_firstrun.py
+
+  linux-full:
+    name: All of XENIO on Linux
+    # The real install line on a real Linux with a screen (Xvfb) and a window manager; then the tests, the real window server, and XENIO's hands in a real editor.
+    if: ${{ !inputs.only || contains(inputs.only, 'linux') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: What a Linux desktop has
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap xvfb openbox mousepad at-spi2-core gir1.2-atspi-2.0 python3-gi xclip playerctl libnotify-bin libportaudio2 dbus-x11
+          sed -n '/^printf .abi /,/^sudo apparmor_parser/p' docs/SANDBOX.md > allow.sh
+          test "$(wc -l < allow.sh)" = 2 && bash -ex allow.sh
+      - name: Install (install.sh, all of it)
+        run: |
+          ./install.sh --no-questions
+          ~/.local/bin/xenio code --version
+          test -f ~/.local/share/applications/xenio.desktop
+      - name: XENIO speaks, and understands itself
+        run: .venv/bin/python tests/live_voice.py
+      - name: The window server, really started
+        run: .venv/bin/python tests/live_ui.py
+      - name: Hands and eyes, in a real editor
+        run: |
+          cat > desk.sh <<'EOF'
+          openbox & sleep 2
+          .venv/bin/python tests/live_desktop.py
+          EOF
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1600x900x24" bash desk.sh
+      - name: Tests (pytest)
+        if: always()
+        env:
+          XENIO_CI: "1"
+        run: |
+          export PATH="$PWD/.venv/bin:$PATH"
+          .venv/bin/python -m pytest -q -p no:cacheprovider -rfE
+      - name: The install log
+        if: failure()
+        run: tail -n 150 ~/.local/state/xenio/XENIO-install.log
+
+  windows:
+    name: All of XENIO on Windows
+    # The real installer in the PowerShell that every Windows has; then the real window server, voice, and XENIO's hands in Notepad.
+    if: ${{ !inputs.only || contains(inputs.only, 'windows') }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install (install.ps1 in PowerShell 5.1, all of it)
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoQuestions
+      - name: The xenio command
+        shell: cmd
+        run: |
+          call bin\xenio.cmd code --version || exit /b 1
+          call bin\xenio.cmd help || exit /b 1
+          if not exist "%APPDATA%\Microsoft\Windows\Start Menu\Programs\XENIO.lnk" exit /b 1
+      - name: XENIO speaks, and understands itself
+        shell: cmd
+        run: .venv\Scripts\python.exe -X utf8 tests\live_voice.py
+      - name: The window server, really started
+        if: always()
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\live_ui.py
+      - name: Hands and eyes, in Notepad
+        if: always()
+        shell: cmd
+        run: .venv\Scripts\python.exe tests\live_desktop.py
+      - name: The one-line way (its own copy, only XENIO Code), and taking it off again
+        if: always()
+        shell: powershell
+        run: |
+          $env:XENIO_REPO_URL = "file:///$($env:GITHUB_WORKSPACE -replace '\\', '/')"
+          $env:XENIO_HOME = "$env:RUNNER_TEMP\xenio one line"
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -CodeOnly -NoQuestions -NoEditor
+          if ($XenioFailed) { exit 1 }
+          & "$env:XENIO_HOME\bin\xenio.cmd" code --version
+          if ($LASTEXITCODE) { exit 1 }
+          & ([scriptblock]::Create((Get-Content -Raw install.ps1))) -Uninstall
+          if ($XenioFailed) { exit 1 }
+      - name: The install log
+        if: failure()
+        shell: powershell
+        run: Get-Content "$env:LOCALAPPDATA\xenio\logs\install.log" -Tail 150
+
+  windows-tests:
+    name: Tests on Windows (${{ matrix.part }} of 4)
+    if: ${{ !inputs.only || contains(inputs.only, 'windows') }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
+      - name: Install (exact versions from the lockfile)
+        run: pip install -r requirements.lock -r requirements-dev.txt
+      - name: Tests (pytest)
+        env:
+          XENIO_CI: "1"
+          PYTHONUTF8: "1"
+          XENIO_SHARD: ${{ matrix.part }}/4
+        # Some tests are written in India's time, and on Windows only the whole machine has a time zone. Every test is named as it starts, and the
+        # step ends by itself after 18 minutes: a test that hangs is then the last name in the log
+        timeout-minutes: 18
+        run: |
+          tzutil /s "India Standard Time"
+          python -m pytest -v -p no:cacheprovider -rfE -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true
 
   ui:
     name: Interface (type check, tests, build)
@@ -137,7 +261,9 @@ jobs:
       - name: Python dependencies (pip-audit)
         run: |
           pip install pip-audit==2.10.1
-          pip-audit -r requirements.lock --progress-spinner off
+          # One known exception, by its number. CVE-2026-137940: dividing two pictures with Pillow's ImageMath can crash the program. No Pillow is
+          # fixed yet (<= 13.0.0), and XENIO never uses ImageMath: tests/test_everywhere.py fails if that changes. Take this out with the next Pillow.
+          pip-audit -r requirements.lock --progress-spinner off --ignore-vuln CVE-2026-137940
       - name: Interface dependencies (npm audit)
         working-directory: ui
         run: npm audit --omit=dev --audit-level=high

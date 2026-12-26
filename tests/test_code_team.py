@@ -12,6 +12,7 @@ import urllib.request
 import pytest
 
 from app.code import team as T
+from tests.where import private
 
 
 class FakeWarRoom:
@@ -109,7 +110,7 @@ def test_no_xenio_running_is_said_plainly(tmp_path):
 
 def test_the_bridge_file_is_private_and_removed_by_its_own_xenio(tmp_path):
     path = T.write_bridge(tmp_path, "http://127.0.0.1:8765/", "secret-team-token")
-    assert oct(path.stat().st_mode & 0o777) == "0o600" and oct(path.parent.stat().st_mode & 0o777) == "0o700"
+    assert private(path, 0o600) and private(path.parent, 0o700)
     found = T.Team.find(tmp_path)
     assert found.url == "http://127.0.0.1:8765" and found.token == "secret-team-token"
     T.remove_bridge(tmp_path)
@@ -189,7 +190,7 @@ def test_xenio_code_reaches_a_real_server_with_the_bridge(tmp_path):
         team = T.Team.find(tmp_path)
         assert team.start("tidy the logging", str(tmp_path)) == {"status": "started"}
         assert ctl.started[0]["request"] == "tidy the logging" and team.runs() == []
-        assert os.stat(T.bridge_file(tmp_path)).st_mode & 0o077 == 0
+        assert private(T.bridge_file(tmp_path))
     finally:
         server.stop()
 

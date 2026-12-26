@@ -1,8 +1,8 @@
 """XENIO's stores open their database for each action. Each of them has to close it again: a long job would run out of files."""
 
-import fcntl
 import os
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -13,10 +13,22 @@ from app.meetings.store import MeetingStore
 from app.memory.learned import LearnedMemory
 from app.ui.history import ChatHistory
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 
 def open_files(folder) -> list[str]:
     """The files in this folder that are open now. Not all that this process has open: threads of other tests open and close theirs meanwhile."""
     found = []
+    if fcntl is None:  # there an open database cannot get a new name
+        for path in (p for p in Path(folder).rglob("*") if p.is_file()):
+            try:
+                path.rename(path.with_name(path.name + ".free")).rename(path)
+            except OSError:
+                found.append(str(path))
+        return found
     for fd in os.listdir("/dev/fd"):
         try:
             if hasattr(fcntl, "F_GETPATH"):

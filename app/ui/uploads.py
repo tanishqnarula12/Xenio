@@ -8,13 +8,13 @@ said (``policy.own_words``), and orders written inside a file are treated like o
 from __future__ import annotations
 
 import json
-import mimetypes
 import re
 import secrets
 import shutil
 import time
 from pathlib import Path
 
+from app import host
 from app.integrations import nabh as nabh_module
 from app.integrations.nabh import NabhError
 from app.safety.policy import redact_secrets
@@ -66,7 +66,7 @@ class Uploads:
         home = self.folder / upload_id
         home.mkdir(parents=True, exist_ok=True)
         (home / clean).write_bytes(body)
-        info = {"id": upload_id, "name": clean, "size": len(body), "kind": _kind(clean), "mime": mimetypes.guess_type(clean)[0] or "", "at": self._clock()}
+        info = {"id": upload_id, "name": clean, "size": len(body), "kind": _kind(clean), "mime": host.file_type(clean), "at": self._clock()}
         (home / "info.json").write_text(json.dumps(info), encoding="utf-8")
         return self.public(info)
 

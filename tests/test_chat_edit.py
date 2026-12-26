@@ -3,12 +3,16 @@ what is left, nothing after the point you went back to."""
 
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import pytest
 
+from app import host
 from app.ui.controller import UiError
 from app.ui.history import ChatHistory
 from tests.test_chat_history import events, stack, talk  # noqa: F401 - the fixture is used by name
+from tests.where import slashes
 
 
 def settle(s):
@@ -116,7 +120,7 @@ class TestSharing:
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         out = stack.ctl.chat_share_save({"title": "AES / rounds <b>", "html": self.PAGE})
         saved = tmp_path / "Downloads" / out["name"]
-        assert saved.is_file() and out["saved"].startswith("~/Downloads/XENIO - AES  rounds b")
+        assert saved.is_file() and slashes(out["saved"]).startswith("~/Downloads/XENIO - AES  rounds b")
         page = saved.read_text()
         assert "default-src 'none'" in page and page.index("Content-Security-Policy") < page.index("<script>")
         again = stack.ctl.chat_share_save({"title": "AES / rounds <b>", "html": self.PAGE})
@@ -126,6 +130,7 @@ class TestSharing:
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         opened = []
         monkeypatch.setattr("app.ui.controller.subprocess.run", lambda args, **kw: opened.append(args))
+        monkeypatch.setattr(host, "reveal", lambda target: opened.append(["open", "-R", str(target)]))  # Windows and Linux
         out = stack.ctl.chat_share_save({"title": "t", "html": self.PAGE})
         stack.ctl.chat_share_open(out["name"], reveal=True)
         assert opened == [["open", "-R", str(tmp_path / "Downloads" / out["name"])]]
@@ -145,8 +150,8 @@ class TestSharing:
 
         def runner(argv, cwd, writable, network=True, **kw):
             seen.update(argv=argv, writable=writable, network=network)
-            page = Path(argv[-1].removeprefix("file://"))
-            seen["page"] = page.read_text()
+            page = Path(url2pathname(urlsplit(argv[-1]).path))
+            seen.update(page=page.read_text(), folder=page.parent)
             out = next(a for a in argv if a.startswith("--print-to-pdf=")).split("=", 1)[1]
             Path(out).write_bytes(b"%PDF-1.4 " + b"x" * 200)
             return SimpleNamespace(output="", returncode=0)
@@ -156,8 +161,8 @@ class TestSharing:
         saved = tmp_path / "Downloads" / out["name"]
         assert out["format"] == "pdf" and saved.suffix == ".pdf" and saved.read_bytes().startswith(b"%PDF")
         assert seen["network"] is False and "default-src 'none'" in seen["page"]
-        assert all(str(w).startswith(str(Path(seen["argv"][-1].removeprefix("file://")).parent)) for w in seen["writable"])
-        assert not Path(seen["argv"][-1].removeprefix("file://")).parent.exists()  # the work folder is gone
+        assert all(Path(w).is_relative_to(seen["folder"]) for w in seen["writable"])
+        assert not seen["folder"].exists()  # the work folder is gone
 
     def test_no_pdf_says_why_and_saves_nothing(self, stack, tmp_path, monkeypatch):  # noqa: F811
         from types import SimpleNamespace

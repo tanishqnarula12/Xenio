@@ -23,6 +23,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import host
+
 FINAL = {"done", "failed", "cancelled"}
 MODES = ("", "change", "plan", "explain", "review", "test")
 
@@ -58,10 +60,9 @@ def remove_bridge(data_dir: Path) -> None:
 
 def _alive(pid) -> bool:
     try:
-        os.kill(int(pid), 0)
-    except (OSError, ValueError, TypeError):
+        return host.alive(int(pid))
+    except (ValueError, TypeError):
         return False
-    return True
 
 
 @dataclass

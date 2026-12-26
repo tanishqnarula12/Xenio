@@ -14,6 +14,7 @@ from app.integrations import email as mail
 from app.integrations import github as gh
 from app.integrations import google
 from app.integrations.base import IntegrationError
+from tests.where import WINDOWS, private
 
 TZ = timezone(timedelta(hours=5, minutes=30))
 NOW = datetime(2026, 10, 3, 10, 30, tzinfo=TZ)  # a Saturday morning
@@ -24,6 +25,9 @@ def _in_india(monkeypatch):
     """These tests are written in India's time (+05:30). CI machines run in UTC, where 'this morning' moved by 5.5 hours."""
     import time
 
+    if WINDOWS:  # a program has no time zone of its own there: CI sets the whole machine to India
+        yield
+        return
     monkeypatch.setenv("TZ", "Asia/Kolkata")
     time.tzset()
     yield
@@ -356,7 +360,7 @@ def test_google_token_writes_at_once_never_corrupt_the_file(tmp_path):
         t.join()
     assert _json.loads(auth.path.read_text())["refresh_token"] == "r"
     assert not list(tmp_path.glob("*.tmp"))
-    assert (auth.path.stat().st_mode & 0o777) == 0o600
+    assert private(auth.path, 0o600)
 
 
 def test_recent_mail_puts_unread_important_first_and_keeps_out_promotions():

@@ -40,6 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.host import LINUX, WINDOWS
 from app.logging_setup import event
 from app.mail import aloud
 from app.ui import live, push
@@ -223,6 +224,8 @@ class Tailnet:
                 pass
 
     def look(self) -> dict:
+        if WINDOWS:  # Tailscale's private line there belongs to its own Windows service, which XENIO cannot run for itself
+            return {"state": "problem", "why": "XENIO on your phone does not work with a Windows PC yet. It does with a Mac and with Linux."}
         if self._find("tailscale") is None or self._find("tailscaled") is None:
             return {"state": "missing"}
         if self.daemon is None or self.daemon.poll() is not None:
@@ -417,7 +420,10 @@ class Remote:
     def _keep_awake(self, on: bool | None = None) -> None:
         want = (self.kept.on and self.kept.awake) if on is None else on
         running = self._awake is not None and self._awake.poll() is None
-        if want and not running and os.path.exists("/usr/bin/caffeinate"):
+        if want and not running and LINUX and shutil.which("systemd-inhibit"):
+            self._awake = self._popen(["systemd-inhibit", "--what=sleep:idle", "--who=XENIO", "--why=Your phone can reach XENIO", "tail", f"--pid={os.getpid()}", "-f", "/dev/null"],
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif want and not running and os.path.exists("/usr/bin/caffeinate"):
             # -s: only while the charger is in; -w: ends with XENIO, whatever happens to it
             self._awake = self._popen(["/usr/bin/caffeinate", "-s", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

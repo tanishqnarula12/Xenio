@@ -7,6 +7,7 @@ import struct
 from app.meetings.capture import Chunk
 from app.meetings.store import MeetingStore
 from app.meetings.transcribe import LiveTranscriber, SourceGate, invented
+from tests.where import private
 
 
 def tone(seconds: float, loud: int = 6000) -> bytes:
@@ -113,4 +114,4 @@ def test_lines_are_kept_in_order_and_a_partial_becomes_its_final(tmp_path):
     again = store.event("m1", "transcript.segment.final", "same-id", text="x")
     assert first["seq"] is not None and again["seq"] is None  # the same event twice is kept once
     assert [e["type"] for e in store.events("m1")] == ["meeting.started", "transcript.segment.final"]
-    assert oct(store.path.stat().st_mode & 0o777) == "0o600"
+    assert private(store.path, 0o600)

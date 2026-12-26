@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
+from app import host
 from app.cloud.chats import bring
 from app.integrations.base import IntegrationError, clip
 from app.mail import link as link_to_sheet, say, sheet
@@ -442,7 +443,7 @@ class Office:
                 self.hello()
         seen = self._seen or {**self.room.state(), "on": True, "waiting": [], "done": [], "mail": [], "campaigns": [], "digest": None}
         if self._old:
-            seen = {**seen, "now": self.clock(), "problem": f"This is how it was at {self.room.at(self._old):%-I:%M %p}. I am asking your server for what is new"}
+            seen = {**seen, "now": self.clock(), "problem": f"This is how it was at {host.when(self.room.at(self._old), '%-I:%M %p')}. I am asking your server for what is new"}
         return {**seen, "can_sheets": link_to_sheet.allowed(getattr(self.room.gmail, "client", None)), "me": {**(seen.get("me") or self.room.outreach.me()), "reads_pdf": True}, "where": "cloud", "problem": self.cloud_problem or seen.get("problem") or "",
                 "cloud": {"address": f"https://{link['host']}/", "heard": self.heard or None, "since": link.get("since")}}
 

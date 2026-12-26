@@ -17,6 +17,7 @@ from app.mail.outreach import A_DAY, GAPS, WARM_UP
 from app.mail.room import MailError, Mailroom
 from app.mail.store import MailStore
 from tests.test_mail_cloud import ME, PASS, Clock, Gmail
+from tests.where import private
 
 IST = ZoneInfo("Asia/Kolkata")
 MORNING = datetime(2026, 12, 23, 10, 0, tzinfo=IST).timestamp()  # a Wednesday
@@ -742,7 +743,7 @@ def test_a_campaign_moves_to_the_server_goes_on_there_and_comes_back(tmp_path):
     c.room.act("campaign_start", {"id": made["id"]})
     o._copied = 0
     o.hello()
-    assert (tmp_path / "mac" / COPY_FILE).stat().st_mode & 0o077 == 0
+    assert private((tmp_path / "mac" / COPY_FILE))
     o.wire.down = True
     o.leave(anyway=True)
     mine = {x["name"]: x for x in o.state()["campaigns"]}

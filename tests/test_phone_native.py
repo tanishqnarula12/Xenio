@@ -22,7 +22,7 @@ from app.cloud import phone, voice
 from app.cloud.voice import sound
 from app.mail import aloud
 from app.ui import push
-from app.voice import kokoro
+from app.voice import kokoro, models
 
 APP = Path(__file__).resolve().parents[1] / "native" / "phone"
 SRC = APP / "src" / "local" / "xenio" / "app"
@@ -314,7 +314,7 @@ def test_the_phone_unpacks_the_voice_and_nothing_that_is_broken(java, tmp_path):
 
 def test_the_voice_is_the_one_that_was_checked_and_only_the_phone_fetches_it():
     mouth = (SRC / "Mouth.java").read_text()
-    assert "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653" in mouth and "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/" + kokoro.MODEL_DIR in mouth
+    assert models.KOKORO_SHA256 in mouth and "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/" + kokoro.MODEL_DIR in mouth
     needs = re.search(r'matches\("(.+?)"\)', (SRC / "Speaker.java").read_text())[1].replace("\\\\", "\\")
     assert all(re.fullmatch(needs, f) for f in ("model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "LICENSE", "espeak-ng-data/en_dict", "espeak-ng-data/phontab", "espeak-ng-data/lang/gmw/en-US"))
     assert not re.fullmatch(needs, "espeak-ng-data/ru_dict") and not re.fullmatch(needs, "lexicon-zh.txt")

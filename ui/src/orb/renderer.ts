@@ -134,6 +134,8 @@ export interface OrbOptions {
   vivid?: boolean;
   /** the sphere's size within its drawing (1 fills it): smaller leaves room for particles to stream out when it is carried */
   scale?: number;
+  /** the graphics chip took the drawing away (or never gave one): this renderer cannot draw any more, a new canvas can */
+  onLost?: () => void;
 }
 
 /** A colour turned round the colour wheel by `degrees`, keeping its lightness. */
@@ -183,6 +185,7 @@ export class OrbRenderer {
   private flourish: { kind: Flourish; at: number; beat: boolean } | null = null;
   private lastFlourish: Flourish | null = null;
   private listening = false;
+  private readonly onContextLost = () => { this.syncLoop(); this.options.onLost?.(); };
   private readonly onPointerMove = (e: PointerEvent) => { this.client = { x: e.clientX, y: e.clientY }; };
   private readonly onPointerOut = () => { this.client = null; };
   private readonly onPointerDown = (e: PointerEvent) => {
@@ -200,6 +203,7 @@ export class OrbRenderer {
       ? new IntersectionObserver((entries) => { this.visible = entries.some((e) => e.isIntersecting); this.syncLoop(); })
       : null;
     this.observer?.observe(dotsCanvas);
+    dotsCanvas.addEventListener("webglcontextlost", this.onContextLost);
     document.addEventListener("visibilitychange", this.onVisibility);
     window.addEventListener("resize", this.onShown);
     window.addEventListener("focus", this.onShown);
@@ -209,6 +213,7 @@ export class OrbRenderer {
 
   /** Is the orb on screen now (measured, not the last observer report)? Then size it again and draw. */
   recheck(): void {
+    if (!this.drawable) { this.onContextLost(); return; }
     const rect = this.dotsCanvas.getBoundingClientRect();
     const onScreen = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
       && rect.top < (window.innerHeight || 0) && rect.left < (window.innerWidth || 0);
@@ -221,7 +226,7 @@ export class OrbRenderer {
 
   /** true when the orb can actually draw (WebGL available); otherwise the page shows its text state only. */
   get drawable(): boolean {
-    return this.gl !== null;
+    return this.gl !== null && !this.gl.gl.isContextLost();
   }
 
   setOptions(options: Partial<OrbOptions>): void {
@@ -392,6 +397,7 @@ export class OrbRenderer {
     gsap.ticker.remove(this.tick);
     this.syncPointer(false);
     this.observer?.disconnect();
+    this.dotsCanvas.removeEventListener("webglcontextlost", this.onContextLost); // the next line gives it back on purpose
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("resize", this.onShown);
     window.removeEventListener("focus", this.onShown);
@@ -402,7 +408,7 @@ export class OrbRenderer {
 
   private looping = false;
   private syncLoop(): void {
-    const want = this.running && this.visible && !document.hidden && !this.options.reducedMotion && this.gl !== null;
+    const want = this.running && this.visible && !document.hidden && !this.options.reducedMotion && this.drawable;
     if (want && !this.looping) {
       gsap.ticker.add(this.tick);
       this.looping = true;

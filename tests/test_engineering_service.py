@@ -16,6 +16,7 @@ from app.engineering.service import EngineeringError, EngineeringService
 from app.safety.permissions import PermissionGate
 from app.safety.policy import PathPolicy
 from app.tools import engineering as tool
+from tests.where import private
 
 FAKE = Path(__file__).with_name("fake_acp_team.py")
 
@@ -92,7 +93,7 @@ def test_the_registry_holds_scopes_until_the_task_ends(tmp_path):
     reg = SessionRegistry(tmp_path / "eng" / "sessions.json")
     reg.add("s1", {"run": "r1", "role": "backend"})
     reg.add("s2", {"run": "r2", "role": "reviewer"})
-    assert reg.get("s1")["role"] == "backend" and oct(reg.path.stat().st_mode)[-3:] == "600"
+    assert reg.get("s1")["role"] == "backend" and private(reg.path, 0o600)
     reg.remove("s1")
     reg.clear_run("r2")
     assert json.loads(reg.path.read_text()) == {}
@@ -197,7 +198,7 @@ def test_the_socket_needs_the_token_and_the_tool_reaches_the_service(settings, t
         await svc.serve()
         try:
             monkeypatch.delenv("XENIO_DATA_DIR", raising=False)  # the environment's endpoint (Hermes before 0.22)
-            monkeypatch.setenv("XENIO_ENGINEERING_SOCKET", str(svc.socket_path))
+            monkeypatch.setenv("XENIO_ENGINEERING_SOCKET", svc.address)
             monkeypatch.setenv("XENIO_ENGINEERING_TOKEN", "wrong")
             bad = await asyncio.to_thread(tool.call_service, "status", {})
             monkeypatch.setenv("XENIO_ENGINEERING_TOKEN", svc.token)
@@ -211,7 +212,7 @@ def test_the_socket_needs_the_token_and_the_tool_reaches_the_service(settings, t
     assert bad == {"ok": False, "error": "not authorized"}
     assert good.success and "not working on anything" in good.data["summary"]
     assert not unknown.success and "unknown action" in unknown.error
-    assert oct(svc.root.stat().st_mode)[-3:] == "700"
+    assert private(svc.root, 0o700)
 
 
 def test_agents_permission_requests_are_labelled_with_task_and_role(settings, tmp_path):
