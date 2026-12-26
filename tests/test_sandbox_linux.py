@@ -224,7 +224,8 @@ class TestXenioCodeForReal:
 
         out = await tools.bash({"command": "echo 'print(6 * 7)' > a.py && python3 a.py && echo kept > ~/note && cat ~/note && git init -q . && git add a.py && "
                                            "git -c user.name=A -c user.email=a@example.com commit -q -m first && git log --format=%s"}, ctx)
-        assert out.startswith("exit code 0") and out.split("\n")[1:4] == ["42", "kept", "first"], out
+        said = [line for line in out.split("\n") if "xcrun_db" not in line]  # a warning of Apple's python3 on GitHub's Macs
+        assert out.startswith("exit code 0") and said[1:4] == ["42", "kept", "first"], out
         assert (ctx.root / "a.py").exists()
         assert "kept" in await tools.bash({"command": "cat ~/note"}, ctx)  # HOME stays from one command to the next
 
