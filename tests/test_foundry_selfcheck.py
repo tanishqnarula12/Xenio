@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 
 from tests.test_foundry_engine import FakeDeps, StubPreviews, build, covering, finished, result, until
+from tests.where import walled
 
 BROKEN = "def add(a, b):\n    return a - b\n"
 FIXED = "def add(a, b):\n    return a + b\n"
@@ -37,6 +38,7 @@ def run(tmp_path, first_answer_works: bool):
     return engine, asyncio.run(go()), builds
 
 
+@walled
 def test_failing_tests_after_a_first_answer_go_back_to_the_builder_once_with_the_output(tmp_path):
     engine, wid, builds = run(tmp_path, first_answer_works=False)
     checks = [e["data"] for e in engine.store.events(wid) if e["type"] == "agent.selfcheck"]
@@ -48,6 +50,7 @@ def test_failing_tests_after_a_first_answer_go_back_to_the_builder_once_with_the
     assert (Path(engine.get(wid)["project"]) / "built" / "core.py").read_text() == FIXED
 
 
+@walled
 def test_a_first_answer_whose_tests_pass_is_left_alone(tmp_path):
     engine, wid, builds = run(tmp_path, first_answer_works=True)
     checks = [e["data"] for e in engine.store.events(wid) if e["type"] == "agent.selfcheck"]

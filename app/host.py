@@ -120,16 +120,42 @@ def _windows_parents() -> dict[int, int]:
     return out
 
 
-def descends(pid: int, of: int, steps: int = 6) -> bool:
-    """Was ``pid`` started by ``of``, directly or through a few others? On Windows a venv's python.exe and hermes.exe only start the real one."""
+def _program(pid: int) -> str:
+    """Windows: the file that a process runs, or ""."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype, k.OpenProcess.argtypes = ctypes.c_void_p, [w.DWORD, w.BOOL, w.DWORD]
+    k.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        room, size = ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+        return room.value if k.QueryFullProcessImageNameW(handle, 0, room, ctypes.byref(size)) else ""
+    finally:
+        k.CloseHandle(handle)
+
+
+def only_starts(pid: int) -> bool:
+    """Windows: is this one of the small programs that only start the real one (a venv's python.exe, hermes.exe)?"""
+    *_, folder, name = ("", "", *_program(pid).lower().replace("\\", "/").split("/"))
+    return name == "hermes.exe" or folder == "scripts" and name in ("python.exe", "pythonw.exe")
+
+
+def own_child(pid: int, of: int) -> bool:
+    """Windows: did ``of`` start ``pid`` itself? A program that only starts the real one does not count; anything else in between does, so a command
+    that Hermes runs for an agent is not XENIO's own child."""
     table = parents()
-    for _ in range(steps):
+    for _ in range(5):
+        pid = table.get(pid, 0)
         if pid == of:
             return True
-        pid = table.get(pid, 0)
-        if pid <= 1:
+        if pid <= 1 or not only_starts(pid):
             return False
-    return pid == of
+    return False
 
 
 def port_owner(local: int, remote: int) -> int | None:
@@ -282,6 +308,23 @@ def file_type(name: str) -> str:
     import mimetypes
 
     return WINDOWS and mimetypes.MimeTypes().guess_type(name)[0] or mimetypes.guess_type(name)[0] or ""
+
+
+def patient(replace, seconds: float = 1.5):
+    """Windows refuses to put a file in the place of one that anything has open, even for the moment a virus scanner or another part of XENIO reads it. So
+    ``os.replace`` tries again for a little while there (app/__init__.py); what is still refused then is an error, as before."""
+    @functools.wraps(replace)
+    def again(src, dst, **kw):
+        until = time.monotonic() + seconds
+        while True:
+            try:
+                return replace(src, dst, **kw)
+            except PermissionError:
+                if time.monotonic() > until or os.path.isdir(dst):
+                    raise
+                time.sleep(0.01)
+
+    return again
 
 
 def clear_away(folder: str | Path, quietly: bool = True) -> None:

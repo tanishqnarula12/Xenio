@@ -380,12 +380,12 @@ class EngineeringService:
         pid = _peer_pid(writer.get_extra_info("socket"))
         if pid is None:
             return False
-        if pid == os.getpid() or (host.descends(pid, os.getpid(), 3) if host.WINDOWS else _parent_pid(pid) == os.getpid()):
+        if pid == os.getpid() or (host.own_child(pid, os.getpid()) if host.WINDOWS else _parent_pid(pid) == os.getpid()):
             return True  # XENIO itself, or its own `hermes acp` (Hermes before 0.22 runs the chat's tools there)
         from app.hermes.guard import gateway_pid, guard_live
 
         gateway = gateway_pid()
-        mine = pid == gateway or (host.WINDOWS and gateway is not None and host.descends(pid, gateway, 2))
+        mine = pid == gateway or (host.WINDOWS and gateway is not None and host.only_starts(gateway) and host.own_child(pid, gateway))
         return mine and guard_live(self.settings.data_dir)[0] is True
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

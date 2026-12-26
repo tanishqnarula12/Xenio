@@ -92,7 +92,9 @@ def test_a_process_is_seen_without_being_disturbed():
     try:
         assert host.alive(child.pid) and child.poll() is None
         assert host.parents().get(child.pid) == os.getpid()
-        assert host.descends(child.pid, os.getpid()) and not host.descends(os.getpid(), child.pid)
+        if os.name == "nt":
+            assert host.own_child(child.pid, os.getpid()) and not host.own_child(os.getpid(), child.pid)
+            assert host._program(child.pid).lower().endswith("python.exe")
     finally:
         child.kill()
         child.wait()
@@ -548,3 +550,32 @@ def test_a_script_is_a_script_whatever_the_registry_says(monkeypatch):
     assert host.file_type("app.js") == "text/javascript" and host.file_type("look.css") == "text/css" and host.file_type("a.unheard-of") == "text/plain"
     _pretend(monkeypatch, "mac")
     assert host.file_type("app.js") == "text/plain"  # there the computer's own list is asked, as always
+
+
+def test_a_file_in_use_for_a_moment_is_replaced_and_one_in_use_for_long_is_an_error(tmp_path):
+    new, old = tmp_path / "new", tmp_path / "old"
+    new.write_text("new")
+    old.write_text("old")
+    tries = []
+
+    def busy(src, dst, times=3):
+        tries.append(1)
+        if len(tries) <= times:
+            raise PermissionError(13, "Access is denied")
+        os.rename(src, dst) if os.name != "nt" else Path(dst).write_text(Path(src).read_text())
+
+    host.patient(busy)(new, old)
+    assert old.read_text() == "new" and len(tries) == 4
+    with pytest.raises(PermissionError):
+        host.patient(lambda src, dst: (_ for _ in ()).throw(PermissionError(13, "Access is denied")), seconds=0.05)(new, old)
+
+
+def test_only_its_own_children_count_as_xenio_on_windows(monkeypatch):
+    """1000 is XENIO, 5000 the gateway. Hermes comes through its two starters; what Hermes runs for an agent has the same XENIO above it, further up."""
+    programs = {1000: r"C:\Python\python.exe", 1001: r"C:\Users\me\hermes\venv\Scripts\hermes.exe", 1002: r"C:\Users\me\hermes\venv\Scripts\python.exe", 1003: r"C:\Python\python.exe",
+                1004: r"C:\Program Files\Git\bin\bash.exe", 1005: r"C:\x\Scripts\python.exe", 1006: r"C:\Python\python.exe", 1007: r"C:\Python\python.exe"}
+    monkeypatch.setattr(host, "_program", lambda pid: programs.get(pid, ""))
+    monkeypatch.setattr(host, "parents", lambda: {1001: 1000, 1002: 1001, 1003: 1002, 1004: 1003, 1005: 1004, 1006: 1005, 1007: 1003, 1000: 4})
+    assert host.own_child(1001, 1000) and host.own_child(1003, 1000)  # Hermes
+    assert not host.own_child(1006, 1000) and not host.own_child(1007, 1000) and not host.own_child(1004, 1000)  # what it runs
+    assert not host.own_child(4242, 1000) and not host.only_starts(1003) and not host.only_starts(4242)

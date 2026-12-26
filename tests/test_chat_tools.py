@@ -155,7 +155,9 @@ def test_the_prompt_tells_the_model_what_it_can_do_and_fits_hermes_limit(monkeyp
 # ---- the engineering service from the shared gateway ---------------------------------------------------------------
 
 def _connect(info: dict) -> str:
-    return (f"import json,socket; s=socket.socket(socket.AF_UNIX); s.connect({info['socket']!r}); "
+    port = info["socket"].removeprefix("tcp:127.0.0.1:")  # Windows: a port of this PC instead of a socket file
+    family, where = ("AF_UNIX", info["socket"]) if port == info["socket"] else ("AF_INET", ("127.0.0.1", int(port)))
+    return (f"import json,socket; s=socket.socket(socket.{family}); s.connect({where!r}); "
             f"s.sendall((json.dumps({{'token': {info['token']!r}, 'action': 'status', 'args': {{}}}})+chr(10)).encode()); "
             "print(s.recv(65536).decode())")
 

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import host
 from app.cloud import setup as setting
 from app.cloud.setup import Setup, SetupError, bundle
 from app.integrations.base import IntegrationError
@@ -314,8 +315,9 @@ def test_only_the_line_azure_printed(tmp_path, page, line):
 
 
 def test_the_server_scripts_are_valid_bash():
+    bash = host.git_bash() if host.WINDOWS else "bash"  # the first "bash" on a PC may be the one of a Linux that is not installed
     for name in ("make.sh", "install.sh"):
-        assert subprocess.run(["bash", "-n", str(setting.HERE / name)], capture_output=True).returncode == 0
+        assert subprocess.run([bash, "-n", str(setting.HERE / name)], capture_output=True).returncode == 0
 
 
 def test_the_private_line_is_closed_when_tailscale_is_not_running(phone):  # noqa: F811
