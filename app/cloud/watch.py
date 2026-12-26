@@ -186,7 +186,7 @@ class Watch:
         return self.errand("task_add", title=title, due=due)
 
     @_alone
-    def finish_task(self, task_id: str) -> dict:
+    def finish_task(self, task_id: str, did: bool = True) -> dict:
         task = next((t for t in self.tasks() if t["id"] and t["id"] == task_id), None)
         if task is None:
             raise ValueError("that is not on your list any more")
@@ -194,6 +194,8 @@ class Watch:
             self.store.put("errands", [e for e in self.store.get("errands", []) if e["id"] != task_id])
         else:
             self.errand("task_done", task=task_id)
+        if not did:  # taken off the list, not done
+            return task
         today = self.now().date().isoformat()
         self.store.put("finished", [*(x for x in self.store.get("finished", []) if x["day"] == today), {"title": task["title"], "day": today}])
         return task

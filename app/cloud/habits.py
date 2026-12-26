@@ -200,17 +200,21 @@ class Habits:
     def offers(self, items: list[dict], plans: dict[str, dict], day: str) -> list[dict]:
         """What you may do every day, of what you have just planned, and were never asked about."""
         asked, out = set(self.store.get("habits_asked", [])), []
-        for x in items:
-            k = key(x["title"])
-            mark = k.partition(":")[0] or x["title"].lower()
+        for x in placing.whole(items):
+            k, mark = key(x["title"]), self._mark(x["title"])
             if x.get("habit") or x.get("auto") or x.get("again") or mark in asked or self.match(x["title"]):
                 continue
-            if k or sum(d != day and any(y["title"].lower() == mark and not y.get("again") for y in p["items"]) for d, p in plans.items()) >= OFTEN_ENOUGH:
+            if k or x.get("often") or sum(d != day and any(self._mark(y["title"]) == mark and not y.get("again") for y in p["items"]) for d, p in plans.items()) >= OFTEN_ENOUGH:
                 out.append({f: x[f] for f in ("title", "minutes", "at", "fixed", "part", "kind")})
         return out[:3]
 
+    @staticmethod
+    def _mark(title: str) -> str:
+        """"Study system design" and "learn system design" are one question."""
+        return key(title).partition(":")[0] or re.sub(r"^(?:(?:study|learn|practi[sc]e|read|revise|do|the|basics? of|some)(?:ing)?\b\s*)+", "", title.lower()).strip() or title.lower()
+
     def was_asked(self, offers: list[dict]) -> None:
-        marks = [key(x["title"]).partition(":")[0] or x["title"].lower() for x in offers]
+        marks = [self._mark(x["title"]) for x in offers]
         self.store.put("habits_asked", [*dict.fromkeys([*self.store.get("habits_asked", []), *marks])][-60:])
 
     @staticmethod

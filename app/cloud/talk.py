@@ -101,6 +101,8 @@ TOOLS = [
     _tool("evening_call", "Once a day in the evening you call them: what got done, what is first tomorrow, what still waits. Change its time, or switch it on or off.", at="like 21:30; leave out to keep it", on=("boolean", "false: no more evening calls")),
     _tool("remove_reminder", "Take a reminder away.", "id", id="like r1"),
     _tool("tasks", "Change their to-do list.", "do", do="add or done", title="for add", due="for add: a day like 2026-12-26", id="for done, like t1"),
+    _tool("plan_day", "Their plan for a day, which XENIO puts together. Use it whenever they tell what they will do or want to do: several things, study, sport, chores, how they imagine their day, also without the word plan. Also to add, change or take out something in it. Not for one single reminder.", "words",
+          words="everything they said about it, in their own words, nothing left out", day="today or tomorrow; leave out when they do not say"),
     _tool("outreach", "Their letters to companies: who was written to, who answered what, what comes next.", company="only this one", pause=("boolean", "true: stop all letters until they start it again")),
     _tool("search_web", "Search the web, for anything that you do not surely know or that changes.", "query", query="what to search for"),
     _tool("read_page", "Read one page.", "url", url="an address from search_web, or from them"),
@@ -112,10 +114,10 @@ TOOLS = [
     _tool("remember", "Keep something about them for good, only when they ask you to.", "fact", fact="one short sentence"),
 ]
 DOING = {"phone_messages": "Looking at your messages", "answer_message": "Writing the message", "look_calendar": "Looking at your calendar", "add_to_calendar": "Putting it in your calendar", "change_calendar": "Changing your calendar", "find_mail": "Looking through your mail",
-         "read_mail": "Reading the email", "find_chat": "Looking through our chats", "write_email": "Writing it", "open_draft": "Opening the letter", "settle_date": "Seeing to your calendar", "remind": "Setting the reminder", "evening_call": "Changing the evening call", "remove_reminder": "Taking the reminder away", "tasks": "Changing your list",
+         "read_mail": "Reading the email", "find_chat": "Looking through our chats", "write_email": "Writing it", "open_draft": "Opening the letter", "settle_date": "Seeing to your calendar", "remind": "Setting the reminder", "evening_call": "Changing the evening call", "remove_reminder": "Taking the reminder away", "tasks": "Changing your list", "plan_day": "Planning your day",
          "outreach": "Looking at your outreach", "search_web": "Searching the web", "read_page": "Reading a page", "weather": "Looking at the weather", "remember": "Keeping it in mind", "hang_up": "Hanging up"}
 
-ACTS = {"answer_message", "settle_date", "add_to_calendar", "change_calendar", "write_email", "remind", "evening_call", "remove_reminder", "tasks", "remember"}
+ACTS = {"answer_message", "settle_date", "add_to_calendar", "change_calendar", "write_email", "remind", "evening_call", "remove_reminder", "tasks", "plan_day", "remember"}
 READS = {"phone_messages", "find_chat", "look_calendar", "find_mail", "read_mail", "search_web", "read_page"}  # what other people wrote
 
 BRIEF = """You are XENIO, {name}'s personal assistant. You run on {name}'s own small server, and {name} talks to you on the phone{aloud}. {mac}
@@ -1050,6 +1052,16 @@ class Talk(Agenda, Planning, Practice):
         except ValueError:
             raise ValueError("due has to be a day like 2026-12-26") from None
         return self._add_task(turn, str(a.get("title") or ""), due)
+
+    def _t_plan_day(self, turn: Turn, a: dict, text: str) -> str:
+        given = str(a.get("words") or "")
+        said_day = str(a.get("day") or "").lower()
+        day = self.plan.day_of(said_day if said_day in ("today", "tomorrow") else None)
+        said = self.plan.tell(day, text if len(text) > len(given) else given)  # a small model shortens what you said
+        if said is None:
+            return "Nothing in that was about their day. Ask what they want to do."
+        told = self._after_plan(turn, self.plan.told, said)
+        return f"Done. The plan, say it like this: {told}"
 
     def _t_hang_up(self, turn: Turn, _a: dict, _text: str) -> str:
         if not turn.call:

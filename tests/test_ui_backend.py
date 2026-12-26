@@ -499,8 +499,8 @@ def test_xenios_cursor_follows_every_step_even_ones_over_in_a_flash(stack, monke
     assert wait_for(lambda: any(m.get("type") == "agentCursor" and m.get("action") == "type" and m.get("x") == 400 for m in drawn))
     cursor = [m for m in drawn if m.get("type") == "agentCursor" and not m.get("hide")]
     assert cursor[0] == {"type": "agentCursor", "x": 700, "y": 120, "w": 90, "h": 32, "action": "click", "label": "XENIO"}  # exactly where
-    for i in range(8):  # a pile-up: it goes straight to the latest, never lagging behind
-        step("browser.press", [10 + i, 10, 20, 20])
+    with steps.open("a") as out:  # a pile-up, there at once: it goes straight to the latest, never lagging behind
+        out.write("".join(json.dumps({"state": "acting", "at": time.time(), "action": "browser.press", "target": "", "rect": [10 + i, 10, 20, 20]}) + "\n" for i in range(8)))
     assert wait_for(lambda: any(m.get("type") == "agentCursor" and m.get("x") == 17 for m in drawn))
     assert not any(m.get("type") == "agentCursor" and m.get("x") in (12, 13, 14) for m in drawn)
     stack.loop.call_soon_threadsafe(ctl._work_ended)

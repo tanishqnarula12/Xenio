@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 
 from app.cloud.chats import bring
@@ -44,6 +45,15 @@ def known(store: MailStore, room: Mailroom, linked: bool) -> say.Known:
         ready, campaigns = {x["prospect"] for x in store.letters(("waiting", "failed"), 200) if x["mail"] and x["prospect"]}, room.outreach.state()
         return say.Known(campaigns, room.outreach.people(), ready, room.now(), digest(room, campaigns) if store.settings()["on"] else {})
     return say.Known(store.get("campaigns_there") or [], list((store.get("people_there") or {}).get("rows", {}).values()), set(store.get("ready_there") or []), room.now(), store.get("digest_there") or {})
+
+
+def _but_now(plan: dict | None) -> dict:
+    """A plan without what belongs to one answer only."""
+    return {k: v for k, v in (plan or {}).items() if k not in ("now", "said", "undo", "day")}
+
+
+def _no_plan(day: date) -> dict:
+    return {"day": day.isoformat(), "planned": False, "chill": False, "items": [], "events": []}
 
 
 class Line:
@@ -289,7 +299,7 @@ class Office:
                     self.store.put(f"{part}_there", self._seen.get(part))
             self._keep_people(back)
             if isinstance(back.get("plan"), dict) and back["plan"].get("today"):  # a server from before has none
-                self._plan = back["plan"]
+                self._keep_plan(back["plan"])
             you = {k: v for k, v in (self._seen.get("me") or {}).items() if k != "reads_pdf"}
             if you and you != {k: v for k, v in self.room.outreach.me().items() if k != "reads_pdf"}:
                 self.store.put("me", you)
@@ -354,18 +364,38 @@ class Office:
     # ---- your day (app/cloud/dayplan.py): it is kept on the server, so that it is the same on your phone and here ----
 
     def plan(self, op: str = "", p: dict | None = None) -> dict:
-        """For the page. {"on": False}: there is no server, or one from before that has no plan yet."""
+        """For the page. {"on": False} says why: "none", there is no server; "old", one from before that has no plan yet; "away", it does not answer."""
         if self.link is None:
-            return {"on": False}
+            return {"on": False, "why": "none"}
         if op:
-            self._plan = self._ask("POST", "/api/plan", {**(p or {}), "op": op}, 40)
-        elif self._plan is None:  # after that every hello brings it: the page never waits for a weak line
             try:
-                self._plan = self._ask("GET", "/api/plan", timeout=10.0)
+                self._keep_plan(self._ask("POST", "/api/plan", {**(p or {}), "op": op}, 40))
             except MailError as exc:
-                if self._plan is None:
-                    return {"on": False, "why": str(exc) if str(exc) == AWAY else ""}
-        return {**self._plan, "on": True, "away": bool(self.cloud_problem)}
+                raise MailError(OLDER) if "do not know that" in str(exc) else exc from None
+        elif self._plan is None:  # after that every hello brings it: the page never waits for a weak line
+            kept = self.store.get("plan_there") or {}
+            if kept.get("host") == self.link["host"] and kept.get("plan"):
+                self._plan = {**kept["plan"], "now": self.clock()}
+            else:
+                try:
+                    self._keep_plan(self._ask("GET", "/api/plan", timeout=10.0))
+                except MailError as exc:
+                    return {"on": False, "why": "away" if str(exc) == AWAY else "old"}
+        return {**self._today_s(self._plan or {}), "on": True, "away": bool(self.cloud_problem)}
+
+    def _keep_plan(self, plan: dict) -> None:
+        """Also on the disk: XENIO that was just opened on a weak line shows your day as it was, instead of nothing (2026-12-26)."""
+        same, self._plan = _but_now(self._plan) == _but_now(plan), plan
+        if not same:
+            self.store.put("plan_there", {"host": (self.link or {}).get("host"), "plan": _but_now(plan)})
+
+    def _today_s(self, plan: dict) -> dict:
+        """What was planned yesterday for tomorrow is today's, also while the server is away."""
+        today, there = self.room.now().date(), (plan.get("today") or {}).get("day")
+        if not there or there >= today.isoformat():
+            return plan
+        first = plan.get("tomorrow") or {}
+        return {**plan, "today": first if first.get("day") == today.isoformat() else _no_plan(today), "tomorrow": _no_plan(today + timedelta(days=1))}
 
     def plan_line(self) -> str:
         """One sentence for the morning, or "" when you planned nothing for today."""
@@ -387,7 +417,7 @@ class Office:
             return "Your server does not answer right now, so your plan is as it was. Say it again in a moment." if dayplan.about(text, today) else ""
         self._plan_open = self.clock() + PLAN_OPEN if out.get("open") else 0.0
         if isinstance(out.get("plan"), dict) and out["plan"].get("today"):
-            self._plan = out["plan"]
+            self._keep_plan(out["plan"])
             self._changed()
         return str(out.get("said") or "")
 
@@ -442,6 +472,8 @@ class Office:
     def _forget_seen(self) -> None:
         self._old = self._kept_at = 0.0
         self.store.put("seen_there", None)
+        self._plan = None
+        self.store.put("plan_there", None)
 
     def _there(self, op: str, p: dict) -> dict:
         if op == "prospect_send" and self._seen and "send_now" not in self._seen.get("knows", ()):

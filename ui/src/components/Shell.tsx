@@ -1,5 +1,5 @@
 import { gsap } from "gsap";
-import { Activity, Bot, Code2, CalendarClock, CheckSquare, Cpu, Database, GitBranch, GraduationCap, Home, Mail, Maximize2, MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PlugZap, Settings, ShieldCheck, Sunrise, UserRound, Wrench, X, type LucideIcon, Swords, Video } from "lucide-react";
+import { Activity, Bot, Code2, CalendarCheck2, CalendarClock, CheckSquare, Cpu, Database, GitBranch, GraduationCap, Home, Mail, Maximize2, MessageSquare, MessagesSquare, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, PlugZap, Settings, ShieldCheck, Sunrise, UserRound, Wrench, X, type LucideIcon, Swords, Video } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION, useReducedMotion } from "../motion/motion";
 import { Orb } from "../orb/Orb";
@@ -17,7 +17,7 @@ import { IconButton, Status, Time } from "./ui";
 import { useOrbState } from "./useOrbState";
 
 const ICONS: Record<PageId, LucideIcon> = {
-  home: Home, today: Sunrise, mail: Mail, chat: MessagesSquare, warroom: Swords, meetings: Video, agents: Bot, orchestration: GitBranch, tasks: CheckSquare, schedules: CalendarClock, tools: Wrench,
+  home: Home, today: Sunrise, myday: CalendarCheck2, mail: Mail, chat: MessagesSquare, warroom: Swords, meetings: Video, agents: Bot, orchestration: GitBranch, tasks: CheckSquare, schedules: CalendarClock, tools: Wrench,
   memory: Database, learn: GraduationCap, practice: Code2, profile: UserRound, activity: Activity, approvals: ShieldCheck, integrations: PlugZap, system: Cpu, settings: Settings,
 };
 
@@ -61,7 +61,8 @@ function StaleBanner() {
 function Sidebar({ page, rail }: { page: PageId; rail: boolean }) {
   const approvals = useAppState((s) => s.approvals.length);
   const { app } = useApp();
-  const letters = useResource((s) => app.api.mail(s), ["mail"]).data?.waiting.filter((l) => l.state !== "holding").length ?? 0;
+  const mail = useResource((s) => app.api.mail(s), ["mail"]).data;
+  const letters = mail?.waiting.filter((l) => l.state !== "holding").length ?? 0;
   const name = useAppState((s) => s.snapshot?.name ?? "Xenio");
   return (
     <nav className="sidebar" aria-label="Mission Control">
@@ -70,7 +71,7 @@ function Sidebar({ page, rail }: { page: PageId; rail: boolean }) {
         <span className="wordmark__full" aria-hidden={rail}>{name.toUpperCase()}</span>
       </a>
       <ul>
-        {PAGES.filter((p) => (!("hidden" in p) || (p.id === "approvals" && approvals > 0) || p.id === page) && !(BOTTOM_PAGES as readonly string[]).includes(p.id)).map((p) => {
+        {PAGES.filter((p) => (p.id !== "myday" || page === "myday" || mail?.where !== "mac") && /* it lives on your server */ (!("hidden" in p) || (p.id === "approvals" && approvals > 0) || p.id === page) && !(BOTTOM_PAGES as readonly string[]).includes(p.id)).map((p) => {
           const Icon = ICONS[p.id];
           const current = p.id === page;
           return (
@@ -261,7 +262,7 @@ export function Shell({ page, children }: { page: PageId; children: ReactNode })
       <div className="main-col">
         <TopBar page={page} onMenu={() => setNavOpen((o) => !o)} />
         <StaleBanner />
-        <main id="main" className={`content ${page === "home" || page === "chat" ? "content--home" : page === "practice" ? "content--wide" : page === "today" ? "content--day" : ""}`} tabIndex={-1}>{children}</main>
+        <main id="main" className={`content ${page === "home" || page === "chat" ? "content--home" : page === "practice" ? "content--wide" : page === "today" || page === "myday" ? "content--day" : ""}`} tabIndex={-1}>{children}</main>
       </div>
       {page !== "home" && page !== "chat" && page !== "practice" && <FloatingAssistant />}
       <Notices />

@@ -234,11 +234,12 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 
 ### My day
 
-**Say in the evening what tomorrow is for, and wake up to a day that is planned.** "Two hours for the assignment, gym at six, call mom." XENIO puts it between what is in your calendar, hard work first, with breaks and room to breathe. "You decide" plans it for you, and "nothing" makes it a chill day: XENIO stays quiet, unless something cannot wait.
+**Say in the evening what tomorrow is for, and wake up to a day that is planned.** "Two hours for the assignment, gym at six, call mom." XENIO puts it between what is in your calendar, hard work first, with breaks and room to breathe. Write or say it as it comes, in one long sentence and in any language: XENIO takes it apart. "You decide" plans it for you, and "nothing" makes it a chill day: XENIO stays quiet, unless something cannot wait.
 
-<img src="docs/media/my-day.webp" alt="Four screens of My day: planning by writing or with 'You decide' and 'Chill day', with the gym every day but Sunday at six; a planned day with what is on now and how long it still has; the daily things with their streaks, the to-do list and the week; and a chill day with nothing to do" width="100%">
-<sub>Real screens with an invented day. The same plan stands on the Mac's Today page.</sub>
+<img src="docs/media/my-day.webp" alt="Four screens of My day: one sentence written as it comes; the planned day with the question which of it is for every day; a day going on, with one thing open to change its name, time and length or delete it; and a chill day with nothing to do" width="100%">
+<sub>Real screens with an invented day. The same plan is in XENIO's window on the Mac, under My day.</sub>
 
+- **Everything can be changed.** Touch a thing to give it another name, time or length, move it to the other day or delete it, with Undo. Or write it: "jog at 7", "remove the gym", "add dinner at 8:30".
 - **The day repairs itself.** "I'm running late", "I need more time", "I'm tired": the rest is moved, and what does not fit any more goes to tomorrow, without a lecture.
 - **"What now?"** always has one answer. "I have half an hour" gets something that fits into it.
 - **What you do every day** is said once: "gym every day but Sunday at six". From then on it has its place in each day, with a streak that a chill day does not break.

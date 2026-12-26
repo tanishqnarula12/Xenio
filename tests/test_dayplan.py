@@ -377,3 +377,140 @@ def test_the_week_can_be_asked_for_and_switched_off(sunday):
 def test_no_goal_is_fine_too(sunday):
     pick_up(sunday, evenings(sunday, 10)[0])
     assert says(sunday, "no")[0].startswith("Okay, no goal. ")
+
+
+# ---- 2026-12-26: "it just added morning jog ... i can not update or delete anything" ----
+
+JOG = "morning jog at 8 am and im gonna start studying system design and basic of nlp"
+
+
+def dump(c):
+    wish(c, thing("Morning jog", 30, at="08:00", kind="move") | {"often": True}, thing("Start studying system design", 60) | {"often": True}, thing("Basics of NLP", 45) | {"often": True})
+
+
+def page(c, op, day=0, **more):
+    return c.ask("POST", "/api/plan", {"op": op, "day": (c.talk.plan.today() + timedelta(days=day)).isoformat(), **more})
+
+
+def ids(c, days=1):
+    return {x["title"]: x["id"] for x in plan_of(c, days)["items"]}
+
+
+def test_a_day_written_before_midnight_is_tomorrows_and_nothing_gets_lost(eve):
+    go_to(eve, 23.9, 0)
+    dump(eve)
+    got = page(eve, "tell", text=JOG)
+    assert [t for _, t in at(eve)] == ["Morning jog", "Study system design", "Basics of NLP", "One DSA problem"] and at(eve)[0][0] == "8 AM"
+    assert "8 AM is over for today, so I planned this for tomorrow." in got["said"] and got["day"] == got["tomorrow"]["day"] and plan_of(eve, 0) is None
+    assert not [t for t in got["todo"] if "NLP" in t["title"] or "design" in t["title"]]
+
+
+def test_without_a_time_a_late_evening_means_tomorrow_unless_you_say_today(eve):
+    go_to(eve, 22.5, 0)
+    wish(eve, thing("Essay", 90), thing("Maths", 60))
+    assert "Today is nearly over" in page(eve, "tell", text="essay and maths")["said"] and len(at(eve)) == 3
+    wish(eve, thing("Call mom", 10, kind="light"))
+    assert page(eve, "tell", text="call mom today")["day"] == eve.talk.plan.today().isoformat() and [t for _, t in at(eve, 0)][-1] == "Call mom"
+
+
+def test_a_time_that_is_over_with_today_in_your_words_gets_the_next_gap(eve):
+    go_to(eve, 14, 0)
+    wish(eve, thing("Jog", 30, at="08:00", kind="move"))
+    page(eve, "tell", text="jog at 8 am today, i missed it")
+    assert next(x for x in plan_of(eve, 0)["items"] if x["title"] == "Jog")["at"] > 14 * 60
+
+
+def test_your_words_name_the_day_and_not_the_page(eve):
+    wish(eve, thing("Essay", 60))
+    assert page(eve, "tell", day=0, text="tomorrow i write the essay")["day"] == (eve.talk.plan.today() + timedelta(days=1)).isoformat()
+
+
+def test_tomorrows_things_can_be_changed_deleted_and_brought_back(planned):
+    go_to(planned, 21, 0)
+    page(planned, "edit", 1, id=ids(planned)["Finish the assignment"], at="16:30", minutes=120, title="Finish the OS assignment")
+    assert ("4:30 PM", "Finish the OS assignment") in at(planned)
+    said = page(planned, "edit", 1, id=ids(planned)["Call the bank"], at="17:00")["said"]
+    assert "runs into" in said
+    got = page(planned, "remove", 1, id=ids(planned)["Gym"])
+    assert got["said"] == "Gym is out." and got["undo"] and "Gym" not in ids(planned)
+    page(planned, "restore", 1)
+    assert ("6 PM", "Gym") in at(planned)
+    page(planned, "other_day", 1, id=ids(planned)["Call the bank"])
+    assert "Call the bank" not in ids(planned) and "Call the bank" in ids(planned, 0)
+
+
+def test_what_you_change_pushes_only_what_is_in_its_way(planned):
+    before = dict((t, a) for a, t in at(planned, 0))
+    page(planned, "edit", id=ids(planned, 0)["Gym"], at="09:00")
+    after = dict((t, a) for a, t in at(planned, 0))
+    assert after["Gym"] == "9 AM" and after["Finish the assignment"] != before["Finish the assignment"] and after["Call the bank"] == before["Call the bank"]
+    with pytest.raises(Refused):
+        page(planned, "edit", id=ids(planned, 0)["Gym"], at="06:00")
+
+
+@pytest.mark.parametrize("text, out", [("remove the gym", "Gym"), ("no gym", "Gym"), ("delete call the bank from my plan", "Call the bank"), ("cancel gym today please", "Gym")])
+def test_taking_something_out_in_words_asks_no_model(planned, text, out):
+    planned.model.says = NabhError("provider", "down")
+    got = page(planned, "tell", text=text)
+    assert out not in ids(planned, 0) and len(ids(planned, 0)) == 2 and got["undo"]
+
+
+def test_another_time_in_words_asks_no_model_either(planned):
+    planned.model.says = NabhError("provider", "down")
+    page(planned, "tell", text="gym at 7 pm")
+    assert ("7 PM", "Gym") in at(planned, 0) and len(ids(planned, 0)) == 3
+    page(planned, "tell", text="remove the swimming")
+    assert len(ids(planned, 0)) == 3  # nothing like it is there, and it is no new thing called "remove the swimming"
+
+
+def test_then_and_after_that_keep_your_order(eve):
+    wish(eve, thing("Wake up", 10, at="07:00", kind="light"), thing("Gym", 60, kind="move") | {"then": True}, thing("College", 240, at="09:00"), thing("Sleep a bit", 45, kind="light") | {"then": True}, thing("Project", 90) | {"then": True})
+    eve.say("plan tomorrow: i wake up at 7 then gym, college from 9 to 1, after that sleep a bit and then the project, no dsa")
+    assert [t for _, t in at(eve)] == ["Gym", "College", "Sleep a bit", "Project"] and at(eve)[0][0] == "7 AM"
+
+
+def test_a_change_keeps_what_the_model_left_out(eve):
+    wish(eve, thing("NLP", 45, part="evening"), thing("Essay", 60))
+    page(eve, "tell", day=1, text="nlp in the evening and the essay")
+    order = [t for _, t in at(eve)]
+    wish(eve, *(thing(t, 0, id=f"p{order.index(t) + 1}") for t in order), thing("Dinner", 60, at="20:30", kind="people"))
+    page(eve, "tell", day=1, text="add dinner at 8 30")
+    nlp = next(x for x in plan_of(eve)["items"] if x["title"] == "NLP")
+    assert nlp["at"] >= 17 * 60 and nlp["minutes"] == 45
+
+
+def test_the_page_asks_once_what_is_for_every_day_and_you_choose(eve):
+    dump(eve)
+    got = page(eve, "tell", day=1, text=JOG)
+    assert got["ask"] == ["your morning jog", "study system design", "basics of NLP"]
+    got = page(eve, "habit_yes", which=[0, 1])
+    assert [h["title"] for h in got["habits"]] == ["Morning jog", "Study system design"] and got["ask"] == []
+    dump(eve)
+    assert page(eve, "tell", day=1, text=JOG)["ask"] == []
+
+
+def test_something_without_a_day_gets_one_or_goes(eve):
+    page(eve, "todo_plan", 1, id="7")
+    assert "Send the lab file" in ids(eve)
+    assert not [t for t in page(eve, "todo_drop", id="7")["todo"]] and not eve.store.get("finished", [])
+
+
+@pytest.mark.parametrize("text, is_", [(JOG, True), ("gym at 6 then i want to study maths and call mom", True), ("kal subah gym aur phir 9 baje study dsa at 9", True), ("remind me to go to the gym at 6 and study", False),
+                                       ("write a function and study the code at 5", False), ("i went to the gym at 6 and studied maths", False), ("what should i study at 6, maths or physics?", False), ("play some music", False)])
+def test_it_hears_when_somebody_tells_their_day(text, is_):
+    from app.cloud.dayplan import is_day
+
+    assert is_day(text) is is_
+
+
+def test_in_the_talk_it_is_a_plan_and_no_reminder(eve):
+    dump(eve)
+    eve.say(JOG)
+    assert len(at(eve)) == 4 and not eve.store.get("own_reminders", [])
+
+
+def test_what_goes_to_tomorrow_arrives_in_a_plan_that_is_there(planned):
+    wish(planned, thing("Essay", 60))
+    page(planned, "tell", day=1, text="essay tomorrow")
+    page(planned, "skip", id=ids(planned, 0)["Call the bank"])
+    assert "Call the bank" in ids(planned, 1)

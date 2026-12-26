@@ -32,22 +32,26 @@ TELL_WITHIN = 25  # minutes after it began; later than that nobody wants to hear
 AHEAD_BY = 20
 BEGINS = 5 * 60  # of a day that nobody planned: from here on your daily things stand in it
 NOTES, UNHEARD = 4, 2  # so many notes a day at most, and none any more once so many went by without a word from you
+NIGHTFALL, END_OF_DAY = 20 * 60, 24 * 60 - 1  # from the first on, what finds no room any more was meant for tomorrow
 GIVE_UP = 3  # evenings without an answer, and XENIO does not ask for a plan any more
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 WISH = """You turn what {name} says about {day} into a list. Reply with one JSON object only:
 {{"about": true when they say what they do, want or do not want on that day, or change the plan below; false for a question or anything else,
  "chill": true only when they want a free, restful day,
- "from": "HH:MM" only when they say when they get up or begin, else "",
+ "from": "HH:MM" only when they say when they get up or begin, else "" (getting up itself is no item),
  "until": "HH:MM" only when they say when they want to be finished, else "",
  "items": [{{"id": "p1 or t1 when it is one of those below, else empty",
    "title": "what it is, at most 7 words, as {name} would write it on a list, without its time and without how long",
    "minutes": how long it takes: what they said, else your honest guess,
    "at": "HH:MM" only when they named the clock time, else "",
+   "then": true only when they say that it comes right after the item that you listed just before it ("then", "after that", "phir", "uske baad"),
    "part": "morning" | "afternoon" | "evening" | "night" | "" only when they said so,
    "kind": "focus" (needs a fresh head: study, code, write) | "move" (sport) | "people" (seeing somebody) | "light" (calls, chores, shopping, errands),
    "must": true only when they say that it has to be done that day,
+   "often": true for what one does on many days: sport, a routine, or a subject that they begin to learn or prepare for; false for what is done once,
    "days": only when they say that they do it again and again: "daily", "weekdays" or the days like "mon,thu"; else ""}}]}}
+They talk as it comes to mind, in one long sentence, with wrong spelling and without commas. Take it apart: every single thing that they want to do is an item of its own, also those without a time. "wake up at 7 then yoga and i wanna start learning spanish and a bit of guitar" is yoga, learn Spanish, practise guitar. Two subjects are two items.
 List everything that they name, each thing once, and nothing that they do not name. What stands in the plan already (p1, p2 …) stays in the list with its id, unless they take it out. The time of day for "at 5" is the afternoon.
 Their words come through speech recognition: where a word makes no sense, take the one that sounds like it and fits. Any language is fine; keep their words for a thing.
 The calendar is there already: never list what stands in it.
@@ -69,6 +73,7 @@ _CHILLS = re.compile(r"\W*(?:(?:no|yes|yeah|hmm+|um+|well|i think|so|bro|xenio|j
                      r"(?:chill(?:ing)?|nothing(?: (?:much|special|at all|really|planned))?|rest(?:ing)?|relax(?:ing)?|(?:a )?(?:free|lazy|rest|chill|off) day|day off|holiday|no plans?|take it easy|sleep|kuch nahi+n?)(?: day)?(?: (?:for )?(?:tomorrow|today|only|day))*" + _S, re.IGNORECASE)
 _DECIDE = re.compile(r"\W*(?:(?:yes|ok(?:ay)?|xenio|bro)\W+)*(?:you (?:decide|choose|plan(?: it)?|tell me|pick)|(?:it(?:['’]?s| is) )?up to you|whatever you (?:think|say|want)|surprise me|as you (?:like|think)|tum(?:hi)? (?:batao|decide karo))" + _S, re.IGNORECASE)
 _NO_DSA = re.compile(r"\b(?:no|without|skip|not|don['’]?t (?:add|do|put))(?: any| the)? (?:dsa|leet ?code|gfg|coding)\b", re.IGNORECASE)
+_GETS_UP = re.compile(r"\W*(?:to )?(?:(?:wake|get|waking|getting) ?up|wake|uthna|utho|jagna)(?: early)?(?: at [\d:. ]+(?:[ap]m)?)?\W*", re.IGNORECASE)
 _DSA = re.compile(r"\b(?:dsa|leet ?code|gfg|geeks ?for ?geeks|coding problems?)\b", re.IGNORECASE)
 _N = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "half an": 0.5, "half": 0.5}
 _TIME = r"(?P<n>\d{1,3}|half an|" + "|".join(k for k in _N if " " not in k) + r")(?: free| more)? ?(?P<u>minutes?|mins?|hours?|hrs?)"
@@ -83,6 +88,11 @@ _NOT_NOW = re.compile(_HEY + r"(?:(?:do|move|push|put|shift) (?:(?:it|this|that)
 _TO = re.compile(_HEY + r"(?:move|shift|put|push|make|do) (?:my |the )?(?P<what>.{2,60}?) (?:to|at|for) (?P<h>\d{1,2})(?:[:. ](?P<m>[0-5]\d))?\s*(?P<half>[ap]\.?m\.?)?(?: ?o['’]?clock)?" + _S, re.IGNORECASE)
 _GOAL = re.compile(_HEY + r"(?:my |the )?goal (?:for )?(?:this|the|next)? ?week(?: is|:| will be)? (?:to )?(?P<goal>\w.{2,150}?)[\s.!]*", re.IGNORECASE)
 _TAKES_OUT = re.compile(r"\b(?:no|not|without|skip|remove|out|drop|cancel|delete|only|just|instead|forget|leave|nothing|don['’]?t|nahi[n]?|mat|hata\w*|chhod\w*)\b", re.IGNORECASE)
+_TODAY = re.compile(r"\b(?:today|tonight|now|aaj|abhi|this (?:morning|afternoon|evening))\b", re.IGNORECASE)
+_NAMES_DAY = re.compile(r"\b(today|tonight|tomorrow)\b", re.IGNORECASE)
+_ONE = r"(?P<what>(?:(?!\b(?:and|then|also|but|aur)\b)[^,;.\n]){2,60}?)"
+_REMOVE = re.compile(_HEY + r"(?:remove|delete|cancel|drop|skip|take out|get rid of|no more|no) (?:my |the )?" + _ONE + rf"(?: (?:from|out of|in|on) (?:(?:my|the|today['’]?s|tomorrow['’]?s) )?(?:plan|day|list|{_DAYS}))?" + _S, re.IGNORECASE)
+_AT_TIME = re.compile(_HEY + r"(?:(?:move|shift|put|push|make|do|change|no) )?(?:my |the )?" + _ONE + r" (?:to|at|for) (?P<h>\d{1,2})(?:[:. ](?P<m>[0-5]\d))?\s*(?P<half>[ap]\.?m\.?)?(?: ?o['’]?clock)?(?: instead)?" + _S, re.IGNORECASE)
 _LIST = re.compile(r"\b(?:list|to-?dos?|tasks?|everything|sab kuch)\b", re.IGNORECASE)
 _WORDS = re.compile(r"\w+")
 _EMPTY = {"the", "and", "for", "with", "your", "my", "today", "some", "do", "a", "to", "of", "go"}
@@ -125,6 +135,8 @@ class DayPlan:
         self._read: dict[str, tuple[float, list[dict]]] = {}
         self.habits = Habits(store, self.today, clock)
         self.offers: list[dict] = []  # what you may do every day, of what was just planned
+        self.short = ""  # what ``tell`` has to say beside the plan itself, for a page that shows it
+        self.told = date.min  # the day that it was for in the end
 
     # ---- which day ----
 
@@ -221,9 +233,9 @@ class DayPlan:
                 return [x for x in placing.whole([y for y in before["items"] if y["state"] in ("open", "moved")]) if not x.get("auto")]
         return []
 
-    def _dsa(self) -> dict | None:
+    def _dsa(self, day: date | None = None) -> dict | None:
         dsa = (self.store.get("mac") or {}).get("dsa") or {}
-        if not dsa.get("streak"):
+        if not dsa.get("streak") or day == self.today() and dsa.get("done") and dsa.get("day") == day.isoformat():
             return None
         n = max(1, int(dsa.get("goal") or 1))
         return self._item({"title": "One DSA problem" if n == 1 else f"{n} DSA problems", "minutes": min(100, 45 * n), "kind": "focus"}) | {"auto": "dsa"}
@@ -242,6 +254,8 @@ class DayPlan:
             minutes = 0
         minutes = max(10, min(600, minutes or {"focus": 60, "move": 60, "people": 60, "light": 20}[kind]))
         title = " ".join(clip(x.get("title"), 80).split())
+        title = re.sub(rf"^{placing._FOR.pattern}\W+(?:of )?(?=\w{{3}})", "", title, flags=re.IGNORECASE)  # "2 hrs maths"
+        title = re.sub(r"^(?:start|begin)(?:ing)? (?:to )?(stud|learn|practi[sc])(?:y|e)?(?:ing)?\b", lambda m: {"s": "Study", "l": "Learn", "p": "Practise"}[m[1][0].lower()], title, flags=re.IGNORECASE)
         return {"id": secrets.token_hex(3), "title": title[:1].upper() + title[1:], "minutes": minutes, "at": at, "fixed": at is not None, "part": x.get("part") if x.get("part") in placing.PARTS else "", "kind": kind, "must": x.get("must") is True, "state": "open"}
 
     # ---- making it ----
@@ -250,7 +264,7 @@ class DayPlan:
         """A new one: what stayed open, your daily things, and what of that day is behind you already."""
         gone = [x for x in (self.get(day) or {}).get("items", []) if x["state"] != "open"]
         items = [{**{k: v for k, v in x.items() if k not in ("done_at", "told")}, "at": None, "fixed": False, "state": "open", "id": secrets.token_hex(3), "again": True} for x in self.carried(day)]
-        items += [x for x in ([self._dsa()] if dsa else []) if x and not any(_DSA.search(y["title"]) for y in items + gone)]
+        items += [x for x in ([self._dsa(day)] if dsa else []) if x and not any(_DSA.search(y["title"]) for y in items + gone)]
         items += [self._habit(h) for h in self.habits.on(day) if not any(y.get("habit") == h["id"] for y in gone)]
         return {"day": day.isoformat(), "chill": False, "items": [*gone, *items], "left": [], "from": None, "until": None, "made": self.clock()}
 
@@ -298,7 +312,7 @@ class DayPlan:
         got = reader._ask(self.room.model(), [{"role": "system", "content": system}, {"role": "user", "content": f"<said>\n{inside(text[:3000])}\n</said>"}], 1100)
         if got.get("about") is not True:
             return None
-        items, seen = [], set()
+        items, seen, from_, before = [], set(), _hhmm(got.get("from")), ""
         for x in (got.get("items") if isinstance(got.get("items"), list) else [])[:MOST]:
             if not isinstance(x, dict):
                 continue
@@ -306,6 +320,7 @@ class DayPlan:
             n = int(key[1:]) - 1 if re.fullmatch(r"[pt]\d{1,2}", key) else -1
             if key.startswith("p") and 0 <= n < len(now):
                 old = now[n]
+                x = {k: v for k, v in x.items() if v not in ("", None, 0)} | ({"part": old["part"]} if not x.get("part") and old["part"] and at is None else {})  # what it leaves empty stays as it was
                 made = {**old, **{k: v for k, v in self._item({**old, **x, "title": x.get("title") or old["title"], "at": at if at is not None else old["at"] if old["fixed"] and not x.get("part") else None}).items() if k not in ("id", "state")}}
             else:
                 if key.startswith("t") and 0 <= n < len(todo):
@@ -315,14 +330,22 @@ class DayPlan:
                 made = self._item({**x, "at": at})
             if isinstance(x.get("days"), str) and (days := habits.days_of(x["days"].replace("daily", "every day"), loose=True)) and not _DSA.search(made["title"]):
                 made["days"] = days
+            if _GETS_UP.fullmatch(made["title"]):
+                from_, before = from_ if from_ is not None else at, "start"
+                continue
+            if x.get("then") is True and before and at is None:
+                made["after"] = before
+            if x.get("often") is True:
+                made["often"] = True
             if len(_WORDS.findall(made["title"])) and made["title"].lower() not in seen:
                 seen.add(made["title"].lower())
                 items.append(made)
+                before = made["id"]
         chill = got.get("chill") is True
         if not chill and not _TAKES_OUT.search(text):  # a small model forgets things that stood there: they only go when you say so
             there = {x["id"] for x in items}
             items = [*(x for x in now if x["id"] not in there and x["title"].lower() not in seen), *items]
-        return {"chill": chill, "from": _hhmm(got.get("from")), "until": _hhmm(got.get("until")), "items": items}
+        return {"chill": chill, "from": from_, "until": _hhmm(got.get("until")), "items": items}
 
     def _by_rule(self, plan: dict, text: str) -> dict | None:
         """The same without a model, when none answers: a plain list is understood all the same."""
@@ -337,13 +360,18 @@ class DayPlan:
         if plan is None or plan["chill"] or plan.get("alone"):
             plan = self.fresh(day, dsa=not _NO_DSA.search(text))
         before = {x["id"]: x["title"] for x in placing.whole([x for x in plan["items"] + plan["left"] if x["state"] == "open"])}
+        self.short, self.told = "", day
         if _CHILLS.fullmatch(text):
-            return self.chill(day)
+            self.short = self.chill(day)
+            return self.short
+        if said := self._one_change(plan, day, text):
+            self.short = said
+            return said
         try:
             wish = self._wish(plan, text)
         except (OverBudget, NabhError) as exc:
             log.info("No model for the plan: %s", exc)
-            wish = self._by_rule(plan, text)
+            wish = self._by_rule(plan, text) if not _REMOVE.fullmatch(text) else None
             if wish is None:
                 return "No model answers just now, and I did not get that by myself. Say it as a plain list: gym at 6, assignment for two hours, call mom."
         if wish is None:
@@ -353,23 +381,62 @@ class DayPlan:
         if wish["chill"]:
             wish["items"] = [x for x in wish["items"] if x["id"] not in before]  # what they still want to do on it
             if not wish["items"]:
-                return self.chill(day)
+                self.short = self.chill(day)
+                return self.short
         elif sum(bool(_DSA.search(x["title"])) for x in wish["items"]) > 1:
             wish["items"] = [x for x in wish["items"] if x.get("auto") != "dsa"]
         if not wish["items"]:
             return None if not before else self._empty(plan, day)
         often = [(x, x.pop("days")) for x in wish["items"] if x.get("days")]
         now_daily = [self._take(x, days) for x, days in often] if habits.days_of(text) else []  # a small model may only hear it where you said it
-        wish["items"] = self._daily(wish["items"], day)
-        plan |= {"chill": wish["chill"], **{k: wish[k] for k in ("from", "until") if wish[k] is not None}}
+        wish["items"], lead = self._daily(wish["items"], day), ""
+        new = [x for x in wish["items"] if x["id"] not in before]
+        over = [x for x in new if x["fixed"] and day == self.today() and x["at"] + x["minutes"] <= self.minute()]
+        if over and _TODAY.search(text):
+            for x in over:  # today it is, and that time has gone by: the next gap
+                x |= {"at": None, "fixed": False, "part": ""}
+            over = []
+        full = {"chill": wish["chill"], **{k: wish[k] for k in ("from", "until") if wish[k] is not None}}
+        if not over:
+            self._put(plan | full, wish["items"])  # plan | full is a new dict: this is only a try
+        if day == self.today() and not _TODAY.search(text) and new and (over or self.minute() >= NIGHTFALL and self._left_out(plan | full, wish["items"], new)):
+            lead = f"{at_clock(over[0]['at'])} is over for today, so I planned this for tomorrow. " if over else "Today is nearly over, so I planned this for tomorrow. "
+            day = self.told = day + timedelta(days=1)
+            plan = self.get(day)
+            if plan is None or plan["chill"] or plan.get("alone"):
+                plan = self.fresh(day, dsa=not _NO_DSA.search(text))
+            before = {x["id"]: x["title"] for x in placing.whole([x for x in plan["items"] + plan["left"] if x["state"] == "open"])}
+            named = {x["title"].lower() for x in new}
+            wish["items"] = self._daily([*(x for x in placing.whole([x for x in plan["items"] if x["state"] == "open"]) if x["title"].lower() not in named and not (x.get("auto") == "dsa" and any(_DSA.search(y["title"]) for y in new))), *new], day)
+            before = {k: t for k, t in before.items() if t.lower() not in named}
+        plan |= full
         self._put(plan, wish["items"])
         self._save(plan)
         there = {x["id"] for x in placing.whole(plan["items"] + plan["left"])}
         out = [t for k, t in before.items() if k not in there and not (plan["chill"] and _DSA.search(t))]
-        said = self.read(plan, out) + "".join(f" {habits.noun(h['title'])[:1].upper()}{habits.noun(h['title'])[1:]} is in it {self.habits.when(h)} from now on." for h in now_daily)
+        said = lead + self.read(plan, out)
+        more = "".join(f" {habits.noun(h['title'])[:1].upper()}{habits.noun(h['title'])[1:]} is in it {self.habits.when(h)} from now on." for h in now_daily)
+        self.short = " ".join(filter(None, [lead.strip() or f"Planned for {self.named(day)}.", *self._beside(plan, out), more.strip()]))
         self._list_left(plan)
         self.offers = [] if plan["chill"] else self.habits.offers(plan["items"], self.plans(), plan["day"])
-        return said
+        return said + more
+
+    def _left_out(self, plan: dict, items: list[dict], new: list[dict]) -> bool:
+        """Would something new find no place?"""
+        ids = {x["id"] for x in new}
+        return any((x.get("whole") or x["id"]) in ids for x in self._put({**plan, "items": list(plan["items"])}, items)["left"])
+
+    def _one_change(self, plan: dict, day: date, text: str) -> str:
+        """"Remove the jog", "jog at 7": one thing that stands there is taken out or gets another time, at once and for certain. "": it is more than that."""
+        if self.get(day) is None:
+            return ""
+        if (m := _REMOVE.fullmatch(text)) and (x := self.find(m["what"], day)):
+            return self.remove(day, x["id"])
+        if (m := _AT_TIME.fullmatch(text)) and int(m["h"]) < 24 and (x := self.find(m["what"], day)):
+            at = placing.hour(int(m["h"]), int(m["m"] or 0), m["half"] or "")
+            if day > self.today() or at > self.minute():
+                return self.edit(day, x["id"], at=at)
+        return ""
 
     def _empty(self, plan: dict, day: date) -> str:
         plan |= {"items": [x for x in plan["items"] if x["state"] != "open"], "left": []}
@@ -408,6 +475,13 @@ class DayPlan:
                 log.info("Not onto the list: %s", exc)
 
     def _list_left(self, plan: dict) -> None:
+        """What has no place goes on your list; of today, it goes to tomorrow, and you see that in the plan."""
+        if plan["day"] == self.today().isoformat() and plan["left"]:
+            plan["items"] += [{**x, "at": END_OF_DAY, "fixed": False, "state": "moved"} for x in plan["left"]]
+            rows, plan["left"] = plan["left"], []
+            self._save(plan)
+            self._onward(rows)
+            return
         for x in plan["left"]:
             if not x.get("auto"):
                 self._to_list(x["title"])
@@ -450,8 +524,20 @@ class DayPlan:
         """The plan as you hear it, with what became of everything that you named."""
         day = date.fromisoformat(plan["day"])
         items = [x for x in plan["items"] if x["state"] == "open"]
-        events = self.events(day)
-        said = [("A chill day with this, sir. " if plan["chill"] else "Okay, sir. ") + (self.in_a_row(items) if items else f"Nothing has its place {self.named(day)} yet.")]
+        said = [("A chill day with this, sir. " if plan["chill"] else "Okay, sir. ") + (self.in_a_row(items) if items else f"Nothing has its place {self.named(day)} yet."), *self._beside(plan, out)]
+        hard = sum(x["minutes"] for x in items if x["kind"] == "focus")
+        last = max([x["at"] + x["minutes"] for x in items] + [e["until"] for e in self.events(day)], default=0)
+        if hard >= 5 * 60:
+            said.append("That is a full day, with breaks between.")
+        elif items and last <= 18 * 60 + 30:
+            said.append("The evening is yours.")
+        return " ".join(said)
+
+    def _beside(self, plan: dict, out: list[str] | None) -> list[str]:
+        """What the list itself does not show."""
+        day = date.fromisoformat(plan["day"])
+        items = [x for x in plan["items"] if x["state"] == "open"]
+        events, said = self.events(day), []
         for x in items:
             if other := placing.clash(x, [(e["from"], e["until"], e["title"]) for e in events]):
                 said.append(f"Careful: {yours(x['title'])} runs into {yours(other)} in your calendar.")
@@ -461,14 +547,8 @@ class DayPlan:
             said.append(f"{self._names(again)} {'is' if len(again) == 1 else 'are'} from before.")
         if plan["left"]:
             n = len(plan["left"])
-            said.append(f"{self._names(plan['left'])} {'does' if n == 1 else 'do'} not fit in {'today' if day == self.today() else 'one day'}, so {'it goes' if n == 1 else 'they go'} on your to-do list.")
-        hard = sum(x["minutes"] for x in items if x["kind"] == "focus")
-        last = max([x["at"] + x["minutes"] for x in items] + [e["until"] for e in events], default=0)
-        if hard >= 5 * 60:
-            said.append("That is a full day, with breaks between.")
-        elif items and last <= 18 * 60 + 30:
-            said.append("The evening is yours.")
-        return " ".join(said)
+            said.append(f"{self._names(plan['left'])} {'does' if n == 1 else 'do'} not fit in {'today' if day == self.today() else 'one day'}, so {'it goes' if n == 1 else 'they go'} {'to tomorrow' if day == self.today() else 'on your to-do list'}.")
+        return said
 
     def line(self, day: date) -> str:
         """One sentence for the morning, or ""."""
@@ -539,21 +619,110 @@ class DayPlan:
         now, cur = self.minute(), self.current()
         return next((x for x in (self._live() or {}).get("items", []) if x["state"] == "open" and x is not cur and x["at"] + x["minutes"] > now and (cur is None or x["id"] != cur["id"])), None)
 
-    def find(self, words: str) -> dict | None:
+    def find(self, words: str, day: date | None = None) -> dict | None:
         """The open thing that you mean."""
-        mean = {w for w in _WORDS.findall(words.lower()) if len(w) > 2 and w not in _EMPTY}
-        items = [x for x in (self._live() or {}).get("items", []) if x["state"] == "open"]
-        hits = [(len(mean & set(_WORDS.findall(x["title"].lower()))), x) for x in items]
+        mean, k = {w for w in _WORDS.findall(words.lower()) if len(w) > 2 and w not in _EMPTY}, habits.key(words)
+        items = [x for x in (self.get(day or self.today()) or {}).get("items", []) if x["state"] == "open"]
+        hits = [(max(len(mean & set(_WORDS.findall(x["title"].lower()))), int(habits.same(k, habits.key(x["title"])))), x) for x in items]
         best = max((n for n, _ in hits), default=0)
         found = [x for n, x in hits if n == best]
         return found[0] if best and len({x.get("whole") or x["id"] for x in found}) == 1 else None
 
-    def _one(self, item_id: str) -> tuple[dict, dict]:
-        plan = self._live()
+    def _one(self, item_id: str, day: date | None = None) -> tuple[dict, dict]:
+        plan = self.get(day or self.today())
         x = next((x for x in (plan or {}).get("items", []) if x["id"] == item_id), None)
         if plan is None or x is None:
-            raise ValueError("that is not in your plan for today any more")
+            raise ValueError("that is not in your plan any more")
         return plan, x
+
+    # ---- changing one thing, today's or tomorrow's ----
+
+    def _makes_room(self, plan: dict, x: dict, day: date) -> list[dict]:
+        """What stands where ``x`` is now goes to another gap; what you gave a time yourself stays. Back: what found none."""
+        hit = [y for y in plan["items"] if y["state"] == "open" and y is not x and not y["fixed"] and y["at"] < x["at"] + x["minutes"] and y["at"] + y["minutes"] > x["at"]]
+        plan["items"].sort(key=lambda y: y["at"])
+        self._save(plan)
+        return self._again(plan, hit, self._begins(plan, day), day) if hit else []
+
+    def _begins(self, plan: dict, day: date) -> int:
+        return self.minute() + 5 if day == self.today() else plan["from"] if plan["from"] is not None else placing.START
+
+    @_alone
+    def edit(self, day: date, item_id: str, title: str = "", at: int | None = None, minutes: int | None = None) -> str:
+        """You change its name, its time or how long it takes."""
+        plan, x = self._one(item_id, day)
+        if at is not None and at != x["at"]:
+            if day == self.today() and at + 5 < self.minute():
+                raise ValueError(f"{at_clock(at)} is over for today")
+            x |= {"at": at, "fixed": True}
+            x.pop("told", None)
+        if title := " ".join(clip(title, 80).split()):
+            for y in plan["items"]:
+                if (y.get("whole") or y["id"]) == (x.get("whole") or x["id"]):
+                    y["title"] = title
+        if minutes is not None:
+            x["minutes"] = max(5, min(600, minutes))
+        left = self._makes_room(plan, x, day)
+        said = f"{yours(x['title'])[:1].upper()}{yours(x['title'])[1:]}: {at_clock(x['at'])}, {how_long(x['minutes'])}."
+        other = next((y["title"] for y in plan["items"] if y["state"] == "open" and y["id"] != x["id"] and y["fixed"] and y["at"] < x["at"] + x["minutes"] and y["at"] + y["minutes"] > x["at"]), "") or placing.clash(x | {"fixed": True}, [(e["from"], e["until"], e["title"]) for e in self.events(day)])
+        return said + (f" Careful: that runs into {yours(other)}." if other else "") + (f" {self._names(placing.whole(left))} found no room any more and waits for the day after." if left else "")
+
+    @_alone
+    def remove(self, day: date, item_id: str) -> str:
+        """Out of this day. ``restore`` brings it back."""
+        plan, x = self._one(item_id, day)
+        out = [y for y in plan["items"] if (y.get("whole") or y["id"]) == (x.get("whole") or x["id"])]
+        plan |= {"items": [y for y in plan["items"] if not any(y is z for z in out)], "out": out}
+        self._save(plan)
+        return f"{yours(x['title'])[:1].upper()}{yours(x['title'])[1:]} is out."
+
+    @_alone
+    def restore(self, day: date) -> str:
+        plan = self.get(day)
+        if plan is None or not plan.get("out"):
+            raise ValueError("there is nothing to bring back")
+        out = plan.pop("out")
+        plan["items"] = sorted([*plan["items"], *out], key=lambda y: y["at"])
+        self._save(plan)
+        return f"{yours(out[0]['title'])[:1].upper()}{yours(out[0]['title'])[1:]} is back."
+
+    @_alone
+    def add(self, day: date, item: dict) -> str:
+        """One more thing in that day, in the next gap that suits it. Raises when there is none."""
+        plan = self.get(day) or self.fresh(day)
+        x = {k: v for k, v in item.items() if k not in ("whole", "piece", "told", "done_at", "again")} | {"id": secrets.token_hex(3), "at": 0, "fixed": False, "state": "open"}
+        before = [dict(y) for y in plan["items"]]
+        if any(y["at"] is None for y in before):  # a day that begins with this
+            self._put(plan, [y for y in before if y["state"] == "open"])
+        if self._again(plan, [x], self._begins(plan, day), day):
+            plan["items"] = [y for y in plan["items"] if y["id"] != x["id"]]
+            self._save(plan)
+            raise ValueError(f"there is no room left {self.named(day)}")
+        at = next(y["at"] for y in plan["items"] if y["id"] == x["id"])
+        return f"{yours(x['title'])[:1].upper()}{yours(x['title'])[1:]}: {self.named(day)} at {at_clock(at)}."
+
+    @_alone
+    def other_day(self, day: date, item_id: str) -> str:
+        """Today's to tomorrow, tomorrow's to today."""
+        if day == self.today():
+            return self.skip(item_id)
+        plan, x = self._one(item_id, day)
+        said = self.add(self.today(), placing.whole([y for y in plan["items"] if (y.get("whole") or y["id"]) == (x.get("whole") or x["id"])])[0])
+        self.remove(day, item_id)
+        return said
+
+    def _onward(self, items: list[dict]) -> None:
+        """What goes to tomorrow, when tomorrow is planned already. Else the next plan takes it along by itself."""
+        day = self.today() + timedelta(days=1)
+        plan = self.get(day)
+        if plan is None or plan["chill"] or plan.get("alone"):
+            return
+        for x in items:
+            if not x.get("auto") and not any(y["title"].lower() == x["title"].lower() for y in plan["items"]):
+                try:
+                    self.add(day, x)
+                except ValueError:
+                    self._to_list(x["title"])
 
     def _what_next(self) -> str:
         x = self.upcoming()
@@ -592,21 +761,24 @@ class DayPlan:
             if (y.get("whole") or y["id"]) == (x.get("whole") or x["id"]) and y["state"] == "open":
                 y["state"] = "moved"
         self._save(plan)
+        self._onward(placing.whole([y for y in plan["items"] if (y.get("whole") or y["id"]) == (x.get("whole") or x["id"])]))
         if x.get("habit"):
             return f"Okay, not today: {yours(x['title'])}. {self._what_next()}"
         return f"Okay, {yours(x['title'])} goes to tomorrow. {self._what_next()}"
 
-    def _again(self, plan: dict, rest: list[dict], from_: int) -> list[dict]:
-        """Puts the rest of today once more. Back: what does not fit any more; it goes to tomorrow."""
+    def _again(self, plan: dict, rest: list[dict], from_: int, day: date | None = None) -> list[dict]:
+        """Puts the rest of the day once more. Back: what does not fit any more; it goes to the day after."""
         stay = [x for x in plan["items"] if not any(x is y for y in rest)]
         ready = [{**x, "fixed": x["fixed"] and x["at"] >= from_, "part": x["part"] if x["part"] in placing.PARTS and placing.PARTS[x["part"]][1] - from_ >= x["minutes"] else ""} for x in rest]
-        busy = [(e["from"], e["until"]) for e in self.events(self.today())] + [(x["at"], x["at"] + x["minutes"]) for x in stay if x["state"] == "open"]
+        busy = [(e["from"], e["until"]) for e in self.events(day or self.today())] + [(x["at"], x["at"] + x["minutes"]) for x in stay if x["state"] == "open"]
         end = max(plan["until"] or placing.END, min(placing.LATEST, from_ + 90))
         placed, left = placing.place(ready, busy, from_, end, self._best())
         plan["items"] = sorted([*stay, *placed, *({**x, "at": y["at"], "state": "moved"} for x in left for y in rest if y["id"] == x["id"])], key=lambda x: x["at"])
         for x in placed:
             x.pop("told", None)
         self._save(plan)
+        if left and (day or self.today()) == self.today():
+            self._onward(placing.whole(left))
         return left
 
     def _told_again(self, left: list[dict]) -> str:
@@ -865,16 +1037,26 @@ class DayPlan:
         planned = {x["title"].lower() for p in (self.get(self.today()), self.get(self.today() + timedelta(days=1))) if p for x in p["items"]}
         return {"open": [x["title"] for x in self.carried(self.today() if self.get(self.today()) is None else self.today() + timedelta(days=1))],
                 "today": self.shown(self.today()), "tomorrow": self.shown(self.today() + timedelta(days=1)), "week": self.week(), "now": self.clock(), "line": self.line(self.today()), "habits": self.habits.shown(),
+                "ask": [habits.noun(x["title"]) for x in self.store.get("plan_offer", [])],
                 "todo": [{**t, "planned": t["title"].lower() in planned} for t in self._todo()]}
 
     def act(self, op: str, p: dict) -> dict:
         """The page's own buttons, and those on a note."""
-        asked, item, said = str(p.get("day") or "today"), str(p.get("id") or ""), ""
+        asked, item, said, more = str(p.get("day") or "today"), str(p.get("id") or ""), "", {}
         day = next((d for d in (self.today(), self.today() + timedelta(days=1)) if d.isoformat() == asked), None) or self.day_of(asked)
         if op in ("done", "undo", "skip", "later", "more", "late", "easy"):
             self.heard()
         if op in ("done", "undo", "skip", "later"):
             said = getattr(self, op)(item)
+        elif op == "edit":
+            minutes = p.get("minutes")
+            said = self.edit(day, item, str(p.get("title") or ""), _hhmm(p.get("at")), minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None)
+        elif op == "remove":
+            said, more = self.remove(day, item), {"undo": day.isoformat()}
+        elif op == "restore":
+            said = self.restore(day)
+        elif op == "other_day":
+            said = self.other_day(day, item)
         elif op == "more":
             said = self.more(item)
         elif op == "late":
@@ -893,13 +1075,18 @@ class DayPlan:
             text = " ".join(str(p.get("text") or "").split())
             if not text:
                 raise ValueError("say what you want to get done")
-            said = self.tell(day, text) or "I did not get what to plan from that. Say it like: gym at 6, assignment for two hours, call mom."
-        elif op == "habit_add":
-            text = " ".join(str(p.get("text") or "").split())[:200]
-            items = habits.things(text)
-            if not items:
+            said, day = self.understand(day, text)
+            more = {"day": day.isoformat(), **({"undo": day.isoformat()} if said.endswith(" is out.") and (self.get(day) or {}).get("out") else {})}
+        elif op == "habit_add":  # a page from before: its own line for daily things
+            text = " ".join(str(p.get("text") or "").split())[:400]
+            if not habits.things(text):
                 raise ValueError("say what you do every day, like: gym at 6")
-            said = self.every_day([{**x, "fixed": x["at"] is not None} for x in items], habits.days_of(text, loose=True) or habits.ALL)
+            said, _ = self.understand(day, text if habits.days_of(text) else f"every day {text}")
+        elif op in ("habit_yes", "habit_no"):
+            offers, only = self.store.get("plan_offer", []), p.get("which")
+            offers = [x for i, x in enumerate(offers) if not isinstance(only, list) or i in only]
+            self.store.put("plan_offer", [])
+            said = (self.every_day(offers, habits.ALL) if op == "habit_yes" else "Okay, only this time.") if offers else ""
         elif op == "habit_drop":
             said = self.not_daily(item)
         elif op == "habit_change":
@@ -911,15 +1098,52 @@ class DayPlan:
             self.watch.add_task(str(p.get("title") or ""))
         elif op == "todo_done":
             self.watch.finish_task(item)
+        elif op == "todo_drop":
+            self.watch.finish_task(item, did=False)
+        elif op == "todo_plan":
+            task = next((t for t in self._todo() if t["id"] and t["id"] == item), None)
+            if task is None:
+                raise ValueError("that is not on your list any more")
+            said = self.add(day, self._item({"title": task["title"]}))
         elif op:
             raise ValueError("I do not know that")
-        return {**self.state(), "said": said}
+        return {**self.state(), "said": said, **more}
+
+    def understand(self, day: date, text: str) -> tuple[str, date]:
+        """Whatever you write in the one line of the page: a whole day, one more thing, a change, or something for every day. Back: what to say, and the day it was for."""
+        if (words := {w.lower() for w in _NAMES_DAY.findall(text)}) and len({w.replace("tonight", "today") for w in words}) == 1:
+            day = self.day_of(words.pop())  # your words count, not what the page showed
+        if (m := _PLAN.fullmatch(text)) and _WORDS.search(m["rest"]):
+            text = m["rest"].strip(" ,.:;-")
+        self.store.put("plan_offer", [])
+        if wish := habits.wanted(text):
+            return self.every_day([{**x, "fixed": x["at"] is not None} for x in wish[0]], wish[1]), day
+        if self.tell(day, text) is None:
+            return "I did not get what to plan from that. Say it like: gym at 6, assignment for two hours, call mom.", day
+        offers, self.offers = self.offers, []
+        if offers:
+            self.habits.was_asked(offers)
+            self.store.put("plan_offer", offers)
+        return self.short, self.told
+
+
+_ORDER = re.compile(_HEY + r"(?:put|add|set|book|schedule|create|make|move|change|cancel|delete|remove|ask|check|look|start|pause|stop|explain|give|let|read|write|summari[sz]e|translate|fix|build|run|use|mark|note|remember)\b", re.IGNORECASE)
+_PAST = re.compile(r"\b(?:went|did|was|were|had|yesterday|used to|if|because)\b", re.IGNORECASE)
+
+
+def is_day(text: str) -> bool:
+    """"Morning jog at 8 and I'm gonna start studying system design": somebody tells their day without saying "plan". Two things at least, and one with a time."""
+    if "?" in text or not 6 <= len(text.split()) <= 150 or habits._ELSE.match(text) or _ORDER.match(text) or _PAST.search(text):
+        return False
+    rows = placing.cut(text)
+    known = [x for x in rows if x["kind"] != "light" or re.search(r"\b(?:call|buy|clean|laundry|cook|shop\w*)\b", x["title"], re.IGNORECASE)]
+    return len(known) >= 2 and any(x["at"] is not None or x["part"] for x in rows)
 
 
 def about(text: str, today: bool) -> bool:
     """Is this for the plan? For your Mac, which hands such words to the server. ``today``: there is a plan for today, so "done" and "I am running late" mean something."""
     always = (_PLAN, _CHANGE, _SHOW, _CHILL_DAY, _GOAL, habits.OUT, habits.SHOW)
-    return habits.wanted(text) is not None or any(r.fullmatch(text) for r in (*always, *((_LATE, _EASY, _NEXT, _FREE, _DONE, _LONGER, _NOT_NOW, _TO) if today else ())))
+    return is_day(text) or habits.wanted(text) is not None or any(r.fullmatch(text) for r in (*always, *((_LATE, _EASY, _NEXT, _FREE, _DONE, _LONGER, _NOT_NOW, _TO) if today else ())))
 
 
-__all__ = ["DayPlan", "TAG", "about"]
+__all__ = ["DayPlan", "TAG", "about", "is_day"]

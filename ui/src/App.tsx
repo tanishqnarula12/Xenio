@@ -9,6 +9,7 @@ import { useRoute, type Route, PAGES } from "./state/router";
 
 // Home is the first screen; every other page loads when it is first opened.
 const TodayPage = lazy(() => import("./pages/Today").then((m) => ({ default: m.TodayPage })));
+const MyDayPage = lazy(() => import("./plan/MyDayPage").then((m) => ({ default: m.MyDayPage })));
 const MailPage = lazy(() => import("./pages/Mail").then((m) => ({ default: m.MailPage })));
 const ChatPage = lazy(() => import("./pages/Chat").then((m) => ({ default: m.ChatPage })));
 const WarRoomPage = lazy(() => import("./pages/WarRoom").then((m) => ({ default: m.WarRoomPage })));
@@ -32,6 +33,7 @@ export function Page({ route }: { route: Route }) {
   switch (route.page) {
     case "home": return <HomePage />;
     case "today": return <TodayPage />;
+    case "myday": return <MyDayPage />;
     case "chat": return <ChatPage />;
     case "mail": return <MailPage param={route.param} />;
     case "agents": return <AgentsPage />;

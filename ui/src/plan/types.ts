@@ -11,8 +11,12 @@ export interface PlanState {
   week: { day: string; planned: boolean; chill: boolean; done: number; all: number }[];
   goal: { text: string; week: string; done: boolean | null } | null;
   habits?: Habit[];
+  /** what you may want every day, of what you just planned: XENIO asks once */
+  ask?: string[];
   said?: string;
+  /** the day that your words were for in the end */ day?: string;
+  /** the day in which the last thing that you deleted can come back */ undo?: string;
 }
 /** On the Mac: `on` false without a server, or with one from before; `away`: the server does not answer now. */
-export type PlanHere = { on: false; why?: string } | (PlanState & { on: true; away: boolean });
+export type PlanHere = { on: false; why?: "none" | "old" | "away" } | (PlanState & { on: true; away: boolean });
 export type PlanAct = (op: string, more?: Record<string, unknown>) => Promise<PlanState>;

@@ -162,6 +162,11 @@ class Planning:
             lead = words._FILLER.match(m["rest"])
             day, rest = plan.day_of(m["d1"] or m["d2"] or m["d3"] or (lead["d"] if lead else None)), m["rest"][lead.end() if lead else 0:].strip()
             return self._tell_plan(turn, day, rest) if _THINGS.search(rest) else self._ask_plan(turn, day)
+        if words.is_day(text):
+            day = plan.day_of(named[1] if len(named := words._NAMES_DAY.split(text)) == 3 else None)
+            said = plan.tell(day, text)
+            if said is not None:
+                return self._after_plan(turn, plan.told, said)
         if words._CHANGE.fullmatch(text):
             day = plan.day_of("tomorrow" if re.search(r"\btomorrow", text, re.IGNORECASE) else "today" if re.search(r"\btoday", text, re.IGNORECASE) or plan.get(plan.today()) and not plan.get(plan.next_day()) else None)
             rest = re.sub(r"^\W*(?:change|update|edit) .{0,20}?plan\b(?: for (?:today|tomorrow))?", "", text, flags=re.IGNORECASE).strip(" ,.:;-")
@@ -250,5 +255,5 @@ class Planning:
 
     def _tell_plan(self, turn, day: date, rest: str) -> str:
         said = self.plan.tell(day, rest)
-        return self._ask_plan(turn, day) if said is None else self._after_plan(turn, day, said)
+        return self._ask_plan(turn, day) if said is None else self._after_plan(turn, self.plan.told, said)
 

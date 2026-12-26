@@ -67,12 +67,15 @@ describe("accessibility", () => {
   });
 
   it("marks the current page and moves between pages by keyboard", async () => {
-    await renderApp(new FakeApi(), "warroom");
+    const api = new FakeApi();
+    api.post = { ...api.post, where: "cloud" }; // with a server, which keeps My day
+    await renderApp(api, "warroom");
     const nav = screen.getByRole("navigation", { name: "Mission Control" });
     expect(screen.getByRole("link", { name: "War Room" })).toHaveAttribute("aria-current", "page");
-    // wordmark + 12 everyday pages (DSA has its own; Today, the daily brief, since 2026-12-11; Mail since 2026-12-23) + Profile and Settings at the bottom
-    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(15);
+    // wordmark + 13 everyday pages (DSA has its own; Today, the daily brief, since 2026-12-11; Mail since 2026-12-23; My day since 2026-12-26) + Profile and Settings at the bottom
+    expect(nav.querySelectorAll("a[href^='#/']").length).toBe(16);
     expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute("href", "#/today");
+    expect(screen.getByRole("link", { name: "My day" })).toHaveAttribute("href", "#/myday");
     expect(screen.queryByRole("link", { name: "Approvals" })).toBeNull(); // shown only while something waits
     expect(nav.querySelector(".sidebar-foot a[href='#/settings']")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Meetings" })).toBeInTheDocument();

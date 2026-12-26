@@ -11,6 +11,7 @@ MEALS = ((13 * 60, 13 * 60 + 45), (20 * 60, 20 * 60 + 40))
 PARTS = {"morning": (5 * 60, 12 * 60), "afternoon": (12 * 60, 17 * 60), "evening": (17 * 60, 22 * 60 + 30), "night": (20 * 60, LATEST)}
 BEST = {"focus": ("morning", "afternoon", "evening"), "move": ("evening", "morning"), "people": ("afternoon", "evening"), "light": ("afternoon", "evening")}  # which part suits what
 KINDS = tuple(BEST)
+IN_ONE_PART = 150  # of what needs a fresh head, before the next part of the day gets the rest
 LONGEST_GO, FULL = 100, 6 * 60  # one go at something hard, and how much of that a day holds
 STEP = 5
 
@@ -53,19 +54,20 @@ def _free(taken: list[tuple[int, int]], start: int, end: int) -> list[tuple[int,
     return [(a, b) for a, b in out if b > a]
 
 
-def rest_after(minutes: int) -> int:
-    return 15 if minutes > 45 else 10
+def rest_after(x: dict, at: int) -> int:
+    return 30 if x["kind"] == "move" and at < 12 * 60 else 15 if x["minutes"] > 45 else 10  # after sport in the morning you wash and have breakfast
 
 
 def place(items: list[dict], busy: list[tuple[int, int]], start: int = START, end: int = END, best: str = "morning") -> tuple[list[dict], list[dict]]:
     """(what has its time now, in order; what does not fit). ``busy``: your calendar. An item: {"id", "minutes", "at", "fixed", "part", "kind", "must"}."""
     placed, left = [dict(x) for x in items if x["fixed"] and x["at"] is not None], []
-    taken = [(a - 10, b + 10) for a, b in busy] + [(x["at"] - 10, x["at"] + x["minutes"] + rest_after(x["minutes"])) for x in placed]
+    taken = [(a - 10, b + 10) for a, b in busy] + [(x["at"] - 10, x["at"] + x["minutes"] + rest_after(x, x["at"])) for x in placed]
     meals = [m for m in MEALS if start < m[0]]
-    hard = 0
+    hard, in_part = 0, dict.fromkeys(PARTS, 0)
     order = {"focus": 0, "people": 1, "light": 2, "move": 1}
     loose = [x for x in items if not (x["fixed"] and x["at"] is not None)]
-    for x in sorted(loose, key=lambda x: (not x["must"], order[x["kind"]], -x["minutes"] * (x.get("piece") or [0, 1])[1] if x["kind"] == "focus" else 0, x.get("whole") or "", (x.get("piece") or [0])[0])):  # Python keeps your own order where these are the same
+    ends = lambda key: max((p["at"] + p["minutes"] for p in placed if key and key in (p["id"], p.get("whole"))), default=None)  # noqa: E731
+    for x in _in_turn(loose, key=lambda x: (not x["must"], order[x["kind"]], x.get("auto") == "dsa", -x["minutes"] * (x.get("piece") or [0, 1])[1] if x["kind"] == "focus" else 0, x.get("whole") or "", (x.get("piece") or [0])[0])):  # Python keeps your own order where these are the same
         if x["kind"] == "focus" and hard + x["minutes"] > FULL and not x["must"]:
             left.append({**x, "at": None})
             continue
@@ -73,8 +75,9 @@ def place(items: list[dict], busy: list[tuple[int, int]], start: int = START, en
         until = max(end, PARTS[x["part"]][1]) if x["part"] in ("evening", "night") else end
         from_ = min(start, PARTS[x["part"]][0] + 60) if x["part"] == "morning" and start == START else start
         after = max((p["at"] + p["minutes"] for p in placed if p.get("whole") and p.get("whole") == x.get("whole")), default=0)  # the second half comes after the first one
-        at = None
-        for low, high in [*(PARTS[w] for w in ways), (0, 24 * 60)]:
+        at, right_after = None, start if x.get("after") == "start" else ends(x.get("after"))  # "then", "after that": it follows what you named before it, as soon as there is room
+        light = [w for w in ways if x["kind"] != "focus" or x["part"] or x["must"] or x.get("whole") or in_part[w] + x["minutes"] <= IN_ONE_PART]  # three hard things in a row leave nobody a head for the third
+        for low, high in [*([(right_after, 24 * 60)] if right_after is not None and x["part"] not in PARTS else ()), *(PARTS[w] for w in [*light, *(w for w in ways if w not in light)]), (0, 24 * 60)]:
             for a, b in _free(taken + meals, max(from_, low, after), until):
                 a = _round(a, 15 if x["minutes"] >= 45 else STEP)
                 if a < high and a + x["minutes"] <= b:
@@ -85,10 +88,24 @@ def place(items: list[dict], busy: list[tuple[int, int]], start: int = START, en
         if at is None:
             left.append({**x, "at": None})
             continue
-        hard += x["minutes"] if x["kind"] == "focus" else 0
+        if x["kind"] == "focus":
+            hard += x["minutes"]
+            in_part["morning" if at < 12 * 60 else "afternoon" if at < 17 * 60 else "evening"] += x["minutes"]
         placed.append({**x, "at": at})
-        taken.append((at, at + x["minutes"] + rest_after(x["minutes"])))
+        taken.append((at, at + x["minutes"] + rest_after(x, at)))
     return sorted(placed, key=lambda x: x["at"]), left
+
+
+def _in_turn(items: list[dict], key) -> list[dict]:
+    """Sorted, but what comes after something else is looked at after it."""
+    out: list[dict] = []
+    waiting = sorted(items, key=key)
+    while waiting:
+        ids = {i for x in waiting for i in (x["id"], x.get("whole")) if i}
+        x = next((x for x in waiting if x.get("after") not in ids - {x["id"], x.get("whole")}), waiting[0])  # two that wait for each other: the first one
+        waiting.remove(x)
+        out.append(x)
+    return out
 
 
 def arrange(items: list[dict], *day) -> tuple[list[dict], list[dict]]:

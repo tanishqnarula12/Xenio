@@ -24,18 +24,19 @@ def linked(office, tmp_path):  # noqa: F811
 
 
 def test_without_a_server_there_is_no_plan(office):  # noqa: F811
-    assert office.plan() == {"on": False} and office.about_plan("plan tomorrow") == "" and office.plan_line() == ""
+    assert office.plan() == {"on": False, "why": "none"} and office.about_plan("plan tomorrow") == "" and office.plan_line() == ""
 
 
 def test_a_server_from_before_has_none_either(linked):
-    linked._plan, real = None, linked._ask
+    linked._forget_seen()
+    real = linked._ask
 
     def old(method, path, *a, **k):
         if path == "/api/plan":
             raise MailError("not found")
         return real(method, path, *a, **k)
     linked._ask = old
-    assert linked.plan() == {"on": False, "why": ""} and linked.about_plan("plan tomorrow") == ""
+    assert linked.plan() == {"on": False, "why": "old"} and linked.about_plan("plan tomorrow") == ""
 
 
 def test_the_page_shows_and_changes_the_server_s_plan(linked):
@@ -43,7 +44,7 @@ def test_the_page_shows_and_changes_the_server_s_plan(linked):
     assert s["on"] is True and s["away"] is False and s["today"]["planned"] is False
     s = linked.plan("chill", {"day": s["today"]["day"]})
     assert s["today"]["chill"] and s["said"].startswith("Chill day it is") and linked.plan()["today"]["chill"] and linked.plan_line() == "It is your chill day: nothing is planned."
-    with pytest.raises(MailError):
+    with pytest.raises(MailError, match="press Update the server"):  # a server from before does not know this button yet
         linked.plan("fly", {})
 
 
@@ -63,6 +64,25 @@ def test_when_the_server_is_away_it_says_so_and_claims_nothing(linked):
     linked.wire.down = True
     assert linked.about_plan("plan tomorrow: gym").startswith("Your server does not answer right now") and linked.about_plan("hello") == ""
     assert linked.plan()["on"] is True and linked.plan()["away"] is True  # what it knows stays there
+
+
+def test_just_opened_on_a_weak_line_it_shows_the_day_as_it_was(linked):
+    linked.plan("chill", {"day": "tomorrow"})
+    linked.hello()
+    linked._plan, linked.wire.down, linked.cloud_problem = None, True, "XENIO Cloud cannot be reached right now"
+    s = linked.plan()
+    assert s["on"] is True and s["away"] is True and s["tomorrow"]["chill"] and "said" not in s and s["now"]
+    linked.at.at += 86400  # the night passed, and it still does not answer: what was tomorrow is today
+    after = linked.plan()
+    assert after["today"] == s["tomorrow"] and after["today"]["chill"] and after["tomorrow"]["planned"] is False and after["tomorrow"]["day"] > after["today"]["day"]
+    linked.at.at += 3 * 86400
+    assert linked.plan()["today"]["planned"] is False  # days ago is nobody's today
+
+
+def test_away_and_nothing_known_says_away(linked):
+    linked._forget_seen()
+    linked.wire.down = True
+    assert linked.plan() == {"on": False, "why": "away"}
 
 
 @pytest.mark.parametrize("text, today, ours", [("plan tomorrow: gym at 6", False, True), ("what's my plan", False, True), ("I'm running late", False, False), ("I'm running late", True, True), ("what's next", False, False),
