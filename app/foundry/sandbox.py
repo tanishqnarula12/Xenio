@@ -1,6 +1,6 @@
 """A real wall around code XENIO did not write: macOS ``sandbox-exec``. Used for installing dependencies and for running skills.
 
-Your home folder cannot be read, writes go only where allowed, the network is off unless this step needs it, nothing inherits your environment or keys, and time and file size are limited. Where the sandbox is not available, this refuses: it never quietly runs the same thing without it.
+Your home folder cannot be read, writes go only where allowed, the network is off unless this step needs it, nothing inherits your environment or keys, and time, memory, processes and file size are limited (limits.py). Where the sandbox is not available, this refuses: it never quietly runs the same thing without it.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+from app.foundry import limits as bounds
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 _KEEP_ENV = ("LANG", "LC_ALL", "TERM")
@@ -31,14 +33,21 @@ class SandboxResult:
     output: str
     seconds: float
     timed_out: bool = False
+    stopped: str = ""  # "memory" or "processes" when it used more than it may; the output's last line says so in words
 
     @property
     def ok(self) -> bool:
-        return self.code == 0 and not self.timed_out
+        return self.code == 0 and not self.timed_out and not self.stopped
 
 
 def available() -> bool:
-    return sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC)
+    return sys.platform == "darwin" and os.path.exists(SANDBOX_EXEC) and bounds.available()
+
+
+def _mark() -> bounds.Mark:
+    if not available():
+        raise SandboxUnavailable("this Mac has no sandbox-exec, or cannot limit what runs in it, so XENIO will not run this")
+    return bounds.Mark()
 
 
 def _quote(path: Path | str) -> str:
@@ -67,62 +76,92 @@ def profile(writable: list[Path], readable: list[Path] | None = None, network: b
 
 def tool_roots(*programs: str) -> list[Path]:
     """Where a tool's own files live, if that is inside the home folder (uv's Python, nvm's Node): they have to stay readable for it to run at all."""
-    home = Path.home().resolve()
     found = []
     for program in programs:
         path = shutil.which(program) if not os.path.isabs(program) else program
         if not path:
             continue
-        real = Path(path).resolve()
-        for candidate in (real, Path(path)):
-            if candidate.is_relative_to(home):
-                found.append(candidate.parent.parent)
+        for candidate in (Path(path).resolve(), Path(path)):
+            found += install_of(candidate)
     return list(dict.fromkeys(found))
 
 
-def run(argv: list[str], cwd: Path, writable: list[Path], *, readable: list[Path] | None = None, network: bool = False, timeout: float = 300.0, env: dict | None = None, home: Path | None = None, cpu_seconds: int = 900, file_mb: int = 1024, stdin: str | None = None, localhost: bool = False, protected: list[Path] | None = None, on_start=None) -> SandboxResult:
-    if not available():
-        raise SandboxUnavailable("this Mac has no sandbox-exec, so XENIO will not run this")
+def install_of(program: Path) -> list[Path]:
+    """The folders a program in the home folder is installed in: the one above its bin. But ~/bin and ~/.local/bin are shared by everything: above
+    them are your home folder itself and ~/.local, where XENIO and other apps keep their data. From those only the programs and their libraries."""
+    home = Path.home().resolve()
+    if not program.is_relative_to(home):
+        return []
+    above = program.parent.parent
+    if program.parent == home or program == home:
+        return [program]
+    if above == home:
+        return [program.parent] if program.parent.name == "bin" else [program]
+    if above == home / ".local":
+        return [program.parent, above / "lib"]
+    return [above]
+
+
+def run(argv: list[str], cwd: Path, writable: list[Path], *, readable: list[Path] | None = None, network: bool = False, timeout: float = 300.0, env: dict | None = None, home: Path | None = None, cpu_seconds: int = 900, file_mb: int = 1024, stdin: str | None = None, localhost: bool = False, protected: list[Path] | None = None, on_start=None, limits: bounds.Limits | None = None) -> SandboxResult:
+    mark, limits = _mark(), limits or bounds.default()
     handle, rules = tempfile.mkstemp(suffix=".sb")
-    os.write(handle, profile(writable, readable, network, home, localhost, protected).encode())
+    os.write(handle, (profile(writable, readable, network, home, localhost, protected) + mark.rule).encode())
     os.close(handle)
     clean = {k: os.environ[k] for k in _KEEP_ENV if k in os.environ}  # nothing else: no keys, no tokens, no agent environment
     clean.update({"PATH": _SYSTEM_PATH, "CI": "1", "NO_COLOR": "1"})
     clean.update(env or {})
-    limited = ["/bin/sh", "-c", f'ulimit -t {int(cpu_seconds)}; ulimit -f {int(file_mb) * 2048}; exec "$@"', "sh", *argv]  # -f counts 512-byte blocks
+    limited = bounds.shell(argv, limits, cpu_seconds=cpu_seconds, file_mb=file_mb)
     started = time.monotonic()
     try:
         proc = subprocess.Popen([SANDBOX_EXEC, "-f", rules, *limited], cwd=str(cwd), env=clean, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
-        if on_start is not None:
-            on_start(proc)
-        try:
-            output, _ = proc.communicate(stdin, timeout=timeout)
-            return SandboxResult(proc.returncode, output[-MAX_OUTPUT:], round(time.monotonic() - started, 1))
-        except subprocess.TimeoutExpired:
+        timed_out = False
+        with bounds.Watch(proc, mark, limits) as watch:
+            if on_start is not None:
+                on_start(proc)
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            output, _ = proc.communicate()
-            return SandboxResult(None, (output or "")[-MAX_OUTPUT:], round(time.monotonic() - started, 1), True)
+                output, _ = proc.communicate(stdin, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                watch.end()  # also what left the group and still holds the output open
+                output, _ = proc.communicate()
+        output, seconds = (output or "")[-MAX_OUTPUT:], round(time.monotonic() - started, 1)
+        if watch.stopped:
+            return SandboxResult(proc.returncode, _said(output, limits.words(watch.stopped)), seconds, stopped=watch.stopped)
+        return SandboxResult(None if timed_out else proc.returncode, output, seconds, timed_out)
     finally:
         os.unlink(rules)
 
 
-def spawn(argv: list[str], cwd: Path, writable: list[Path], *, readable: list[Path] | None = None, env: dict | None = None, log: Path | None = None, cpu_seconds: int = 7200) -> subprocess.Popen:
-    """Something that keeps running, like a preview of an app, inside the same wall. It can talk to itself on localhost and to nothing else."""
-    if not available():
-        raise SandboxUnavailable("this Mac has no sandbox-exec, so XENIO will not run this")
+def _said(output: str, words: str) -> str:
+    return f"{output.rstrip()}\n[{words}]\n".lstrip()
+
+
+def spawn(argv: list[str], cwd: Path, writable: list[Path], *, readable: list[Path] | None = None, env: dict | None = None, log: Path | None = None, cpu_seconds: int = 7200, limits: bounds.Limits | None = None) -> subprocess.Popen:
+    """Something that keeps running, like a preview of an app, inside the same wall. It can talk to itself on localhost and to nothing else. When it uses more
+    than it may, it is stopped, and its log says why."""
+    mark, limits = _mark(), limits or bounds.default()
     handle, rules = tempfile.mkstemp(suffix=".sb")
-    os.write(handle, profile(writable, readable, False, None, True).encode())
+    os.write(handle, (profile(writable, readable, False, None, True) + mark.rule).encode())
     os.close(handle)
     clean = {k: os.environ[k] for k in _KEEP_ENV if k in os.environ}
     clean.update({"PATH": _SYSTEM_PATH, "NO_COLOR": "1"})
     clean.update(env or {})
     out = open(log, "ab") if log else subprocess.DEVNULL  # noqa: SIM115 - it lives as long as the process
-    limited = ["/bin/sh", "-c", f'ulimit -t {int(cpu_seconds)}; exec "$@"', "sh", *argv]
+    limited = bounds.shell(argv, limits, cpu_seconds=cpu_seconds)
+
+    def tell(words: str) -> None:
+        if log:
+            with open(log, "ab") as end:
+                end.write(f"\n[{words}]\n".encode())
+
     try:
-        return subprocess.Popen([SANDBOX_EXEC, "-f", rules, *limited], cwd=str(cwd), env=clean, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen([SANDBOX_EXEC, "-f", rules, *limited], cwd=str(cwd), env=clean, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        bounds.Watch(proc, mark, limits).follow(tell)
+        return proc
     finally:
         if log:
             out.close()

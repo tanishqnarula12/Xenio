@@ -909,7 +909,7 @@ TOOLS: list[Tool] = [
     Tool("Bash", "exec", False, "Run a command in the project sandbox (tests, builds, git). The network is OFF unless network=true (installs, "
          "downloads, git fetch). Commands never have the user's logins, so git push / npm publish cannot sign in: say so and "
          "give the user the command to run. timeout s "
-         "(max 600); run_in_background=true for servers/watchers (then BashOutput, KillShell). Not for reading files.",
+         "(max 600); run_in_background=true for servers/watchers (then BashOutput, KillShell): what a command leaves running is stopped when it ends. Not for reading files.",
          {"type": "object", "properties": {"command": _P, "timeout": {"type": "number"}, "network": {"type": "boolean"},
                                            "run_in_background": {"type": "boolean"}, "description": _P}, "required": ["command"]},
          bash, lambda a: str(a.get("command") or "")),

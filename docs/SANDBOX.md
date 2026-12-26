@@ -16,8 +16,8 @@ Audited 2026-11-14 over `app/foundry/` and `app/engineering/`.
 
 | Where | What runs | Contained how |
 |---|---|---|
-| `foundry/runtime.py` (agent terminal) | commands an agent asks for | **sandboxed** (`sandbox.run`): no network beyond this Mac, writes only in its task folder, your home folder unreadable, clean environment, time and CPU limits |
-| `engineering/verify.py` (tests) | the project's tests, written by agents | **sandboxed** (`sandbox-exec`): no network beyond this Mac, writes only in the work folder and caches, your home folder unreadable except the language tools themselves, clean environment, time limit. Refused without a sandbox (fixed 2026-11-14: it used to run anyway). |
+| `foundry/runtime.py` (agent terminal) | commands an agent asks for | **sandboxed** (`sandbox.run`): no network beyond this Mac, writes only in its task folder, your home folder unreadable, clean environment, limits on time, CPU, memory and processes |
+| `engineering/verify.py` (tests) | the project's tests, written by agents | **sandboxed** (`sandbox-exec`): no network beyond this Mac, writes only in the work folder and caches, your home folder unreadable except the language tools themselves, clean environment, limits on time, memory and processes. Refused without a sandbox (fixed 2026-11-14: it used to run anyway). |
 | `foundry/deps.py`, `foundry/skills/sources.py` | installing packages, fetching skills | **sandboxed**, network on for that step only, wheels only (no build scripts), npm with `--ignore-scripts`, public registries only |
 | `foundry/skills/manager.py` | running a skill's scripts | **sandboxed** |
 | `foundry/preview.py` | starting the finished app for you to try | **sandboxed** (`sandbox.spawn`), on a port of this Mac only |
@@ -42,13 +42,33 @@ writing outside, symlinks leading out, reaching the internet, inheriting secrets
 - **Deprecated, though still used by Apple itself.** Apple marks `sandbox-exec` deprecated and documents neither the
   profile language nor its future. It works on macOS 26, and macOS's own services use the same mechanism.
 - **macOS only.** There is no fallback on other systems; there the War Room refuses to run code.
-- **No memory or process-count limit.** CPU time, file size and wall-clock time are limited; memory and the number of
-  processes are not. A runaway test can use a lot of memory until its time limit ends it.
+- **No memory limit of its own.** macOS accepts one (`ulimit -v`) and ignores it, so XENIO watches each run itself: see
+  the next section.
 - **Same user.** The sandboxed process runs as you, inside the rules. Anything the rules allow, it can do.
 - **Reads outside the home folder are allowed** (system libraries, `/usr`, `/opt/homebrew`), because language tools
   need them. Nothing secret is kept there by XENIO.
 - **`localhost` is reachable**, so a test can talk to a server it started. That also means it could talk to other
   local services on this Mac.
+
+## Memory and processes
+
+A run, with everything it starts counted together, may use **half of this Mac's memory (at least 2 GB, at most 8 GB)** and
+**400 processes**. A lesson's code in the coach gets 2 GB and 64. XENIO looks ten times a second and stops all of a run that is
+over; its output then ends with a line that says so. (`app/foundry/limits.py`)
+
+- **What belongs to a run is asked of the kernel.** Each run's sandbox rules carry a secret mark, which everything it starts
+  inherits and cannot take off. Leaving the process group, or being adopted by `launchd`, does not hide a process.
+- **A fork bomb stands still first.** `ulimit -u` puts a ceiling in the kernel on how many processes can be started at all, so it
+  cannot outrun the watching.
+- **What a run leaves behind is stopped when the run ends.** It would go on without a limit otherwise.
+- **Fail closed.** If the limits cannot be set, the command does not start; if a run cannot be watched any more, it is stopped.
+- **What it cannot do:** memory is looked at, not walled off, so a run can be over its limit for a tenth of a second. If XENIO itself
+  is killed, a preview that is still running is no longer watched.
+
+A big build can need more: `XENIO_SANDBOX_MEMORY_MB=12000` and `XENIO_SANDBOX_PROCESSES=800` in the environment XENIO starts
+in. There is no value that switches them off. It costs about 2.5 ms per run and 2% of one core while something runs
+(measured on an M-series Mac, 2026-12-26). The tests really run a fork bomb, a memory hog and programs that try to slip away:
+`tests/test_sandbox_limits.py`.
 
 ## Where this is going
 
@@ -72,5 +92,5 @@ the backend can change without touching them.
 | bubblewrap + seccomp, or gVisor | Linux | for running the War Room on Linux or in CI |
 | Docker / OrbStack | both | familiar, but needs a daemon and is heavier than the work it would wrap |
 
-Open items, tracked in [ROADMAP.md](ROADMAP.md): the backend interface, memory and process limits, `localhost`
+Open items, tracked in [ROADMAP.md](ROADMAP.md): the backend interface, `localhost`
 limited to ports the job opened, and moving `verify.py` onto the shared sandbox module.

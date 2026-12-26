@@ -26,7 +26,7 @@ Every command an agent runs on the native runtime, every package install, and ev
 * writes go only to the task's own folder
 * no internet: a program can only talk to itself on localhost
 * a clean environment: no API keys, no tokens
-* CPU time, file size and wall-clock limits
+* Limits on CPU time, memory, processes, file size and wall-clock time
 * the worktree's `.git` pointer cannot be replaced
 * no sandbox available means it does not run at all
 

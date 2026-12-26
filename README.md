@@ -410,7 +410,7 @@ In depth: [Architecture](docs/ARCHITECTURE.md) · [the War Room](docs/WAR_ROOM.m
 | Reflex (real-time control of your Mac) | **Verified in XENIO's test app** (10/10 short tasks, 6/6 long ones). Now in daily use on real apps; a few flows (like comparing prices across a shop's pages) still need work |
 | War Room: full-stack apps (backend, database, page, tests) | **Verified in real runs** with real models, then checked by hand. Not every run ends verified: when the checks still fail after three rounds, XENIO says so plainly instead of calling it done. |
 | XENIO Code (terminal and VS Code) | **Verified on 16 fixed tasks** with hidden checks (15/16 on the default model). `/team` was verified in a live War Room run. The editor extension installs from this repo's release; it is not yet on the VS Code Marketplace or Open VSX. |
-| Tests of agent-written code in the macOS sandbox | Verified, including escape attempts (home folder, SSH keys, network, secrets) |
+| Tests of agent-written code in the macOS sandbox | Verified, including escape attempts (home folder, SSH keys, network, secrets), a fork bomb and runaway memory |
 | Token limits, GitHub push and pull requests | Verified |
 | MCP connectors | Verified against a real MCP server over stdio and HTTP; tokens in the Keychain |
 | Agents in your own Safari | Verified on a local copy of a profile page in the real Safari; a full edit on a live site with your sign-in is not yet proven |
