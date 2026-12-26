@@ -12,6 +12,7 @@ from app.engineering import verify as V
 from app.engineering.graph import PlanError, TaskGraph, in_scope, normalize_scope, scopes_overlap
 from app.engineering.roles import FORBIDDEN_TOOLS, RoleError, RoleRegistry
 from app.foundry import sandbox
+from tests.where import walled
 
 # ---- roles --------------------------------------------------------------------------------------------------------
 
@@ -140,6 +141,7 @@ def pytest_cmd(root):
     return V.TestCommand("pytest", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rfE"])
 
 
+@walled
 def test_passing_failing_and_empty_suites_are_told_apart(tmp_path):
     ok = V.run(pytest_cmd(None), project(tmp_path / "a", "def test_one():\n    assert 1\ndef test_two():\n    assert 2\n"))
     assert ok.status == "passed" and ok.passed == 2 and ok.failed == 0
@@ -149,6 +151,7 @@ def test_passing_failing_and_empty_suites_are_told_apart(tmp_path):
     assert empty.status == "no_tests"  # exit code alone is never success
 
 
+@walled
 def test_missing_dependencies_and_timeouts_are_reported_as_such(tmp_path):
     missing = V.run(pytest_cmd(None), project(tmp_path / "a", "import not_a_real_package_xyz\ndef test_x():\n    pass\n"))
     assert missing.status in ("blocked", "failed") and (missing.status == "blocked" or missing.errors)

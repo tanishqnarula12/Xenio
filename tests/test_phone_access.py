@@ -20,6 +20,7 @@ from app.ui import live, push
 from app.ui.remote import COOKIE, PHONE_ROUTES, Remote, RemoteError, Tailnet
 from tests.test_engineering_service import repo, service as eng_service, settings  # noqa: F401 - fixtures
 from tests.test_ui_backend import call, stack, wait_for  # noqa: F401 - fixtures
+from tests.where import private
 
 HOST, OWNER = "xenio.example-net.ts.net", "owner@example.com"
 
@@ -144,7 +145,7 @@ def test_the_mac_keeps_only_a_fingerprint_in_a_file_only_you_can_read(phone):
     key = pair(phone)
     path = phone.tmp / "remote.json"
     text = path.read_text()
-    assert key.partition(".")[2] not in text and stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert key.partition(".")[2] not in text and private(path, 0o600)
     device_id = key.partition(".")[0]
     for bad in ("", device_id, f"{device_id}.", f"{device_id}.wrong", f"wrong.{key.partition('.')[2]}", f"{key}; {COOKIE}={key}"):
         assert ask(phone, "GET", "/snapshot", key=bad)[0] == 401
@@ -390,7 +391,7 @@ def test_tailscale_step_by_step(tmp_path):
     assert n.look() == {"state": "starting"}
     daemon = next(c for c in cli.calls if c[0] == "/x/tailscaled")
     assert "--tun=userspace-networking" in daemon and f"--statedir={tmp_path / 'ts'}" in daemon  # its own, no password, no interface
-    assert stat.S_IMODE(os.stat(tmp_path / "ts").st_mode) == 0o700
+    assert private(tmp_path / "ts", 0o700)
     assert n.look() == {"state": "sign_in", "link": "https://login.tailscale.com/a/abc123"}
     cli.state, cli.serve_says = "Running", (124, "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n  https://login.tailscale.com/f/serve?node=n1\n")
     assert n.look() == {"state": "https", "link": "https://login.tailscale.com/f/serve?node=n1"} and n.host == ""  # not open yet

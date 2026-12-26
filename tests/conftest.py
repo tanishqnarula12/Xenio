@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -130,6 +132,25 @@ class MemoryKey:
     def create(self):
         self.key = b"k" * 32
         return self.key
+
+
+if os.name == "nt":  # a commit waits for the disk, on a CI machine up to 0.2 s, and some tests live through weeks. Nothing here has to survive a power cut
+    _connect = sqlite3.connect
+
+    def _without_waiting(*args, **kw):
+        db = _connect(*args, **kw)
+        db.execute("PRAGMA synchronous=OFF")
+        return db
+
+    sqlite3.connect = _without_waiting
+
+
+def pytest_collection_modifyitems(items):
+    """XENIO_SHARD=2/4: the second of four parts, file by file, so that CI can run them at the same time."""
+    if part := os.environ.get("XENIO_SHARD"):
+        mine, parts = (int(x) for x in part.split("/"))
+        files = sorted({item.path for item in items})
+        items[:] = [item for item in items if files.index(item.path) % parts == mine - 1]
 
 
 def pytest_configure(config):

@@ -14,6 +14,7 @@ from app.foundry.models import Budget, BudgetExceeded, ModelError, ModelRouter
 from app.foundry.registry import PROMOTE_AFTER_SUCCESSES, Agent, AgentMemory, AgentRegistry, RegistryError, new_id
 from app.foundry.store import MIGRATIONS, FoundryStore
 from app.integrations.nabh import NabhError
+from tests.where import private
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ class TestStore:
         assert FoundryStore(path).schema == MIGRATIONS[-1][0] and FoundryStore(path).query("SELECT * FROM skills") == []
 
     def test_only_you_can_read_it(self, store):
-        assert stat.S_IMODE(os.stat(store.path).st_mode) == 0o600
+        assert private(store.path, 0o600)
 
     def test_every_event_is_kept_in_order_and_passed_on(self, store):
         seen = []

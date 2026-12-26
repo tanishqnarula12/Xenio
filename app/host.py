@@ -5,6 +5,8 @@ The Mac is where XENIO was built, and its own paths stay where they were. What i
 
 from __future__ import annotations
 
+import base64
+import functools
 import os
 import re
 import shutil
@@ -190,8 +192,12 @@ def shell(command: str) -> list[str]:
     System32, which is another Linux with other files."""
     if not WINDOWS:
         return ["/bin/sh", "-c", command]
-    bash = git_bash()
-    return [bash, "-c", command] if bash else ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+    if bash := git_bash():
+        # Windows hands a program one line of text, and bash takes that apart with its own rules: \\\\ and new lines do not survive. Base64 does.
+        if re.search(r"[\\\n]", command):
+            command = f'eval "$(/usr/bin/base64 -d <<< {base64.b64encode(command.encode()).decode()})"'
+        return [bash, "-c", command]
+    return ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(command.encode("utf-16-le")).decode()]
 
 
 def git_bash() -> str:
@@ -199,6 +205,66 @@ def git_bash() -> str:
     around = [Path(git).resolve().parents[1]] if git else []
     around += [Path(p) / "Git" for p in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432"), os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")) if p]
     return next((str(p) for root in around for p in (root / "bin" / "bash.exe", root / "usr" / "bin" / "bash.exe") if p.is_file()), "")
+
+
+def git_env() -> dict[str, str]:
+    """What git gets instead of the settings of the whole computer, which could start programs. On Windows the few that belong to how Git was installed are
+    kept: without core.autocrlf every file that Git wrote with Windows' line ends looks changed."""
+    if not WINDOWS:
+        return {"GIT_CONFIG_NOSYSTEM": "1"}
+    return {"GIT_CONFIG_SYSTEM": _git_settings()}
+
+
+@functools.lru_cache(maxsize=1)
+def _git_settings() -> str:
+    kept = [("core.longpaths", "true")]
+    for key in ("core.autocrlf", "core.symlinks", "http.sslbackend", "http.sslcainfo"):
+        try:
+            done = subprocess.run(["git", "config", "--system", "--get", key], capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            break
+        if value := done.stdout.strip():
+            kept.append((key, value))
+    file = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "xenio" / "git.config"
+    text = "".join("[{}]\n\t{} = \"{}\"\n".format(*key.split("."), value.replace("\\", "\\\\")) for key, value in kept)
+    if not file.is_file() or file.read_text(encoding="utf-8") != text:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        fresh = file.with_name(f"git.{os.getpid()}.tmp")
+        fresh.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(fresh, file)
+    return str(file)
+
+
+def memory_mb() -> int:
+    """How much memory this computer has. 8 GB when it does not say."""
+    if not WINDOWS:
+        try:
+            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 1048576
+        except (OSError, ValueError):
+            return 8192
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32), *((name, ctypes.c_uint64) for name in ("whole", "free", "a", "b", "c", "d", "e"))]
+
+    now = Status(size=ctypes.sizeof(Status))
+    return now.whole // 1048576 if ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(now)) else 8192
+
+
+def clear_away(folder: str | Path, quietly: bool = True) -> None:
+    """A folder with everything in it. Windows does not delete a read-only file, and everything that git keeps is read-only."""
+    def writable(remove, path, problem):
+        if not WINDOWS or not isinstance(problem, PermissionError):
+            raise problem
+        os.chmod(path, 0o666)
+        remove(path)
+
+    try:
+        shutil.rmtree(folder, onexc=writable)
+    except OSError:
+        if not quietly:
+            raise
+        shutil.rmtree(folder, ignore_errors=True)  # what can go goes
 
 
 def stay_awake(run=subprocess.Popen) -> None:

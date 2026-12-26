@@ -3,6 +3,8 @@ what is left, nothing after the point you went back to."""
 
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import pytest
 
@@ -10,6 +12,7 @@ from app import host
 from app.ui.controller import UiError
 from app.ui.history import ChatHistory
 from tests.test_chat_history import events, stack, talk  # noqa: F401 - the fixture is used by name
+from tests.where import slashes
 
 
 def settle(s):
@@ -117,7 +120,7 @@ class TestSharing:
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         out = stack.ctl.chat_share_save({"title": "AES / rounds <b>", "html": self.PAGE})
         saved = tmp_path / "Downloads" / out["name"]
-        assert saved.is_file() and out["saved"].startswith("~/Downloads/XENIO - AES  rounds b")
+        assert saved.is_file() and slashes(out["saved"]).startswith("~/Downloads/XENIO - AES  rounds b")
         page = saved.read_text()
         assert "default-src 'none'" in page and page.index("Content-Security-Policy") < page.index("<script>")
         again = stack.ctl.chat_share_save({"title": "AES / rounds <b>", "html": self.PAGE})
@@ -147,7 +150,7 @@ class TestSharing:
 
         def runner(argv, cwd, writable, network=True, **kw):
             seen.update(argv=argv, writable=writable, network=network)
-            page = Path(argv[-1].removeprefix("file://"))
+            page = Path(url2pathname(urlsplit(argv[-1]).path))
             seen["page"] = page.read_text()
             out = next(a for a in argv if a.startswith("--print-to-pdf=")).split("=", 1)[1]
             Path(out).write_bytes(b"%PDF-1.4 " + b"x" * 200)

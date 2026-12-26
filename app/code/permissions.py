@@ -121,7 +121,7 @@ class Permissions:
 
     def rel(self, path: Path) -> str:
         try:
-            return str(path.relative_to(self.root)) or "."
+            return path.relative_to(self.root).as_posix() or "."
         except ValueError:
             return str(path)
 

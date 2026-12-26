@@ -11,6 +11,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.where import not_on_windows
+
+pytestmark = not_on_windows("the command is for Azure's Cloud Shell, which is bash on Linux")
 SCRIPT = (Path(__file__).parents[1] / "app/cloud/server/make.sh").read_text().replace("@KEY@", "ssh-ed25519 AAAAmine xenio-cloud")
 INDIA = "Standard_B2ats_v2@centralindia"
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHOSTKEYHOSTKEYHOSTKEYHOSTKEYHOSTKEYHOST"

@@ -63,12 +63,12 @@ FOLDERS = ("foundry", "images", "uploads", "ui")
 NEVER = {"google_token.json", "profile_vault.db", "vault", ".env"}  # secrets: never in a backup, sealed or not
 
 URLOPEN: Callable = urllib.request.urlopen  # replaced in tests
-_SECRETISH = re.compile(r"token|secret|credential|password|passwd|api[_-]?key|\.key$|\.pem$|figma|mcp|auth|cookie|\.env", re.I)
+_SECRETISH = re.compile(r"token|secret|credential|password|passwd|api[_-]?key|\.key$|\.pem$|figma|mcp|auth|cookie|\.env|^servers\.json$", re.I)
 
 
 def secret_file(path: Path) -> bool:
     """XENIO writes its own secrets owner-only (the Figma bridge token, MCP servers' settings): such a file is left out
-    unless it is a database, and so is anything named like a token or a key."""
+    unless it is a database, and so is anything named like a token or a key. On Windows only the name tells."""
     if _SECRETISH.search(path.name):
         return True
     try:
@@ -440,6 +440,13 @@ def restore(data_dir: Path, blob: bytes, passphrase: str, clock: Callable[[], fl
     staging = data_dir / f".restore-{stamp}"
     aside = data_dir / "backups" / f"before-restore-{stamp}"
     staging.mkdir(parents=True)
+    moved: list[tuple[Path, Path]] = []
+
+    def move(here: Path, there: Path) -> None:
+        # On Windows a move that cannot be a rename would copy and then delete only half of a folder that is in use
+        (os.rename if host.WINDOWS else shutil.move)(str(here), str(there))
+        moved.append((here, there))
+
     try:
         manifest = unpack(archive, staging)
         aside.mkdir(parents=True, exist_ok=True)
@@ -448,11 +455,15 @@ def restore(data_dir: Path, blob: bytes, passphrase: str, clock: Callable[[], fl
             if not name or "/" in name or name in NEVER or not (staging / name).exists():
                 continue
             if (data_dir / name).exists():
-                shutil.move(str(data_dir / name), str(aside / name))
+                move(data_dir / name, aside / name)
             for side in ("-wal", "-shm", "-journal"):  # a database's leftovers belong to the old copy
                 if (data_dir / (name + side)).exists():
-                    shutil.move(str(data_dir / (name + side)), str(aside / (name + side)))
-            shutil.move(str(staging / name), str(data_dir / name))
+                    move(data_dir / (name + side), aside / (name + side))
+            move(staging / name, data_dir / name)
         return {"restored": manifest.get("files", []), "created": manifest.get("created", ""), "aside": str(aside)}
+    except PermissionError as exc:  # Windows: a file that a program has open cannot be moved. All of the backup or none of it
+        for here, there in reversed(moved):
+            shutil.move(str(there), str(here))
+        raise BackupError(f"{Path(exc.filename or 'a file').name} is open in another program. Close it (and XENIO), then try again: nothing was changed") from None
     finally:
         shutil.rmtree(staging, ignore_errors=True)

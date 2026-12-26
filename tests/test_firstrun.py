@@ -11,6 +11,7 @@ import pytest
 
 from app import firstrun
 from app.firstrun import Brain, SetupError, check_key, env_for, make_app, provider_of, set_up_hermes, write_env
+from tests.where import private
 
 ROOT = Path(__file__).resolve().parents[1]
 NABH_KEY, OPEN_KEY = "nbh_test_0123456789abcdef", "sk-or-v1-test_0123456789abcdef"  # made up (.gitleaks.toml knows this pattern)
@@ -35,7 +36,7 @@ def test_env_keeps_every_other_line_and_is_private(tmp_path):
     from dotenv import dotenv_values
 
     assert dotenv_values(env)["HERMES_COMMAND"] == "'/Users/a b/hermes' acp" and "old" not in env.read_text(encoding="utf-8")
-    assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert private(env, 0o600)
     with pytest.raises(SetupError):
         write_env(env, {"STT_API_KEY": "a\nEVIL=1"})
 

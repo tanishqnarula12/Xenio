@@ -14,6 +14,7 @@ from app.desktop import apps as A
 from app.desktop import input as I
 from app.desktop import macos as M
 from app.desktop.common import UIAError, WindowError, WindowInfo
+from tests.where import not_on_windows
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="macOS")
 
@@ -150,6 +151,7 @@ for line in sys.stdin:
 """
 
 
+@not_on_windows("the helper is a Mac program")
 def test_the_helper_answers_with_a_thousand_files_open():
     import resource
 
@@ -169,6 +171,7 @@ def test_the_helper_answers_with_a_thousand_files_open():
             resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
+@not_on_windows("the helper is a Mac program")
 def test_helper_round_trip_errors_and_restart():
     h = M.Helper(timeout=5, command=[sys.executable, "-c", _ECHO])
     try:
@@ -183,6 +186,7 @@ def test_helper_round_trip_errors_and_restart():
         h.close()
 
 
+@not_on_windows("the helper is a Mac program")
 def test_a_hanging_helper_times_out_and_is_replaced():
     h = M.Helper(timeout=0.3, command=[sys.executable, "-c", "import time; time.sleep(30)"])
     started = time.monotonic()
@@ -251,6 +255,7 @@ def test_mac_windows_match_by_bundle_id():
                                                  bundle_id="com.apple.Safari"))
 
 
+@not_on_windows("Mac apps in Mac folders")
 def test_downloaded_and_disk_image_apps_need_confirmation():
     assert A.launch_risk(A.AppEntry("Tool", "x", "/Users/me/Downloads/Tool.app", "applications")) == "untrusted_location"
     assert A.launch_risk(A.AppEntry("Tool", "x", "/Volumes/Tool/Tool.app", "applications")) == "untrusted_location"

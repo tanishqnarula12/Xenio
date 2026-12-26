@@ -14,6 +14,7 @@ from types import SimpleNamespace as Done
 import pytest
 
 from app import host
+from tests.where import private
 
 ROOT = Path(__file__).resolve().parent.parent
 _ONE_SYSTEM = ("app.desktop.win32", "app.desktop.windows", "app.desktop.macos", "app.desktop.mac_windows")  # each for one system, and only loaded there
@@ -150,7 +151,7 @@ def test_keys_without_a_keyring_are_in_a_file_that_only_you_can_read(tmp_path, m
     keys.put("a", "one")
     keys.put("b", "two")
     assert (keys.get("a"), keys.get("b")) == ("one", "two")
-    assert (tmp_path / "xenio" / "keys.json").stat().st_mode & 0o777 == 0o600
+    assert private((tmp_path / "xenio" / "keys.json"), 0o600)
     keys.delete("a")
     assert keys.get("a") == "" and keys.get("b") == "two"
     with pytest.raises(KeysError):
@@ -475,3 +476,65 @@ def test_nothing_uses_pillows_imagemath():
     named = [str(p.relative_to(root)) for folder in ("app", "bin", "hermes_plugin") for p in (root / folder).rglob("*.py")
              if "ImageMath" in p.read_text(encoding="utf-8")]
     assert named == []
+
+
+# ---- what the first real Windows runs taught ------------------------------------------------------------------------------------
+
+
+def test_a_file_that_git_wrote_on_windows_is_edited_and_keeps_its_line_ends(tmp_path):
+    from app.code import tools
+    from app.foundry import runtime
+
+    text = "def add(a, b):\r\n    # sum\r\n    return a - b\r\n"
+    changed, n = tools._replace(text, "    # sum\n    return a - b", "    # the sum\n    return a + b", False, "a.py")
+    assert n == 1 and changed == "def add(a, b):\r\n    # the sum\r\n    return a + b\r\n"
+    file = tmp_path / "a.py"
+    file.write_bytes(text.encode())
+    said, ok = runtime._patch({"path": "a.py", "old_string": "    # sum\n    return a - b", "new_string": "    return a + b"}, tmp_path)
+    assert ok, said
+    assert file.read_bytes() == b"def add(a, b):\r\n    return a + b\r\n"
+    assert tools._replace("a\r\nb\nc", "b", "x\ny", False, "mixed")[0] == "a\r\nx\ny\nc"  # both kinds in one file: only what was asked
+
+
+def test_the_memory_of_this_computer_is_known(monkeypatch):
+    assert 1024 < host.memory_mb() < 4_000_000
+
+
+def test_a_folder_that_git_filled_goes_away(tmp_path):
+    folder = tmp_path / "copy"
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    (folder / "a.txt").write_text("a")
+    subprocess.run(["git", "-C", str(folder), "add", "."], check=True)  # its objects are read-only
+    host.clear_away(folder)
+    assert not folder.exists()
+    host.clear_away(folder)  # and nothing to do is no problem
+
+
+def test_a_line_of_shell_arrives_as_it_was_written():
+    line = "printf '%s|' 'C:\\Users\\me' \"it's\" 'a\\\\b'\nprintf '%s' \"two \\\"lines\\\"\""
+    done = subprocess.run(host.shell(line), capture_output=True, text=True, timeout=60)
+    assert done.stdout == "C:\\Users\\me|it's|a\\\\b|two \"lines\"", done.stderr
+
+
+def test_windows_paths_are_judged_in_a_command(monkeypatch, tmp_path):
+    from app.safety import policy
+
+    monkeypatch.setattr(policy, "_WINDOWS", True)
+    assert policy._with_slashes(r"echo x > C:\Users\me\.ssh\config") == "echo x > C:/Users/me/.ssh/config"
+    assert policy._with_slashes(r"grep 'a\|b' notes.txt") == r"grep 'a\|b' notes.txt"
+    record = r"C:\Users\me\xenio\engineering\sessions.json"
+    for way in (record, record.replace("\\", "/"), "/c/Users/me/xenio/engineering/sessions.json", record.upper()):
+        assert policy._names_file(policy.json_text({"command": f"echo x > {way}"}), record), way
+    assert not policy._names_file(policy.json_text({"command": "echo x > notes.txt"}), record)
+
+
+def test_the_secrets_of_connected_servers_never_go_into_a_backup(tmp_path):
+    from app.backup import secret_file
+
+    file = tmp_path / "servers.json"
+    file.write_text("{}")
+    file.chmod(0o644)  # as every file looks on Windows
+    assert secret_file(file)
+    (tmp_path / "servers.json.txt").write_text("")
+    (tmp_path / "servers.json.txt").chmod(0o644)
+    assert not secret_file(tmp_path / "servers.json.txt")

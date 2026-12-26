@@ -163,10 +163,14 @@ jobs:
         run: Get-Content "$env:LOCALAPPDATA\xenio\logs\install.log" -Tail 150
 
   windows-tests:
-    name: Tests on Windows
+    name: Tests on Windows (${{ matrix.part }} of 4)
     if: ${{ !inputs.only || contains(inputs.only, 'windows') }}
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -182,7 +186,11 @@ jobs:
         env:
           XENIO_CI: "1"
           PYTHONUTF8: "1"
-        run: python -m pytest -q -p no:cacheprovider -rfE
+          XENIO_SHARD: ${{ matrix.part }}/4
+        # Some tests are written in India's time, and on Windows only the whole machine has a time zone. A test that hangs for 5 minutes says where
+        run: |
+          tzutil /s "India Standard Time"
+          python -m pytest -q -p no:cacheprovider -rfE -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true
 
   ui:
     name: Interface (type check, tests, build)

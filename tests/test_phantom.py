@@ -1,5 +1,6 @@
 """Phantom Mode: only your Go starts it, it answers like you at a person's pace, and it stops for what needs you."""
 
+import sys
 import asyncio
 import random
 
@@ -705,7 +706,7 @@ def test_xenios_hands_act_only_inside_a_request_the_user_started(tmp_path):
     assert work_permitted(tmp_path)
     end_work(tmp_path)
     assert not work_permitted(tmp_path)
-    dead = subprocess.Popen(["/usr/bin/true"])
+    dead = subprocess.Popen([sys.executable, "-c", ""])
     dead.wait()
     (tmp_path / "work_permit.json").write_text(f'{{"pid": {dead.pid}, "turn": "x"}}')
     assert not work_permitted(tmp_path)  # left by a XENIO that is gone: worth nothing

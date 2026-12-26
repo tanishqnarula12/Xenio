@@ -356,7 +356,7 @@ def files_for_completion(root: Path, limit: int = 5000) -> list[str]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
         for name in sorted(filenames):
-            out.append(str((Path(dirpath) / name).relative_to(root)))
+            out.append((Path(dirpath) / name).relative_to(root).as_posix())
             if len(out) >= limit:
                 return out
     return out

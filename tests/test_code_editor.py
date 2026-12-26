@@ -9,6 +9,7 @@ from app.code.models import Reply
 from app.code.server import Engine
 from app.code.sessions import SessionStore
 from tests.test_code_engine import FakeModel, call, fresh_scripts, project  # noqa: F401
+from tests.where import slashes
 
 
 def drive(tmp_path, root, script, editor_answers, capabilities):
@@ -58,7 +59,7 @@ def test_an_editor_applies_each_change_itself_after_showing_its_diff(tmp_path):
     init, specs, done, out, agent, asked = drive(tmp_path, root, script, editor, {"permissions": True, "applyEdit": True})
     question = next(p for m, p in asked if m == "session/request_permission")
     assert question["args"] == {"path": "src/app.py", "old_string": "a - b", "new_string": "a + b"}  # the diff, shown before
-    assert applied and applied[0]["path"].endswith("src/app.py") and "a + b" in applied[0]["text"]
+    assert applied and slashes(applied[0]["path"]).endswith("src/app.py") and "a + b" in applied[0]["text"]
     assert done["stopReason"] == "end_turn" and "a + b" in (root / "src" / "app.py").read_text()
     assert "Diagnostics" not in specs  # editor tools only when the editor offers them
 

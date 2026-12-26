@@ -73,7 +73,7 @@ def list_skills(hermes_home: Path, disabled: set[str], limit: int = 300) -> list
         folder = path.parent
         name = meta.get("name") or folder.name
         files = [p for p in folder.rglob("*") if p.is_file()][:200]
-        scripts = [str(p.relative_to(folder)) for p in files if "scripts" in p.relative_to(folder).parts]
+        scripts = [p.relative_to(folder).as_posix() for p in files if "scripts" in p.relative_to(folder).parts]
         missing = [c for c in meta.get("commands") or [] if not shutil.which(c)]
         platform_ok = not meta.get("platforms") or here in [p.lower() for p in meta["platforms"]]
         changed = max((p.stat().st_mtime for p in files), default=path.stat().st_mtime)

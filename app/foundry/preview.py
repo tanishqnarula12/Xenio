@@ -59,7 +59,7 @@ def _python_entry(root: Path, python: str) -> Command | None:
             return Command(f'"{python}" -m flask --app {module} run --host 127.0.0.1 --port $PORT --no-reload', "flask")
     for path, _module in candidates:
         if path.is_file() and path.name != "__init__.py" and re.search(r"__main__|http\.server|listen\(|serve\(", _read(path)):
-            return Command(f'"{python}" {path.relative_to(root)}', "python")
+            return Command(f'"{python}" {path.relative_to(root).as_posix()}', "python")
     return None
 
 
@@ -81,7 +81,7 @@ def detect(root: Path, python: str) -> Command | None:
             scripts = json.loads(_read(manifest)).get("scripts") or {}
         except ValueError:
             continue
-        where = "" if folder == root else f'cd "{folder.relative_to(root)}" && '
+        where = "" if folder == root else f'cd "{folder.relative_to(root).as_posix()}" && '
         script = "dev" if "dev" in scripts else "start" if "start" in scripts else ""
         if script:
             body = str(scripts[script])

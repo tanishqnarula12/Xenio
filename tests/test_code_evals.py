@@ -8,6 +8,7 @@ import stat
 import pytest
 
 from app.code import evals as E
+from tests.where import not_on_windows
 
 ALL = E.tasks()
 
@@ -28,6 +29,7 @@ def test_each_check_fails_as_given_and_passes_on_the_solution(task, tmp_path):
     assert ok, f"{task.name}: the reference solution fails its check: {said}"
 
 
+@not_on_windows("the stand-in agent is a shell script")
 def test_the_runner_records_a_run_and_spots_weakened_tests(tmp_path):
     task = next(t for t in ALL if t.name == "fix-pagination")
     fake = tmp_path / "xenio"

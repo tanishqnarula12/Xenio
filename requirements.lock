@@ -22,6 +22,7 @@ pytest==9.1.1
 python-dotenv==1.2.4
 PyYAML==6.0.4
 rich==14.3.4
+ruff==0.17.5
 sentencepiece==0.2.2
 sherpa-onnx-core==1.13.8
 sherpa_onnx==1.13.8

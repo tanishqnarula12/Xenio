@@ -41,6 +41,7 @@ from tests.test_desktop import FakeUIA, FakeWindows
 from tests.test_engineering_service import service as eng_service
 from tests.test_engineering_service import repo, settings  # noqa: F401 - fixtures
 from tests.test_guard_plugin import load
+from tests.where import WINDOWS, private
 
 
 # ---- Hermes' tool search -------------------------------------------------------------------------------------------
@@ -64,8 +65,8 @@ def test_install_switches_tool_search_off_but_never_overrides_the_user(tmp_path,
     home, log = tmp_path / "hermes", tmp_path / "calls.txt"
     home.mkdir()
     (home / "config.yaml").write_text(config)
-    fake = tmp_path / "hermes-cli"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n')
+    fake = tmp_path / ("hermes-cli.cmd" if WINDOWS else "hermes-cli")
+    fake.write_text(f'@echo %*>> "{log}"\n' if WINDOWS else f'#!/bin/sh\necho "$@" >> "{log}"\n')
     fake.chmod(0o755)
     G._keep_tools_visible((str(fake), "acp"), home)
     calls = log.read_text().splitlines() if log.exists() else []
@@ -167,7 +168,7 @@ def test_the_gateway_finds_the_service_and_only_trusted_processes_get_in(setting
         await svc.serve()
         try:
             info = json.loads(svc.token_file.read_text())
-            mode = oct(svc.token_file.stat().st_mode)[-3:]
+            mine = private(svc.token_file)
             for name in ("XENIO_ENGINEERING_SOCKET", "XENIO_ENGINEERING_TOKEN"):
                 monkeypatch.delenv(name, raising=False)
             monkeypatch.setenv("XENIO_DATA_DIR", str(settings.data_dir))  # as in the gateway: no endpoint in its env
@@ -178,12 +179,12 @@ def test_the_gateway_finds_the_service_and_only_trusted_processes_get_in(setting
             nested = f"import subprocess,sys; print(subprocess.run([sys.executable,'-c',{_connect(info)!r}],capture_output=True,text=True).stdout)"
             agent = await asyncio.to_thread(subprocess.run, [sys.executable, "-c", nested],
                                             capture_output=True, text=True, timeout=60)
-            return info, mode, found, child.stdout, agent.stdout
+            return info, mine, found, child.stdout, agent.stdout
         finally:
             await svc.close()
 
-    info, mode, found, child, agent = asyncio.run(go())
-    assert mode == "600" and info["token"] == svc.gateway_token != svc.token
+    info, mine, found, child, agent = asyncio.run(go())
+    assert mine and info["token"] == svc.gateway_token != svc.token
     assert found.success and "not working on anything" in found.data["summary"]
     assert '"ok": true' in child  # XENIO's own hermes acp (a direct child) - Hermes before 0.22 runs tools there
     assert "not authorized" in agent
@@ -636,4 +637,4 @@ def test_the_google_token_is_owner_only(tmp_path):
 
     auth = GoogleAuth(folder=tmp_path)
     auth.save({"refresh_token": "r"})
-    assert oct(auth.path.stat().st_mode)[-3:] == "600"
+    assert private(auth.path, 0o600)

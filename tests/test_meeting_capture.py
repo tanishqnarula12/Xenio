@@ -9,6 +9,7 @@ import pytest
 
 from app.meetings import capture as cap
 from app.meetings.capture import CaptureError, MeetingCapture, level_of
+from tests.where import private
 
 TONE = (b"\x00\x40" * 1600)  # 0.1 s of a loud constant sound
 QUIET = (b"\x00\x00" * 1600)
@@ -69,7 +70,7 @@ def test_the_meetings_sound_reaches_xenio_and_only_while_capturing(tmp_path):
         c, events = make(tmp_path, orb)
         await c.start()
         assert await settle(lambda: c.st.state == "capturing")
-        assert c.status()["app"] == "Google Chrome" and oct(c.socket_path.stat().st_mode & 0o777) == "0o600"  # the user's alone
+        assert c.status()["app"] == "Google Chrome" and private(c.socket_path, 0o600)  # the user's alone
         for _ in range(5):
             await orb.audio()
         assert await settle(lambda: c.st.sources["meeting"].chunks == 5)

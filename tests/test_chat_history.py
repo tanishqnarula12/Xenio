@@ -18,6 +18,7 @@ from app.ui.assistant import AssistantState
 from app.ui.controller import UiController, UiError
 from app.ui.events import EventHub
 from app.ui.history import ChatHistory, recap, title_of
+from tests.where import private
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ class TestTheRecord:
         assert ChatHistory(store.path).messages(a)[0]["text"] == "kept"
 
     def test_only_you_can_read_the_file(self, store):
-        assert stat.S_IMODE(os.stat(store.path).st_mode) == 0o600
+        assert private(store.path, 0o600)
 
     def test_a_search_looks_through_the_words_too(self, store):
         a, b = store.start("about cats"), store.start("about dogs")

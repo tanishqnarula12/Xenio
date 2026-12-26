@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from app import host
+from app import host, lines as ends
 
 READ_LINES = 2000
 LINE_CHARS = 2000
@@ -140,7 +140,7 @@ async def _commit(ctx: ToolContext, path: Path, text: str) -> None:
 
 def _rel(ctx: ToolContext, path: Path) -> str:
     try:
-        return str(path.relative_to(ctx.root)) or "."
+        return path.relative_to(ctx.root).as_posix() or "."
     except ValueError:
         return str(path)
 
@@ -198,6 +198,9 @@ def find_browser() -> Path | None:
     """A Chromium to take screenshots with: Playwright's headless shell if it is there, else Chrome, Chromium, Edge or Brave."""
     import glob
 
+    if host.WINDOWS:
+        found = host.app_browser()  # Edge comes with Windows
+        return Path(found) if found else None
     if sys.platform.startswith("linux"):
         cache = Path.home() / ".cache" / "ms-playwright"
         found = sorted(glob.glob(str(cache / "chromium_headless_shell-*" / "*" / "*headless*shell")), reverse=True)
@@ -216,7 +219,7 @@ async def screenshot(args: dict, ctx: ToolContext) -> str:
     the sandbox (network on for its fonts and images), saved as a PNG, read by XENIO's vision model, and shown in the
     editor. Only the project's own files and localhost: other sites are WebFetch's."""
     from app.code import images
-    from app.foundry import sandbox
+    from app.foundry import bare, sandbox
 
     target = str(args.get("target") or "").strip()
     width = max(320, min(int(args.get("width") or 1280), 2560))
@@ -238,10 +241,11 @@ async def screenshot(args: dict, ctx: ToolContext) -> str:
     n = len(list(folder.glob("*.png"))) + 1
     out = folder / f"{n:03d}-{os.urandom(2).hex()}-{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')[:40] or 'page'}-{width}x{height}.png"
     profile = Path(tempfile.mkdtemp(prefix="xenio-shot-"))
-    argv = [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+    own = [] if host.WINDOWS else ["--no-sandbox"]  # on Windows the browser's own wall is the only one, so it stays
+    argv = [str(browser), "--headless", *own, "--disable-gpu", "--hide-scrollbars", "--no-first-run",
             f"--window-size={width},{height}", f"--screenshot={out}", "--virtual-time-budget=4000",
             f"--user-data-dir={profile / 'profile'}", url]
-    runner = ctx.runner or sandbox.run
+    runner = ctx.runner or (bare.run if host.WINDOWS else sandbox.run)
     readable = [ctx.root, browser.parents[2] if ".app/" in str(browser) else browser.parent]
     try:
         result = await asyncio.to_thread(runner, argv, ctx.root, [folder, profile], network=True, timeout=90,
@@ -293,7 +297,7 @@ async def glob(args: dict, ctx: ToolContext) -> str:
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for name in filenames:
             full = Path(dirpath) / name
-            rel = str(full.relative_to(base))
+            rel = full.relative_to(base).as_posix()
             if _glob_match(rel, name, pattern):
                 found.append(full)
         if len(found) > 5000:
@@ -366,6 +370,8 @@ def _replace(text: str, old: str, new: str, replace_all: bool, rel: str) -> tupl
         raise ToolError("old_string and new_string are the same")
     if not old:
         raise ToolError("old_string is empty: use Write for a new file")
+    if ends.windows(text):
+        old, new = ends.like(old, True), ends.like(new, True)
     count = text.count(old)
     if count == 0:
         raise ToolError(f"old_string is not in {rel}: copy it exactly from the file, with its spacing")
@@ -422,6 +428,8 @@ async def write(args: dict, ctx: ToolContext) -> str:
     if existed:
         _need_fresh_read(ctx, path, rel)
     content = str(args["content"])
+    if existed and host.WINDOWS and ends.windows(path.read_bytes().decode("utf-8", "replace")):
+        content = ends.like(content, True)
     await _commit(ctx, path, content)
     ctx.seen[str(path)] = _stamp(path)
     done = f"{'replaced' if existed else 'created'} {rel} ({content.count(chr(10)) + (1 if content else 0)} lines)"
@@ -529,7 +537,7 @@ _SAFE_GIT = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
 def _host_run(argv: list[str], cwd: Path, timeout: float) -> tuple[int, str]:
     import subprocess
 
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", **host.git_env()}
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS"):
         env.pop(k, None)
     try:

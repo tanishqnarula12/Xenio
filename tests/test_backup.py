@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from app import backup as B
+from app.integrations.base import Database
 from app.integrations.google import DRIVE_SCOPE
 
 PASS = "correct horse battery"
@@ -312,7 +313,7 @@ def test_restore_puts_it_back_and_keeps_todays_files_aside(data, drive, tmp_path
     s = service(data)
     s.run()
     blob = next(f["blob"] for f in drive.files.values() if not f.get("folder"))
-    with sqlite3.connect(data / "learning.db") as c:
+    with sqlite3.connect(data / "learning.db", factory=Database) as c:
         c.execute("delete from solves")
     (data / "model_choice.json").write_text("{}")
     out = B.restore(data, blob, PASS)

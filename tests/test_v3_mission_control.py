@@ -24,6 +24,7 @@ from app.ui.audit import tool_calls
 from app.ui.events import EventHub
 from tests.test_ui_backend import call, stack  # noqa: F401 - fixtures
 from tests.test_engineering_service import repo, settings  # noqa: F401 - fixtures
+from tests.where import private
 
 
 # ---- memory: Hermes' files, Hermes' lock, XENIO's policy -------------------------------------------------------------
@@ -46,7 +47,7 @@ def test_memory_edits_keep_hermes_format_and_owner_only_files(tmp_path):
     path = home / "memories" / "USER.md"
     assert path.read_text(encoding="utf-8") == "Prefers short answers in the morning\n§\nWorks on the snake game"
     assert parse(path.read_text(encoding="utf-8")) == files.entries("user")
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert private(path, 0o600)
     assert not [p for p in path.parent.iterdir() if p.name.startswith(".mem_")]  # no temp file left behind
 
 

@@ -34,6 +34,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from app import host
 from app.engineering import identity
 
 AGENT_NAME, AGENT_EMAIL = "XENIO engineering", "xenio-engineering@localhost"
@@ -53,7 +54,7 @@ class RepoError(Exception):
 def _safe_env(extra: dict | None = None) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"))}
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_PAGER": "cat", "PAGER": "cat",
-                "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"})
+                **host.git_env(), "LC_ALL": "C"})
     env.update(extra or {})
     return env
 

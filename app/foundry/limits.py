@@ -27,6 +27,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app import host
+
 try:
     import resource
 except ImportError:  # Windows: there is no sandbox either (sandbox.why_not), so nothing asks for a limit
@@ -69,11 +71,7 @@ class Limits:
 
 def default() -> Limits:
     """Half of this computer's memory, but never less than 2 GB nor more than 8. XENIO_SANDBOX_MEMORY_MB and XENIO_SANDBOX_PROCESSES change it; there is no off."""
-    try:
-        whole = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // MB
-    except (OSError, ValueError):
-        whole = 8192
-    return Limits(_positive("XENIO_SANDBOX_MEMORY_MB") or min(8192, max(2048, whole // 2)), _positive("XENIO_SANDBOX_PROCESSES") or PROCESSES)
+    return Limits(_positive("XENIO_SANDBOX_MEMORY_MB") or min(8192, max(2048, host.memory_mb() // 2)), _positive("XENIO_SANDBOX_PROCESSES") or PROCESSES)
 
 
 # ---- asking the kernel ---------------------------------------------------------------------------------------------

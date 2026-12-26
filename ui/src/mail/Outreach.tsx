@@ -184,7 +184,9 @@ function Person({ p, letter, mail, run, open: first, act, onDelete, onSent }: { 
   const [telling, setTelling] = useState(false);
   const [past, setPast] = useState(false); // what you wrote, under a reply that waits
   const [busy, setBusy] = useState(false), [sending, setSending] = useState(false), [gone, setGone] = useState(false), [wrong, setWrong] = useState("");
-  useEffect(() => { setSubject(p.subject); setBody(p.body); }, [p.subject, p.body]);
+  const [was, setWas] = useState({ subject: p.subject, body: p.body });
+  // only when XENIO wrote it anew, and not in an effect: that ran once more just after the letter opened, and could take away the first words you typed
+  if (was.subject !== p.subject || was.body !== p.body) { setWas({ subject: p.subject, body: p.body }); setSubject(p.subject); setBody(p.body); }
   useEffect(() => { if (first) setOpen(true); }, [first]);
   useEffect(() => {
     if (!open || !p.step) return;

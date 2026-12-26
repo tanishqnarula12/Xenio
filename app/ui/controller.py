@@ -683,7 +683,7 @@ class UiController:
         import tempfile
 
         from app.code.tools import find_browser
-        from app.foundry import sandbox
+        from app.foundry import bare, sandbox
 
         browser = find_browser()
         if browser is None:
@@ -692,11 +692,13 @@ class UiController:
         try:
             page, out = work / "chat.html", work / "chat.pdf"
             page.write_text(html, encoding="utf-8")
-            argv = [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
+            # Windows has no wall for XENIO to put around it: there the browser keeps its own, and finds no address on the network
+            own = ["--host-resolver-rules=MAP * ~NOTFOUND"] if host.WINDOWS else ["--no-sandbox"]
+            argv = [str(browser), "--headless", *own, "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
                     "--no-pdf-header-footer", "--print-to-pdf-no-header", "--run-all-compositor-stages-before-draw", "--virtual-time-budget=5000",
                     f"--print-to-pdf={out}", f"--user-data-dir={work / 'profile'}", page.as_uri()]
             readable = [browser.parent if browser.name == "chrome-headless-shell" else browser.parent.parent.parent]
-            runner = getattr(self, "_pdf_runner", None) or sandbox.run
+            runner = getattr(self, "_pdf_runner", None) or (bare.run if host.WINDOWS else sandbox.run)
             try:
                 result = runner(argv, work, [work], network=False, timeout=120, readable=readable, env={"HOME": str(work)})
             except sandbox.SandboxUnavailable as exc:

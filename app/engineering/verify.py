@@ -144,7 +144,7 @@ def focused(commands: list[TestCommand], changed: list[str], worktree: Path) -> 
             if p.name.startswith("test_") or p.name.endswith("_test.py"):
                 targets.append(path)
             else:
-                targets += [str(t.relative_to(worktree)) for t in worktree.glob(f"**/test_{p.stem}.py")
+                targets += [t.relative_to(worktree).as_posix() for t in worktree.glob(f"**/test_{p.stem}.py")
                             if ".git" not in t.parts and "node_modules" not in t.parts]
         targets = sorted({t for t in targets if (worktree / t).exists()})
         if targets:

@@ -48,7 +48,7 @@ def load(root: Path, home: Path | None = None) -> tuple[str, list[str]]:
         except OSError:
             continue
         text = _IMPORT.sub(lambda m: _imported(m.group(1), f.parent, root), text)
-        label = "your notes (~/.xenio/XENIO.md)" if f == personal else str(f.relative_to(top)) if top in f.parents or f.parent == top else str(f)
+        label = "your notes (~/.xenio/XENIO.md)" if f == personal else f.relative_to(top).as_posix() if top in f.parents or f.parent == top else str(f)
         block = f"## From {label}\n{text.strip()}"
         if size + len(block) > MAX_CHARS:
             block = block[: max(0, MAX_CHARS - size)] + "\n… (cut: the notes are longer than XENIO Code reads)"

@@ -15,6 +15,7 @@ from app.code.models import ModelError, Reply
 from app.code.permissions import Permissions, Rules
 from app.code.sessions import SessionStore
 from app.code.tools import BY_NAME, ToolContext, ToolError
+from tests.where import WINDOWS
 
 
 # ---- a scripted model -----------------------------------------------------------------------------------------------------
@@ -213,7 +214,7 @@ def test_bash_runs_through_the_sandbox_runner(tmp_path):
     ctx.runner = runner
     out = run(BY_NAME["Bash"].run({"command": "pytest -q"}, ctx))
     assert out.startswith("exit code 0") and "1 passed" in out
-    assert seen["argv"] == ["/bin/bash", "-c", "pytest -q"] and seen["network"] is False and Path(seen["cwd"]) == root.resolve()
+    assert seen["argv"][-2:] == ["-c", "pytest -q"] and (WINDOWS or seen["argv"][0] == "/bin/bash") and seen["network"] is False and Path(seen["cwd"]) == root.resolve()
 
 
 # ---- permissions ----------------------------------------------------------------------------------------------------------
@@ -240,7 +241,8 @@ def test_permissions_by_mode_and_rule_with_xenios_safety_underneath(tmp_path):
         p.set_mode("bypass")
     p.set_mode("auto")  # XENIO's risk rating decides: lower-risk runs, "needs confirmation" asks, high risk is blocked
     assert p.decide("Edit", "edit", "src/app.py").outcome == "allow"
-    assert p.decide("Bash", "exec", "git commit -m wip").outcome == "allow" and p.decide("Bash", "exec", "mkdir dist").outcome == "allow"
+    alone = "ask" if WINDOWS else "allow"  # Windows has no sandbox: XENIO asks before everything that is more than reading
+    assert p.decide("Bash", "exec", "git commit -m wip").outcome == alone and p.decide("Bash", "exec", "mkdir dist").outcome == alone
     assert p.decide("Bash", "exec", "git push").outcome == "ask" and p.decide("Bash", "exec", "npm install lodash").outcome == "ask"
     assert p.decide("Bash", "exec", "sudo ls").outcome == "deny" and "switch to Manual" in p.decide("Bash", "exec", "sudo ls").reason
     assert p.decide("Read", "read", ".env").outcome == "deny"  # secrets stay out, in every mode
@@ -476,7 +478,7 @@ def test_auto_judges_a_chain_part_by_part(tmp_path):
     from app.code.permissions import Permissions, Rules
 
     p = Permissions(tmp_path, "auto", Rules(allow=["Bash(rm report.py)"]))
-    assert p.decide("Bash", "exec", "rm report.py && mkdir report").outcome == "allow"
+    assert p.decide("Bash", "exec", "rm report.py && mkdir report").outcome == ("ask" if WINDOWS else "allow")
     assert p.decide("Bash", "exec", "rm report.py && rm -rf src").outcome != "allow"
     assert p.decide("Bash", "exec", "rm other.py").outcome != "allow"  # deletes still ask in Auto
 

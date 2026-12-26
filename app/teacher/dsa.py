@@ -932,8 +932,11 @@ class DsaCoach:
             tries = []
             if sum(b.count("}") - b.count("{") for b in bare) == 1:
                 tries += [(i, " {", 'the missing "{"') for i, b in enumerate(bare) if "//" not in lines[i] and re.search(r"(\)|\belse|\bdo)$", b)]
-            for n in dict.fromkeys(re.findall(r":(\d+):(?:\d+:)? error: (?:expected ';'|';' expected)", first["error"])):
-                i = int(n) - 1
+            places = [int(n) - 1 for n in re.findall(r":(\d+):(?:\d+:)? error: (?:expected ';'|';' expected)", first["error"])]
+            for n in re.findall(r":(\d+):(?:\d+:)? error: expected (?:initializer|',' or ';') before", first["error"]):  # GCC names the word after the gap,
+                before = [i for i, b in enumerate(bare[: int(n) - 1]) if b.strip()]                                       # which is often on the next line
+                places += [*before[-1:], int(n) - 1]
+            for i in dict.fromkeys(places):
                 if 0 <= i < len(lines) and "//" not in lines[i] and bare[i].strip() and bare[i][-1] not in ";{}":
                     tries.append((i, ";", 'the missing ";"'))
             good = []

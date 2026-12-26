@@ -12,6 +12,7 @@ prompt_toolkit>=3.0.40,<4 # XENIO Code's terminal: input, history, completion, k
 pyyaml>=6.0,<7             # XENIO Code: skills' front matter (multi-line descriptions, hooks)
 pillow>=13,<14; sys_platform != "darwin"  # pictures (screen, uploads, crops): on a Mac its own tools do that
 tzdata>=2026.1; sys_platform == "win32"  # time zones: Windows has no list of them that Python can read
+ruff>=0.17,<1              # DSA coach: puts your Python code in order (it never runs it)
 cryptography>=50,<52      # backups: AES-256-GCM before anything leaves the Mac (app/backup.py)
 
 # Not listed on purpose: Hermes Agent. XENIO talks to the separately installed
