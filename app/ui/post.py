@@ -128,7 +128,7 @@ class Post:
                 log.debug("Nothing about %s for the server", name, exc_info=True)
 
         part("tz", _zone)
-        part("voice", lambda: self.ctl.settings.tts.voice)  # the server speaks to your phone with the same one
+        part("voice", self.ctl.speaking_voice)  # the server speaks to your phone with the same one
         part("reminders", self._reminders)
         part("dsa", self._dsa)
         part("tasks", lambda: [t.title for t in self.ctl._tasks().list(status="open", limit=5)])

@@ -8,6 +8,7 @@ import { useResource } from "../state/useResource";
 import { BackupSection } from "./Backup";
 import { CloudSection } from "./CloudSection";
 import { PhoneSection } from "./PhoneAccess";
+import { VoicePicker } from "./VoicePicker";
 
 const REALTIME_MODELS = [
   ["deepseek-v4-1-flash", "DeepSeek V4.1 Flash (recommended: fastest and most accurate in tests)"],
@@ -295,6 +296,7 @@ export function SettingsPage({ part }: { part?: string | null } = {}) {
           {voice?.engine ? <><StatusOf value="OK" /> XENIO listens and speaks through this Mac's microphone and speaker, like --voice.</>
             : <><StatusOf value="WARN" /> XENIO's microphone is not in use{voice?.problem ? `: ${voice.problem}` : ""}. The page records in the browser instead.</>}
         </p>
+        {tts && voice && <VoicePicker settings={settings} voice={voice} save={save} />}
         <label className="choice"><input type="checkbox" checked={settings.wake_word ?? true} disabled={!voice?.engine}
           onChange={(e) => void save({ wake_word: e.target.checked })} /> Listen for “{(voice?.wake_phrase ?? "hey xenio").replace(/\b\w/g, (c) => c.toUpperCase())}”
           {voice?.engine && !voice.wake && settings.wake_word !== false && <span className="meta"> (the wake-word model is not available; use the microphone button)</span>}</label>

@@ -4201,3 +4201,14 @@ html[data-motion="reduced"] .pc-cols__plot i { animation: none; }
 .dd__life { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 0.8125rem; color: var(--ink-2); } .dd__life svg { color: #ff5d73; fill: #ff5d73; }
 .px-topace { display: inline-flex; align-items: center; gap: 6px; justify-self: start; margin-top: 8px; padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 0.8125rem; cursor: pointer; }
 .px-topace svg { color: var(--xenon); } .px-topace:hover { color: var(--ink); }
+
+/* Settings, Voice: which one XENIO speaks with */
+.vp { display: grid; gap: var(--s-4); margin: 6px 0 8px; padding: 14px 16px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--hairline); }
+.vp-now { display: flex; align-items: center; gap: 14px; } .vp-now > span { flex: 1; min-width: 0; display: grid; gap: 2px; } .vp-up { transform: rotate(180deg); }
+.vp-play { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 99px; background: var(--surface-2); color: var(--ink); cursor: pointer; } .vp-play:focus-visible { outline: 2px solid var(--xenon); outline-offset: 2px; }
+.vp-now > .vp-play { width: 44px; height: 44px; }
+.vp-all { display: grid; gap: var(--s-4); } .vp-all fieldset { margin: 0; padding: 0; border: 0; min-width: 0; } .vp-all legend { padding: 0; margin-bottom: 8px; color: var(--ink-2); font-size: 0.875rem; }
+.vp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 8px; }
+.vp-one { display: flex; align-items: center; padding: 4px 6px 4px 0; border: 1px solid var(--hairline); border-radius: 99px; } .vp-one.is-on { border-color: var(--xenon); }
+.vp-one label { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 36px; padding-left: 14px; cursor: pointer; } .vp-one input { margin: 0; accent-color: var(--xenon); }
+@media (hover: hover) { .vp-one:hover { background: var(--surface-2); } .vp-play:hover { background: var(--surface-3, rgb(255 255 255 / 0.14)); } }

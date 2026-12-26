@@ -136,14 +136,19 @@ def test_over_the_line(phone, speaks, tmp_path):  # noqa: F811
     server = make_server(phone, tmp_path, 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
+    numbers: list = []
+
     def post(body, **more):
         line = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
         line.request("POST", "/api/voice", json.dumps(body), {"Host": "c.example.ts.net", "Origin": "https://c.example.ts.net", "Content-Type": "application/json", "Tailscale-User-Login": "me@example.com", **more})
         r = line.getresponse()
+        numbers.append(r.getheader("X-Voice"))
         return r.status, r.getheader("Content-Type"), r.read()
 
     status, kind, data = post({"text": "Good morning."})
     assert status == 200 and kind == voice.kind_of(data) and len(data) > 1000
+    speaks.voice.name = lambda: "bm_george"  # chosen on your Mac: the phone's own voice hears of it with the next sound
+    assert post({"text": "Good evening."})[0] == 200 and numbers == [str(kokoro.VOICES.index("af_heart")), str(kokoro.VOICES.index("bm_george"))]
     assert post({"text": "नमस्ते"})[0] == 422 and post({"ahead": ["One.", "Two."]})[0] == 200
     assert post({"text": "Good morning."}, **{"Tailscale-User-Login": "someone@example.com"})[0] == 403
     server.shutdown()

@@ -54,7 +54,7 @@ from app.voice.live import FillerBank, ReplyStream, SpeechQueue, narration_for
 from app.voice.local_stt import HybridSTT, fix_names
 from app.voice.mac_ears import create_mac_ears
 from app.voice.stt import STTError, STTProvider, create_stt
-from app.voice.tts import TTSError, TTSProvider, create_tts
+from app.voice.tts import TTSError, TTSProvider, create_tts, voice_of
 from app.voice.turns import EarlyTranscriber, classify_utterance, closing_reply, courtesy_reply, implausible, too_many_words
 
 # XENIO's own words, as Whisper should spell them (2026-12-16: "today's DSA problem" came back as "today is a problem")
@@ -1168,4 +1168,4 @@ def setup_realtime(assistant: VoiceAssistant, settings: Settings) -> None:
     if hasattr(assistant.stt, "hedge_after"):
         assistant.stt.hedge_after = v.stt_hedge_seconds
     if v.acknowledge and assistant.tts is not None:
-        assistant.fillers = FillerBank(assistant.tts, settings.data_dir / "voice_cache", settings.tts.voice)
+        assistant.fillers = FillerBank(assistant.tts, settings.data_dir / "voice_cache", voice_of(assistant.tts, settings.tts))

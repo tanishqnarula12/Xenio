@@ -111,7 +111,7 @@ A campaign can take its companies from a file, from a list you type, or from a l
 - **Your yes on the notification:** when XENIO wrote an answer to an email, the notification shows it, with *Send it* and
   *Change it* (you type what should be different). A date that somebody proposes has *Put it in* and *Leave it out*. This
   needs Android 12 or newer, and the phone asks to be unlocked first.
-- **XENIO's own voice:** the server speaks with the same Kokoro voice as your Mac. It is set up in the background after an
+- **XENIO's own voice:** the server speaks with the same Kokoro voice as your Mac, also after you chose another one in Settings, Voice. It is set up in the background after an
   update (about 200 MB, over the server's own line) and runs as a separate user that cannot read your mail. Until it is
   there, for text that is not in Latin letters, and when the server cannot be reached, the phone's own voice reads.
   While your Mac is on, the Mac makes the voice for the phone (it is about three times as fast as a small server); the server does it alone when

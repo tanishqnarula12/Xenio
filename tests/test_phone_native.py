@@ -375,7 +375,7 @@ VOICE = Path.home() / ".local/share/xenio/models" / kokoro.MODEL_DIR
 def test_the_phones_own_voice_speaks_as_loud_as_the_servers(tmp_path):
     jdk = _jdk()
     subprocess.run([jdk / "javac", "--release", "11", "-Xlint:-options", "-cp", ENGINE / "engine.jar", "-d", tmp_path, SRC / "Speaker.java", SRC / "Words.java", APP / "test" / "Speaks.java"], check=True, capture_output=True)
-    subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (tmp_path, ENGINE / "engine.jar", ENGINE / "engine-mac.jar"))), "local.xenio.app.Speaks", VOICE, tmp_path / "out.wav", "Good evening, sir. The gym is in your plan at 6 PM."], check=True, capture_output=True, timeout=90)
+    subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (tmp_path, ENGINE / "engine.jar", ENGINE / "engine-mac.jar"))), "local.xenio.app.Speaks", VOICE, tmp_path / "out.wav", "Good evening, sir. The gym is in your plan at 6 PM.", "3"], check=True, capture_output=True, timeout=90)
     with wave.open(str(tmp_path / "out.wav")) as w:
         rate, n, raw = w.getframerate(), w.getnframes(), w.readframes(w.getnframes())
     x = [int.from_bytes(raw[i:i + 2], "little", signed=True) / 32768 for i in range(0, len(raw), 2)]

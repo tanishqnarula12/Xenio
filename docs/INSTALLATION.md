@@ -90,7 +90,7 @@ tar xjf kokoro-int8-multi-lang-v1_0.tar.bz2 && rm kokoro-int8-multi-lang-v1_0.ta
 ```
 
 XENIO uses it on its next start when it is there (`TTS_ENGINE=auto`); other languages still use the remote voice.
-`TTS_VOICE=af_heart` is the most natural-sounding English voice. If you set `XENIO_DATA_DIR`, put `models/` there instead.
+`TTS_VOICE=af_heart` is the most natural-sounding English voice. You can also choose one in Settings, Voice: that goes before `TTS_VOICE`. If you set `XENIO_DATA_DIR`, put `models/` there instead.
 
 ## 4. Hermes Agent
 

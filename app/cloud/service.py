@@ -457,9 +457,9 @@ def make_server(cloud: Cloud, dist: Path, port: int = PORT) -> ThreadingHTTPServ
         def log_message(self, *args):  # addresses and names stay out of the log
             pass
 
-        def _answer(self, status: int, body: bytes, kind: str, cache: str = "no-store") -> None:
+        def _answer(self, status: int, body: bytes, kind: str, cache: str = "no-store", more: dict | None = None) -> None:
             self.send_response(status)
-            for name, value in {**HEADERS, "Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": cache}.items():
+            for name, value in {**HEADERS, "Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": cache, **(more or {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
@@ -519,7 +519,7 @@ def make_server(cloud: Cloud, dist: Path, port: int = PORT) -> ThreadingHTTPServ
                     return self._talk(sent, kind)
                 body = _read_json(sent)
                 if (self.command, path) == ("POST", "/api/voice") and "ahead" not in body:
-                    return self._answer(200, *cloud.speak(body))
+                    return self._answer(200, *cloud.speak(body), more={"X-Voice": str(VOICES.index(cloud.voice.name()))})  # so that the phone's own voice is the same one
                 self._json(200, cloud.ask(self.command, path, body))
             except Refused as exc:
                 if self.command == "POST" and exc.status in (403, 421):
