@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from app import host
 from app.ui.controller import UiError
 from app.ui.history import ChatHistory
 from tests.test_chat_history import events, stack, talk  # noqa: F401 - the fixture is used by name
@@ -126,6 +127,7 @@ class TestSharing:
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         opened = []
         monkeypatch.setattr("app.ui.controller.subprocess.run", lambda args, **kw: opened.append(args))
+        monkeypatch.setattr(host, "reveal", lambda target: opened.append(["open", "-R", str(target)]))  # Windows and Linux
         out = stack.ctl.chat_share_save({"title": "t", "html": self.PAGE})
         stack.ctl.chat_share_open(out["name"], reveal=True)
         assert opened == [["open", "-R", str(tmp_path / "Downloads" / out["name"])]]

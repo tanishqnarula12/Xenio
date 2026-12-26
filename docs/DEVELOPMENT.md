@@ -15,7 +15,7 @@ Follow [INSTALLATION.md](INSTALLATION.md), then add the development tools:
 .venv/bin/ruff check .                               # lint: correctness rules, see ruff.toml
 .venv/bin/python -m pytest -q -p no:cacheprovider    # about 3,500 Python tests, about 10 minutes
 (cd ui && npm run typecheck && npm test && npx vite build)
-.venv/bin/pip-audit -r requirements.lock             # known vulnerabilities in the Python dependencies
+.venv/bin/pip-audit -r requirements.lock             # known vulnerabilities in the Python dependencies (CI names the one accepted exception, and why)
 (cd ui && npm audit --omit=dev)                      # and in the interface's
 ```
 

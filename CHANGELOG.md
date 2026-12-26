@@ -63,6 +63,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 - The web app for the phone (installing XENIO from the browser): XENIO Mobile does all of it. The pages still open in a browser.
 
 ### Fixed
+- **New installs get XENIO's voice again.** The makers of the voice model replaced their file on 26 December 2026, so it no longer matched the fingerprint that XENIO checks, and the
+  set-up went on without a voice. The new file is the better one: a faint whistle in the voices is gone. The set-up now also says why a download failed.
 - XENIO Code with only a free OpenRouter key, or Nabh's free plan, began on a model that the key cannot use.
 - `xenio update` on a `--code-only` install brings only XENIO Code.
 - A tool installed in `~/bin` opened your whole home folder to sandboxed code for reading, and one in `~/.local/bin` everything in `~/.local`. Now only the tool itself.

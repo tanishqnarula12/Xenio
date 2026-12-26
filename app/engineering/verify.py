@@ -183,7 +183,8 @@ def _linux_command(argv: list[str], worktree: Path, program: str) -> list[str]:
     home = Path.home()
     caches = [p for d in (".cache/pip", ".cache/uv", ".cache/go-build", ".cache/yarn", ".cache/node", ".npm", ".cargo/registry", "go/pkg") if (p := home / d).is_dir()]
     exe = Path(os.path.abspath(shutil.which(program) or program))
-    tools = [folder for found in (exe, exe.resolve()) for folder in ([found.parents[1]] if found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
+    tools = [folder for found in (exe, exe.resolve()) for folder in ([found.parents[1]] if len(found.parents) > 2 and not found.is_relative_to(home.resolve()) and not found.is_relative_to("/usr")
+                                                               or found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
     readable = [*tools, *(p for d in _TOOL_HOMES if not d.startswith((".cache", "Library")) and (p := home / d).is_dir())]
     return linux.command(argv, worktree, [worktree, *caches], readable=readable)
 

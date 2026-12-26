@@ -118,7 +118,7 @@ def test_a_group_ends_with_everything_that_it_started():
 @pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the browser")
 def test_the_window_opens_as_an_app(monkeypatch, tmp_path):
     seen = tmp_path / "seen"
-    browser = tmp_path / "chromium"
+    browser = tmp_path / "google-chrome-stable"  # the first that is looked for: the machine may have a real one
     browser.write_text(f"#!/bin/sh\necho \"$@\" > '{seen}'\n")
     browser.chmod(0o755)
     _pretend(monkeypatch, "linux")
@@ -467,3 +467,11 @@ def test_without_a_key_the_ears_come_with_the_setup(monkeypatch):
     assert firstrun.hears_here(settings) and not firstrun.hears_here(Done(voice=Done(stt_engine="cloud")))
     _pretend(monkeypatch, "mac")
     assert not firstrun.hears_here(settings)
+
+
+def test_nothing_uses_pillows_imagemath():
+    # CI accepts CVE-2026-137940 (a crash in ImageMath's division, no fixed Pillow yet) only because of this.
+    root = Path(__file__).resolve().parent.parent
+    named = [str(p.relative_to(root)) for folder in ("app", "bin", "hermes_plugin") for p in (root / folder).rglob("*.py")
+             if "ImageMath" in p.read_text(encoding="utf-8")]
+    assert named == []

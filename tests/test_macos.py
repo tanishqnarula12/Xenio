@@ -93,6 +93,7 @@ def test_shortcuts_carry_the_command_flag(mac):
     assert keys[-1] == ("key", 0x37, False, 0)  # Command released last, flag cleared
 
 
+@mac_only
 def test_mac_delete_key_is_backspace_and_media_keys_are_system_events(mac):
     c = I.DesktopController(I.MacBackend(), sleep=lambda s: None)
     c.hotkey("cmd", "delete")

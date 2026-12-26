@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
+from app import host
 from app.integrations.nabh import NabhError
 from app.teacher import bigo, classics, judge, mistakes, replay, sandbox, stepper
 from app.teacher.speed import SpeedDrill
@@ -424,7 +425,7 @@ def format_code(language: str, code: str) -> str:
         if Path(tool).exists():
             args = [tool, "format", "--quiet", "--line-length", "110", "--stdin-filename", "solution.py", "-"]
     if not args:
-        raise TeachError("no formatter for this language on this Mac")
+        raise TeachError(f"no formatter for this language on this {host.THIS}")
     try:
         done = subprocess.run(args, input=code, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):

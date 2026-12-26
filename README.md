@@ -2,10 +2,10 @@
   <img src="docs/assets/xenio-banner.svg?v=6" alt="XENIO — a voice-first AI assistant with its own agent harness" width="100%">
 </p>
 
-<h3 align="center">Say it. Your Mac does it.</h3>
+<h3 align="center">Say it. Your computer does it.</h3>
 
 <p align="center">
-  XENIO is an AI that lives on your Mac. It hears you, opens and uses your apps, talks back, and asks before anything risky.<br>
+  XENIO is an AI that lives on your computer: Mac, Windows or Linux. It hears you, opens and uses your apps, talks back, and asks before anything risky.<br>
   Open source, and free to start.
 </p>
 
@@ -30,7 +30,7 @@ irm https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.ps1 | i
 
 It brings everything XENIO needs, asks **one question** (which free key to use), and ends with XENIO saying hello. No Python, Node.js or Homebrew needed, no password, no credit card. Run it again at any time: it goes on where it stopped.
 
-<sub>A Mac with Apple silicon and macOS 26 or later is where XENIO can do everything. Windows and Linux are new and still miss a few parts, like the floating orb and Reflex: [what works where](docs/WINDOWS_AND_LINUX.md#what-works-where). [What it installs, and where](docs/INSTALLATION.md) · Take it off again: <code>~/.local/share/xenio-app/install.sh --uninstall</code></sub>
+<sub>Mac with Apple silicon and macOS 26 or later, Windows 10 or 11, or Linux. [What works on which](#mac-windows-and-linux) · [What it installs, and where](docs/INSTALLATION.md) · Take it off again: <code>~/.local/share/xenio-app/install.sh --uninstall</code></sub>
 
 **Then say:**
 
@@ -51,8 +51,8 @@ It brings everything XENIO needs, asks **one question** (which free key to use),
 
 | | |
 |---|---|
-| **Hears you and talks back** | "Hey XENIO", or the talk button. On a free key it listens with Apple's speech recognition and speaks with its own voice, both on your Mac. |
-| **Uses your Mac** | Opens apps, clicks, types, arranges windows, plays music, with its own cursor. [Reflex](#reflex) |
+| **Hears you and talks back** | "Hey XENIO", or the talk button. On a free key it hears you and speaks right on your computer. |
+| **Uses your computer** | Opens apps, clicks, types, arranges windows, plays music. On a Mac also in real time, with its own cursor: [Reflex](#reflex) |
 | **Asks first** | Deleting, sending and paying wait for your yes. [Safety](docs/SECURITY_MODEL.md) |
 | **Knows your day** | Calendar, tasks, reminders and a morning brief. |
 | **Builds software** | One sentence to [the War Room](#the-war-room), and a team of agents builds, tests and reviews it. |
@@ -62,6 +62,23 @@ It brings everything XENIO needs, asks **one question** (which free key to use),
 <p align="center"><sub>Built by a student, in the open. If you want to see where it goes, a ⭐ helps other people find it.</sub></p>
 
 ---
+
+## Mac, Windows and Linux
+
+The Mac is where XENIO was born and where it can do everything. Windows and Linux are new (December 2026), and this is what you get there today:
+
+| | Mac | Windows | Linux |
+|---|:---:|:---:|:---:|
+| Chat, voice, "Hey XENIO", spoken answers | ✅ | ✅ | ✅ |
+| Opens apps, clicks, types, arranges windows | ✅ | ✅ | ✅ on X11 |
+| My day, reminders, mail, briefing, outreach | ✅ | ✅ | ✅ |
+| DSA coach | ✅ | lessons and interviews | ✅ |
+| XENIO Code | ✅ | ✅ asks before each command | ✅ |
+| War Room | ✅ | plans and writes, does not run code | ✅ |
+| Your phone | ✅ | through XENIO Cloud | ✅ |
+| Floating orb, Reflex, Phantom Mode, meeting sound, form filling | ✅ | not yet | not yet |
+
+Why some boxes are empty, where things are kept, and how to take it off again: [XENIO on Windows and Linux](docs/WINDOWS_AND_LINUX.md). Tried it on your PC? [Tell us how it went](https://github.com/tanishqnarula12/Xenio/issues), good or bad: it helps a lot.
 
 ## Watch it work
 
@@ -87,7 +104,7 @@ Talk naturally. XENIO handles the voice, your desktop, approvals and the interfa
 
 **Who it is for**
 
-- **Mac users who want a real assistant**: one that opens apps, plays music, handles your day and talks back, not only a chat window.
+- **People who want a real assistant**, on a Mac, a Windows PC or Linux: one that opens apps, plays music, handles your day and talks back, not only a chat window.
 - **Developers**: a coding agent in the terminal and in VS Code, and a team of agents that builds, tests and reviews whole apps.
 - **Students preparing for coding interviews**: a DSA coach that teaches each pattern, judges your code on your Mac and keeps you consistent.
 - **People writing to companies**: XENIO writes a letter for each company in your sheet, follows up, and calls you when one is interested.
@@ -95,7 +112,7 @@ Talk naturally. XENIO handles the voice, your desktop, approvals and the interfa
 
 ## Reflex
 
-**Say it, and it happens on your Mac, right away.** Reflex is XENIO's real-time mode. Turn it on with the glowing button in the top-right corner of XENIO, then just talk: "open my messages and reply to Riya that I'm on my way", "put these two tabs side by side", "like this reel", "draw a red line across the canvas". XENIO moves its own black cursor and does it while you watch. It never talks back: you get a short line of text under the orb, and the orb shows each step as it happens.
+**Say it, and it happens on your Mac, right away.** Reflex is XENIO's real-time mode, for now only on the Mac. Turn it on with the glowing button in the top-right corner of XENIO, then just talk: "open my messages and reply to Riya that I'm on my way", "put these two tabs side by side", "like this reel", "draw a red line across the canvas". XENIO moves its own black cursor and does it while you watch. It never talks back: you get a short line of text under the orb, and the orb shows each step as it happens.
 
 - **Fast:** XENIO reads the screen through the Mac's accessibility tree, not screenshots. The model writes one command per line, and each line runs while the next is still being written. In our test app the first action started about 90 ms after the plan began, and a short request took about 2.3 s from start to finish.
 - **Accurate:** every click carries the control's name as well as its number, so a click lands on the right thing or doesn't happen at all. XENIO looks at the screen again after anything changes it, and checks that the work is really done before it says so. Closing a tab or window names what will close first. It won't send a message you didn't ask for.
@@ -299,7 +316,7 @@ Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Googl
 | **Talk, then keep talking**<br>Wake word, interruption, follow-up listening, and replies spoken as they arrive. | **A real desktop companion**<br>Open and control apps, work with files and windows, play music, and see what XENIO is doing. |
 | **Approvals where they matter**<br>Permission checks sit in front of every tool action; risky actions need a clear yes, and some are blocked. | **Mission Control**<br>Conversation, voice orb, tasks, projects, schedules, memory, activity and pending approvals in one place. |
 | **Fast without a model round-trip**<br>Common commands like opening apps, volume, music and time use a fast path. | **Learn anything**<br>The Teacher explains in the chat, step by step, with diagrams and follow-ups. |
-| **A voice that runs on your Mac**<br>English replies are spoken by an on-device Kokoro model: no network round-trip for each sentence. Choose from 28 voices in Settings and hear each one first; your phone speaks with the same one. Other languages use a remote voice.<br><img src="docs/media/voice-picker.webp" alt="Settings, Voice: 28 voices in four groups, American and British, each with a button to hear it" width="360"> | **Today**<br>A morning brief from your calendar, important mail, tasks, reminders and your DSA streak. It names the one thing to do first and can read it aloud. No model is involved. |
+| **A voice that runs on your computer**<br>English replies are spoken by an on-device Kokoro model: no network round-trip for each sentence. Choose from 28 voices in Settings and hear each one first; your phone speaks with the same one. Other languages use a remote voice.<br><img src="docs/media/voice-picker.webp" alt="Settings, Voice: 28 voices in four groups, American and British, each with a button to hear it" width="360"> | **Today**<br>A morning brief from your calendar, important mail, tasks, reminders and your DSA streak. It names the one thing to do first and can read it aloud. No model is involved. |
 | **Meetings**<br>Live transcription of a Google Meet, then minutes with decisions and action items, a shared whiteboard, and a briefing before the next meeting. | **Phantom Mode**<br>XENIO takes over a chat or a task while you watch. A glow around the screen shows it is working, and Stop is always on screen. |
 | **Mail that sorts itself**<br>XENIO reads new mail, tells you what matters and why, drafts the answers, and sends one alone only when your rules allow it. | **Notifications out loud**<br>Your Mac reads the banners of the apps you choose, and never a one-time code. |
 | **A figure with a life**<br>Home shows XENIO as a figure made of particles. Listening, thinking, searching and speaking each look different, and it moves with your music. | **Mark and ask**<br>In a lesson, mark any sentence or line of code and ask about just that. Solutions come in the language you are coding in. |
@@ -450,16 +467,16 @@ curl -fsSL https://raw.githubusercontent.com/tanishqnarula12/Xenio/main/install.
 
 **The key.** Both start free and need no card. [OpenRouter](https://openrouter.ai/settings/keys) has free models (about 50 requests a day). [Nabh](https://nabh.cloud) gives 50 free credits for one model; a paid plan there adds the War Room's stronger models, pictures and Hindi speech.
 
-**In a clone,** `./install.sh` does the same with your copy. Every step by hand, macOS permissions and the extras: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**. Every setting: [docs/SETUP.md](docs/SETUP.md).
+**In a clone,** `./install.sh` (on Windows `install.ps1`) does the same with your copy. Every step by hand, macOS permissions and the extras: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**. Every setting: [docs/SETUP.md](docs/SETUP.md).
 
-Closing the window leaves XENIO running; **Quit** (Cmd+Q) stops all of it.
+Closing the window leaves XENIO running; **Quit** (Cmd+Q; on Windows and Linux: Settings, Quit XENIO) stops all of it.
 
 ## Safety, by design
 
 - Every tool request is checked against XENIO's permission policy before it runs. Destructive, external or sensitive actions need your approval; high-risk ones need a stronger confirmation; secrets are blocked.
-- Code XENIO did not write runs in the macOS sandbox: no network beyond the Mac, your home folder unreadable, writes only in its own folder. Without a sandbox it is refused, never run unprotected. [How, and its limits](docs/SANDBOX.md).
-- Agents never see a password. Logins are placed by a native helper after your fingerprint; tokens live in the macOS Keychain.
-- The interface listens on this Mac only and needs a per-run key. Phone access is off until you set it up, and then only your own devices reach it, over your Tailscale network. Nothing has a public address.
+- Code XENIO did not write runs in a sandbox (macOS' own, bubblewrap on Linux): no network beyond your computer, your home folder unreadable, writes only in its own folder. Without a sandbox it is refused; only XENIO Code on Windows runs a command after your yes to that command. [How, and its limits](docs/SANDBOX.md).
+- Agents never see a password. Logins are placed by a native helper after your fingerprint; tokens live in the macOS Keychain, Windows' Credential Manager or your Linux desktop's keyring (without one, a file that only you can read).
+- The interface listens on this computer only and needs a per-run key. Phone access is off until you set it up, and then only your own devices reach it, over your Tailscale network. Nothing has a public address.
 - A campaign never starts without your press of *Start*. Silence on a call never sends or approves anything.
 
 More: [security model](docs/SECURITY_MODEL.md) · [prompt-injection defenses](docs/PROMPT_INJECTION_SECURITY.md) · [War Room security](docs/FOUNDRY_SECURITY.md) · [reporting a vulnerability](SECURITY.md).

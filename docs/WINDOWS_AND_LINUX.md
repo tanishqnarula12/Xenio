@@ -33,6 +33,8 @@ command that brings them. It never asks for your password itself. Without them X
 | music | `playerctl` | what is playing, and the right player |
 | controls | `python3-gi gir1.2-atspi-2.0` | reading buttons and fields by their names |
 
+For C++ in the DSA coach: `g++` runs and judges your code, and `clang` is needed only to step through it.
+
 ## What works where
 
 | | Mac | Windows | Linux |

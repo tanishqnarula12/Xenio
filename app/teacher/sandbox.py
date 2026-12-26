@@ -89,6 +89,13 @@ def _clang(cpp: bool) -> str | None:
     return None
 
 
+def clang_cpp() -> str | None:
+    """clang itself, not only a C++ compiler: the step-through reads its view of the code. Linux has it only where somebody installed it."""
+    if host.MAC:
+        return _clang(True)
+    return next((found for name in ("clang++", *(f"clang++-{n}" for n in range(30, 13, -1))) if (found := shutil.which(name, path="/usr/bin:/usr/local/bin"))), None)
+
+
 @functools.lru_cache(maxsize=1)
 def _sdk() -> list[str]:  # on Linux there is no such folder, so nothing is added
     """An SDK this Mac's linker can really use, found by trying. After a macOS update the Command Line Tools shipped a
@@ -136,13 +143,23 @@ def _limits(cpu: int, processes: int) -> None:
     os.setsid()
 
 
+def _deep_stack() -> None:
+    """Linux gives a program 8 MB of stack, and a deep recursion in a right answer needs more: 63 MB, as the linker's option gives it on a Mac."""
+    import resource
+
+    most = resource.getrlimit(resource.RLIMIT_STACK)[1]
+    want = 63 * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_STACK, (want if most == resource.RLIM_INFINITY else min(want, most), most))
+
+
 def _sandboxed(argv: list[str], work: str, stdin: str, timeout: float, cpu: int = CPU_SECONDS) -> dict:
     started = time.monotonic()
     env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": work, "TMPDIR": work, "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
     if host.LINUX:
         argv = [str(Path(work) / argv[0]) if argv[0].startswith("./") else argv[0], *argv[1:]]
         command, mark = wall.walled(argv, Path(work), [Path(work)], readable=wall.tool_roots(argv[0]), limits=LIMITS, cpu_seconds=cpu, file_mb=10)
-        process = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
+        env["ASAN_OPTIONS"] = "detect_leaks=0"  # Linux only: it would call memory that was never freed an error, which no judge site does
+        process = subprocess.Popen(command, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True, preexec_fn=_deep_stack)
     else:
         mark = bounds.Mark()
         process = subprocess.Popen([_SANDBOX, "-p", _PROFILE.format(work=work) + mark.rule, *argv], cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, preexec_fn=functools.partial(_limits, cpu, bounds.process_ceiling(LIMITS)))

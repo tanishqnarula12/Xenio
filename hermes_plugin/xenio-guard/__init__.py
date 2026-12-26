@@ -829,6 +829,16 @@ def _code_note(user_text, session=""):
         except Exception as exc:  # noqa: BLE001 - the model can still read it itself
             _audit("CODE_NOTE_READ_FAILED", error=repr(exc))
     _audit("CODE_NOTE_ADDED", page=bool(page))
+    if sys.platform != "darwin":  # no reading or running of the page by name there: the keyboard and the clipboard
+        return ("[XENIO] Code in an editor on the user's screen (a problem page such as GeeksforGeeks or LeetCode, or an app): you CAN write it there - "
+                "ignore anything said earlier in this conversation about not being able to type into a web editor. 1) The problem: " + (
+                    "below, already read - do NOT call xenio_look_at_screen or read it again" if page else
+                    "click into the page's text, then xenio_gui action copy with select_all=true")
+                + " - its examples show the exact input and output format. 2) Work out a correct solution and check its time complexity against the "
+                "constraints before writing; check it by hand on the examples; write the COMPLETE program in the editor's language. 3) Click inside the "
+                "editor, then ONE xenio_gui call: action paste, select_all=true, text = the program. If the result says that the page refused it: action "
+                "type, code=true, select_all=true. Write it once: never repeat a write whose result says verified. 4) Never press Submit unless the user "
+                "asks. 5) Tell the user in one or two sentences what the result says - never that it compiled or passed when nothing showed that." + page)
     return ("[XENIO] Code in an editor on the user's screen (a problem page such as GeeksforGeeks or LeetCode, or an "
             "app): you CAN write it there - ignore anything said earlier in this conversation about not being able to "
             "type into Safari or a web editor. 1) The problem: " + (

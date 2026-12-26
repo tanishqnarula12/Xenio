@@ -474,6 +474,7 @@ def test_terminal_commands_get_exactly_the_terminal_tools_rules(tmp_path):
     assert not plain.blocked and plain.level == RiskLevel.SAFE_WRITE  # opening an app needs no yes
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="a command in the Terminal app is the Mac's")
 def test_the_guard_judges_the_terminal_command_and_flags_its_output(monkeypatch, tmp_path, mac_desktop):
     _m, ctx, _ws = load(monkeypatch, tmp_path)
     pre, post = ctx.hooks["pre_tool_call"], ctx.hooks["transform_tool_result"]

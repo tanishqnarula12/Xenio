@@ -29,7 +29,7 @@ import org.json.JSONObject;
  * Kept in "mouth": "" | "get" | "unpack" | "try" | "on" | "slow" | "no". Android's own download service fetches it, so that it goes on when the app is closed or the line breaks.
  */
 final class Mouth {
-    private static final String FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2", RIGHT = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653";
+    private static final String FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2", RIGHT = "986f8279096a8feeba7debbb229c9d878cb52caed46ad53279b2a0557bf121d7";
     private static final long SIZE = 132_353_410L, ROOM = 330_000_000L, RESTS = 240_000;
     private static final float TALKS = 1.2f, READS = 0.6f;  // seconds of speech in one second of work: enough for a talk, and for a short note that may take its time
     private static final int SHORT = 300;

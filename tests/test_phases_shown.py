@@ -1,6 +1,10 @@
 """What XENIO is really doing shows while it does it, also when it has just said "Checking..." out loud (2026-12-22: every
 phase of a spoken request showed as speaking, from the first word to the end)."""
 
+import sys
+
+import pytest
+
 from app.ui.assistant import AssistantState
 from tests.test_ui_backend import settings, stack, wait_for  # noqa: F401
 from tests.test_ui_voice import engine_for, on_loop
@@ -73,6 +77,7 @@ def test_the_talk_engine_tells_an_answer_from_a_filler(stack):  # noqa: F811
     assert on_loop(stack, end()) == ""
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="Spotify and Music by AppleScript; Linux has playerctl (tests/test_everywhere.py)")
 def test_the_song_playing_now_is_read_without_opening_a_player():
     from types import SimpleNamespace
 

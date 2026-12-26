@@ -3550,7 +3550,7 @@ class UiController:
         except Exception as exc:  # noqa: BLE001
             checks.append(H.Check("Desktop", "FAIL", f"check failed: {exc}"))
         here = s.voice.stt_engine == "local"
-        checks.append(H.Check("STT", "OK" if self.stt or here else "FAIL", "on this Mac, with Apple's speech recognition" if here else
+        checks.append(H.ears_here(s) if here and not host.MAC else H.Check("STT", "OK" if self.stt or here else "FAIL", "on this Mac, with Apple's speech recognition" if here else
                               "configured" if self.stt else "XENIO has no ears yet: run `xenio setup`"))
         checks.append(H.Check("TTS", "OK" if self.tts else "WARN", "configured" if self.tts else
                               "XENIO's voice is not downloaded yet: run `xenio setup` (replies are shown as text)"))

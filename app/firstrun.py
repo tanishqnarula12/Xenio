@@ -350,15 +350,18 @@ def fetch_models(settings: Settings, line=None) -> list[str]:
         from app.voice.local_stt import ensure_moonshine
 
         jobs["hearing you without a key"] = lambda: ensure_moonshine(where)
-    failed = []
+    failed, whys = [], []
     with ThreadPoolExecutor(len(jobs)) as pool:
         for name, job in [(name, pool.submit(job)) for name, job in jobs.items()]:
             try:
                 job.result()
-            except Exception:  # noqa: BLE001 - said below; each of them is optional
+            except Exception as exc:  # noqa: BLE001 - said below; each of them is optional
                 failed.append(name)
+                whys.append(f"{name}: {str(exc)[:200] or type(exc).__name__}")
     if state and sys.stdout.isatty():
         print("\r\033[K", end="", flush=True)
+    for why in whys:
+        print(f"  {why}", flush=True)
     return failed
 
 

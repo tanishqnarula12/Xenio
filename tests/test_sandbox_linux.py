@@ -181,7 +181,7 @@ class TestForReal:
         assert sandbox.run(["/bin/sh", "-c", "echo hello > /tmp/note"], work, [work, temp]).ok
         assert sandbox.run(["/bin/cat", "/tmp/note"], work, [work, temp]).output == "hello\n" and not os.path.exists("/tmp/note")
 
-    @pytest.mark.parametrize("sign", [signal.SIGTERM, signal.SIGKILL])
+    @pytest.mark.parametrize("sign", [signal.SIGTERM, getattr(signal, "SIGKILL", None)])
     def test_stopping_the_first_process_stops_all_of_it(self, work, sign):
         """KillShell sends one signal to one group, and what runs inside has left that group."""
         code = "import os, time\nif os.fork() == 0:\n    os.setsid()\nopen(f'pid{os.getpid()}', 'w').close()\ntime.sleep(60)\n"
@@ -259,7 +259,7 @@ class TestXenioCodeForReal:
 
 
 class TestTheCommandLine:
-    @pytest.mark.skipif(sys.platform == "darwin", reason="on a Mac this opens XENIO")
+    @pytest.mark.skipif(not (ROOT / ".venv" / ".code-only").exists(), reason="all of XENIO is here, so this opens it")
     @pytest.mark.parametrize("word", [[], ["health"], ["chat"]])
     def test_xenio_itself_says_that_it_needs_a_mac(self, word):
         done = subprocess.run(["sh", str(ROOT / "bin" / "xenio"), *word], capture_output=True, text=True, timeout=20)
