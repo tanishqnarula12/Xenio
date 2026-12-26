@@ -187,6 +187,10 @@ async def test_run_forever_delivers_new_notifications(home, tmp_path):
 
     eng = engine(home, tmp_path)
     task = asyncio.ensure_future(eng.run_forever(deliver=deliver, interval=0.05))
-    await asyncio.sleep(0.3)
+    for _ in range(200):  # a slow computer needs more than a moment (GitHub's Windows machine, 2026-12-27)
+        if delivered:
+            break
+        await asyncio.sleep(0.05)
+    await asyncio.sleep(0.2)  # and the next rounds do not bring it again
     task.cancel()
     assert [n.message for n in delivered] == ["Heads up."]
