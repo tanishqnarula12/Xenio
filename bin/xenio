@@ -16,6 +16,13 @@ if [ "$1" = "update" ]; then
   shift
   exec sh "$HERE/install.sh" --upgrade "$@"
 fi
+if [ "$(uname -s)" != Darwin ]; then  # XENIO itself drives a Mac; its coding agent does not need one
+  case "${1:-}" in
+    code|help|-h|--help) ;;
+    setup) shift; set -- code --setup "$@" ;;
+    *) echo "xenio: only XENIO Code runs on this system. In a project folder: xenio code      Its key: xenio setup      Newest version: xenio update" >&2; exit 1 ;;
+  esac
+fi
 if [ ! -x "$PY" ]; then
   echo "xenio: XENIO's Python is not at $PY (run $HERE/install.sh first)" >&2
   exit 1

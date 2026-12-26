@@ -20,7 +20,9 @@ import hashlib
 import os
 import re
 import shlex
+import shutil
 import signal
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -195,6 +197,12 @@ def find_browser() -> Path | None:
     """A Chromium to take screenshots with: Playwright's headless shell if it is there, else Chrome, Chromium, Edge or Brave."""
     import glob
 
+    if sys.platform.startswith("linux"):
+        cache = Path.home() / ".cache" / "ms-playwright"
+        found = sorted(glob.glob(str(cache / "chromium_headless_shell-*" / "*" / "*headless*shell")), reverse=True)
+        found += [p for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser") if (p := shutil.which(name))]
+        # a browser from the snap store starts itself through snapd, which the sandbox shuts out
+        return next((Path(f) for f in found if os.access(f, os.X_OK) and "/snap" not in f + str(Path(f).resolve())), None)
     cache = Path.home() / "Library" / "Caches" / "ms-playwright"
     found = sorted(glob.glob(str(cache / "chromium_headless_shell-*" / "*" / "chrome-headless-shell")), reverse=True)
     found += [f"/Applications/{app}.app/Contents/MacOS/{exe}" for app, exe in (
@@ -233,14 +241,13 @@ async def screenshot(args: dict, ctx: ToolContext) -> str:
             f"--window-size={width},{height}", f"--screenshot={out}", "--virtual-time-budget=4000",
             f"--user-data-dir={profile / 'profile'}", url]
     runner = ctx.runner or sandbox.run
-    readable = [ctx.root, browser.parent.parent.parent if browser.name != "chrome-headless-shell" else browser.parent]
+    readable = [ctx.root, browser.parents[2] if ".app/" in str(browser) else browser.parent]
     try:
         result = await asyncio.to_thread(runner, argv, ctx.root, [folder, profile], network=True, timeout=90,
                                          readable=readable, env={"HOME": str(profile)}, localhost=True)
     except sandbox.SandboxUnavailable as exc:
         raise ToolError(str(exc)) from None
     finally:
-        import shutil
         shutil.rmtree(profile, ignore_errors=True)
     if not out.exists() or out.stat().st_size == 0:
         raise ToolError("the browser made no screenshot: " + (result.output or "")[-300:])
@@ -423,6 +430,14 @@ async def write(args: dict, ctx: ToolContext) -> str:
 
 
 # ---- run -------------------------------------------------------------------------------------------------------------
+
+
+PROGRAMS = ("node", "npm", "python3", "uv", "git")
+
+
+def _writable(ctx: ToolContext, env: dict) -> list[Path]:
+    """The project, the temporary folder, and the command's own HOME in it: on Linux a run has a /tmp of its own, so that one has to be named."""
+    return [ctx.root, Path(tempfile.gettempdir()), Path(env["HOME"])]
 
 
 def _command_env(root: Path) -> dict:
@@ -689,10 +704,11 @@ async def bash(args: dict, ctx: ToolContext) -> str:
         started.append(proc)
         ctx.procs.add(proc)
 
+    env = _command_env(ctx.root)
+
     def go():
-        return runner(["/bin/bash", "-c", command], ctx.root, [ctx.root, Path(tempfile.gettempdir())],
-                      network=bool(args.get("network")), timeout=timeout, readable=[*sandbox.tool_roots("node", "npm", "python3", "uv", "git"), *ctx.readable],
-                      env=_command_env(ctx.root), on_start=on_start)
+        return runner(["/bin/bash", "-c", command], ctx.root, _writable(ctx, env), network=bool(args.get("network")), timeout=timeout,
+                      readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, on_start=on_start)
     try:
         result = await asyncio.to_thread(go)
     except asyncio.CancelledError:
@@ -749,14 +765,15 @@ def _background(command: str, ctx: ToolContext) -> str:
     log = Path(tempfile.gettempdir()) / f"xenio-code-{os.getpid()}-{jid}.log"
     log.write_bytes(b"")
     spawn = ctx.spawner or sandbox.spawn
+    env = _command_env(ctx.root)
     try:
-        proc = spawn(["/bin/bash", "-c", command], ctx.root, [ctx.root, Path(tempfile.gettempdir())],
-                     readable=[*sandbox.tool_roots("node", "npm", "python3", "uv", "git"), *ctx.readable], env=_command_env(ctx.root),
-                     log=log)
+        proc = spawn(["/bin/bash", "-c", command], ctx.root, _writable(ctx, env), readable=[*sandbox.tool_roots(*PROGRAMS), *ctx.readable], env=env, log=log)
     except sandbox.SandboxUnavailable as exc:
         raise ToolError(str(exc)) from None
     ctx.background[jid] = {"proc": proc, "log": log, "pos": 0, "command": command}
-    return f"started in the background as {jid}. Read what it prints with BashOutput(id=\"{jid}\"); stop it with KillShell(id=\"{jid}\")."
+    return f"started in the background as {jid}. Read what it prints with BashOutput(id=\"{jid}\"); stop it with KillShell(id=\"{jid}\")." + \
+        (" On Linux it runs in a network of its own: other commands, Screenshot and the user's browser cannot reach its port. To check it, start it and "
+         "ask it in one and the same command." if sys.platform.startswith("linux") else "")
 
 
 async def bash_output(args: dict, ctx: ToolContext) -> str:

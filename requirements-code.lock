@@ -1,0 +1,16 @@
+# What XENIO Code alone needs (install.sh --code-only): the same versions as in requirements.lock, without the voice.
+anyio==4.15.1
+certifi==2026.10.18
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.20
+markdown-it-py==4.3.0
+mdurl==0.1.2
+prompt_toolkit==3.0.53
+Pygments==2.21.0
+python-dotenv==1.2.4
+PyYAML==6.0.4
+rich==14.3.4
+typing_extensions==4.16.0
+wcwidth==0.9.6

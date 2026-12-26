@@ -156,6 +156,7 @@ def _req(port, method, path, token, body=None):
 
 
 def test_the_team_token_only_opens_the_war_room_routes():
+    pytest.importorskip("numpy", reason="XENIO's own server is not part of a --code-only install")
     from app.ui.server import UiServer
 
     ctl = _Ctl()
@@ -177,6 +178,7 @@ def test_the_team_token_only_opens_the_war_room_routes():
 
 
 def test_xenio_code_reaches_a_real_server_with_the_bridge(tmp_path):
+    pytest.importorskip("numpy", reason="XENIO's own server is not part of a --code-only install")
     from app.ui.server import UiServer
 
     ctl = _Ctl()

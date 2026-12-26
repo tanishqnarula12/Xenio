@@ -6,6 +6,9 @@ stops all of it when it is over. The number of processes also has a ceiling in t
 What belongs to a run is asked of the kernel, not guessed from parents or groups, which a program can leave: each run's rules carry a secret mark, and
 whatever the run starts inherits those rules for good. When a run ends, what it left behind is stopped too, or it would go on without any limit.
 
+On Linux a run is all that bubblewrap's first process started: it has a process list of its own, so nothing in it can be adopted by a stranger, and when
+that first process ends the kernel ends the rest.
+
 If any of this cannot be done, the run is refused.
 """
 
@@ -16,17 +19,21 @@ import functools
 import os
 import resource
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
+LINUX = sys.platform.startswith("linux")
 MB = 1024 * 1024
 PROCESSES = 400
 LOOK_EVERY = 0.1
 _FORGET_EVERY = 1.0  # a process id that was somebody else's can be handed to ours later
+_THREADS = 8  # Linux: how many a process has, roughly (Node has 11, most have 1)
 _MACH_NAME = 2  # sandbox_check's kind of question: may this process look up a service of this name
 _QUIET = 0x40000000  # and do not write the answer to the system log
 
@@ -84,7 +91,7 @@ def _system():
 
 
 def available() -> bool:
-    return _system() is not None
+    return Path("/proc/self/status").exists() if LINUX else _system() is not None
 
 
 def _all_pids() -> list[int]:
@@ -138,14 +145,100 @@ class Mark:
                 self.others.add(pid)
         return ours
 
+    def memory(self, pids: list[int], _limit: int) -> int:
+        return sum(_memory(pid) for pid in pids)
+
+    def end(self, process: subprocess.Popen) -> None:
+        """Stops all of it, also what left its group. First everything stands still, so that nothing new starts behind our back, then it is ended."""
+        still: set[int] = set()
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            try:
+                self.others.clear()
+                ours = set(self.pids())
+            except LimitsUnavailable:
+                break
+            if not ours:
+                break
+            moving = ours - still
+            for pid in moving or ours:
+                _signal(pid, signal.SIGSTOP if moving else signal.SIGKILL)
+            still = ours if moving else set()
+        if process.poll() is None:  # it was so early that it does not carry the mark yet
+            _group(process.pid)
+
+
+# ---- Linux ---------------------------------------------------------------------------------------------------------
+
+def _parent(pid: int) -> int:
+    """0 when it is gone. The name in the middle may hold spaces and brackets, so it is read from the last bracket on."""
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text(errors="replace").rpartition(")")[2].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _sizes(pid: int, name: str, wanted: tuple[str, ...]) -> int | None:
+    """The sum of these lines, in bytes; None when the file may not be read."""
+    try:
+        lines = Path(f"/proc/{pid}/{name}").read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    return sum(int(line.split()[1]) * 1024 for line in lines if line.partition(":")[0] in wanted)
+
+
+class Family:
+    """Linux: a run's first process and all that comes from it."""
+
+    rule = ""
+
+    def __init__(self) -> None:
+        if not available():
+            raise LimitsUnavailable("/proc is missing, so the memory of a sandboxed run could not be limited")
+        self.others: set[int] = set()
+        self.ours: set[int] = set()
+        self._forget = 0.0
+
+    def pids(self, main: int = 0) -> list[int]:
+        now = time.monotonic()
+        if now >= self._forget:
+            self.others, self._forget = set(), now + _FORGET_EVERY
+        parents = {pid: _parent(pid) for pid in map(int, filter(str.isdigit, os.listdir("/proc"))) if pid not in self.others}
+        ours, found = set(), {main} if parents.get(main) else set()
+        while found:
+            ours |= found
+            found = {pid for pid, parent in parents.items() if parent in found and pid not in ours}
+        self.others |= parents.keys() - ours
+        self.ours = ours
+        return list(ours)
+
+    def memory(self, pids: list[int], limit: int) -> int:
+        """Its own pages, shared ones and swapped ones. After a fork both processes count the same pages, so only when the quick sum is over the limit
+        are the pages shared out exactly, which takes the kernel longer."""
+        quick = {pid: _sizes(pid, "status", ("RssAnon", "RssShmem", "VmSwap")) or 0 for pid in pids}
+        if sum(quick.values()) <= limit:
+            return sum(quick.values())
+        exact = {pid: _sizes(pid, "smaps_rollup", ("Pss_Anon", "Pss_Shmem", "SwapPss")) for pid in pids}
+        return sum(quick[pid] if size is None else size for pid, size in exact.items())
+
+    def end(self, process: subprocess.Popen) -> None:
+        if process.poll() is None:
+            _group(process.pid)
+
+
+def tracker() -> Mark | Family:
+    return Family() if LINUX else Mark()
+
 
 def shell(argv: list[str], limits: Limits, *, cpu_seconds: int = 0, file_mb: int = 0) -> list[str]:
     """The command, behind the limits the kernel does enforce. If one of them cannot be set, the command does not start."""
     rules = [f"ulimit -t {_at_most(resource.RLIMIT_CPU, int(cpu_seconds))}"] if cpu_seconds else []
     if file_mb:
-        rules.append(f"ulimit -f {_at_most(resource.RLIMIT_FSIZE, int(file_mb) * MB) // 512}")  # it counts in blocks of 512 bytes
+        block = 1024 if LINUX else 512  # what bash counts in, and macOS's sh
+        rules.append(f"ulimit -f {_at_most(resource.RLIMIT_FSIZE, int(file_mb) * MB) // block}")
     rules.append(f"ulimit -u {process_ceiling(limits)}")
-    return ["/bin/sh", "-c", " && ".join(rules) + ' && exec "$@"', "sh", *argv]
+    sh = shutil.which("bash", path="/bin:/usr/bin:/run/current-system/sw/bin") or "/bin/bash" if LINUX else "/bin/sh"  # Debian's sh has no ulimit -u
+    return [sh, "-c", " && ".join(rules) + ' && exec "$@"', "sh", *argv]
 
 
 def _at_most(kind: int, wanted: int) -> int:
@@ -155,7 +248,15 @@ def _at_most(kind: int, wanted: int) -> int:
 
 
 def process_ceiling(limits: Limits) -> int:
-    """The kernel counts all of a user's processes, so it is what runs now and the run's own on top."""
+    """The kernel counts all of a user's processes, so it is what runs now and the run's own on top. Linux counts each thread as one."""
+    if LINUX:
+        threads = 0
+        for folder in Path("/proc").glob("[0-9]*"):
+            try:
+                threads += len(os.listdir(folder / "task"))
+            except OSError:
+                continue
+        return _at_most(resource.RLIMIT_NPROC, threads + limits.processes * _THREADS)
     return _at_most(resource.RLIMIT_NPROC, len(_all_pids()) + limits.processes)
 
 
@@ -163,10 +264,10 @@ def process_ceiling(limits: Limits) -> int:
 
 @dataclass
 class Watch:
-    """Looks at one run from its start to its end: ``with Watch(process, mark, limits) as watch: ...``. ``stopped`` says what it was stopped for."""
+    """Looks at one run from its start to its end: ``with Watch(process, tracker, limits) as watch: ...``. ``stopped`` says what it was stopped for."""
 
     process: subprocess.Popen
-    mark: Mark
+    mark: Mark | Family
     limits: Limits
     stopped: str = ""  # "" | memory | processes | unwatched
     _done: threading.Event = field(default_factory=threading.Event)
@@ -192,7 +293,8 @@ class Watch:
         ours = self.mark.pids(self.process.pid)
         if len(ours) > self.limits.processes:
             return "processes"
-        return "memory" if sum(_memory(pid) for pid in ours) > self.limits.memory_mb * MB else ""
+        most = self.limits.memory_mb * MB
+        return "memory" if self.mark.memory(ours, most) > most else ""
 
     def _look(self) -> None:
         while not self._done.is_set():
@@ -206,23 +308,7 @@ class Watch:
             self._done.wait(LOOK_EVERY)
 
     def end(self) -> None:
-        """Stops all of it, also what left its group. First everything stands still, so that nothing new starts behind our back, then it is ended."""
-        still: set[int] = set()
-        until = time.monotonic() + 5
-        while time.monotonic() < until:
-            try:
-                self.mark.others.clear()
-                ours = set(self.mark.pids())
-            except LimitsUnavailable:
-                break
-            if not ours:
-                break
-            moving = ours - still
-            for pid in moving or ours:
-                _signal(pid, signal.SIGSTOP if moving else signal.SIGKILL)
-            still = ours if moving else set()
-        if self.process.poll() is None:  # it was so early that it does not carry the mark yet
-            _group(self.process.pid)
+        self.mark.end(self.process)
 
     def follow(self, tell) -> None:
         """For something that keeps running after the call that started it: watched until it ends. ``tell(words)`` hears why it was stopped."""

@@ -10,7 +10,7 @@ run's worktree, and classifies the result from the runner's own output:
 * ``timeout``   it did not finish in time (the process tree is killed);
 * ``error``     anything else unexpected; ``not_run`` when no test command exists.
 
-Tests execute repository code with the user's rights, so on macOS XENIO runs them under ``sandbox-exec``: writes only
+Tests execute repository code with the user's rights, so XENIO runs them in the sandbox (``sandbox-exec`` on macOS, bubblewrap on Linux): writes only
 inside the worktree and temporary folders, no network except localhost, and limits on memory and processes. The environment is reduced to the basics
 (no API keys or tokens from XENIO's or the user's shell). Output kept for the report is redacted and clipped.
 """
@@ -30,7 +30,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from app.foundry import limits as bounds
-from app.foundry.sandbox import install_of
+from app.foundry import sandbox as wall
+from app.foundry import sandbox_linux as linux
 
 DEFAULT_TIMEOUT = 600
 _KEEP_ENV = ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TZ")
@@ -167,7 +168,7 @@ def _sandbox_profile(worktree: Path, program: str = "") -> str:
     if program:
         exe = Path(os.path.abspath(shutil.which(program) or program))
         for found in {exe, exe.resolve()}:
-            for folder in install_of(found) if found.is_relative_to(home.resolve()) else found.parents[1:2]:  # the venv or install it belongs to: bin/python -> the folder above bin
+            for folder in wall.install_of(found) if found.is_relative_to(home.resolve()) else found.parents[1:2]:  # the venv or install it belongs to: bin/python -> the folder above bin
                 readable |= {str(folder), str(folder.resolve())}  # and where it really is, when the venv is a link (pyvenv.cfg is read through it)
     quote = lambda p: '"' + p.replace("\\", "\\\\").replace('"', '\\"') + '"'  # noqa: E731
     reads = " ".join(f"(subpath {quote(p)})" for p in sorted(readable))
@@ -175,6 +176,16 @@ def _sandbox_profile(worktree: Path, program: str = "") -> str:
     return (f"(version 1)\n(allow default)\n(deny file-read* (subpath {quote(str(home))}))\n(allow file-read-metadata)\n(allow file-read* {reads})\n"
             "(deny network-outbound)\n(allow network-outbound (remote ip \"localhost:*\"))\n(allow network-outbound (remote unix-socket))\n"
             f"(deny file-write*)\n(allow file-write* {writes} (literal \"/dev/null\") (literal \"/dev/tty\") (regex #\"^/dev/fd/\"))\n")
+
+
+def _linux_command(argv: list[str], worktree: Path) -> list[str]:
+    """The same on Linux. Of ~/.cache only what the language tools keep there: browsers and others keep private things in it."""
+    home = Path.home()
+    caches = [p for d in (".cache/pip", ".cache/uv", ".cache/go-build", ".cache/yarn", ".cache/node", ".npm", ".cargo/registry", "go/pkg") if (p := home / d).is_dir()]
+    program = Path(os.path.abspath(shutil.which(argv[0]) or argv[0]))
+    tools = [folder for found in (program, program.resolve()) for folder in ([found.parents[1]] if found.is_relative_to(worktree) and len(found.parents) > 1 else wall.install_of(found))]
+    readable = [*tools, *(p for d in _TOOL_HOMES if not d.startswith((".cache", "Library")) and (p := home / d).is_dir())]
+    return linux.command(argv, worktree, [worktree, *caches], readable=readable)
 
 
 def _env() -> dict:
@@ -190,16 +201,13 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     label = ("python " + label) if cmd.name == "pytest" else label
     if not (os.path.isabs(argv[0]) and os.path.exists(argv[0])) and not shutil.which(argv[0]):
         return TestRun(label, "blocked", detail=f"{argv[0]} is not installed")  # checked first: the sandbox hides it
-    sandboxed = sandbox and sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec") and bounds.available()
+    sandboxed = sandbox and wall.available()
     if sandbox and not sandboxed:  # fail closed: code XENIO did not write never runs without its wall, it is not quietly run anyway
-        return TestRun(label, "blocked", detail="this machine has no sandbox (macOS sandbox-exec) with limits, so XENIO will not run code it did not write")
-    profile, mark, limits, watch = None, None, bounds.default(), None
+        return TestRun(label, "blocked", detail=wall.why_not())
+    mark, limits, watch = None, bounds.default(), None
     if sandboxed:
-        mark = bounds.Mark()
-        fd, profile = tempfile.mkstemp(suffix=".sb")
-        os.write(fd, (_sandbox_profile(worktree, argv[0]) + mark.rule).encode())
-        os.close(fd)
-        argv = ["/usr/bin/sandbox-exec", "-f", profile, *bounds.shell(argv, limits)]
+        mark, limited = bounds.tracker(), bounds.shell(argv, limits)
+        argv = _linux_command(limited, worktree) if linux.supported() else [wall.SANDBOX_EXEC, "-p", _sandbox_profile(worktree, argv[0]) + mark.rule, *limited]
     started = time.monotonic()
     try:
         proc = subprocess.Popen(argv, cwd=str(worktree), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -221,8 +229,6 @@ def run(cmd: TestCommand, worktree: Path, timeout: float = DEFAULT_TIMEOUT, sand
     finally:
         if watch:
             watch.close()
-        if profile:
-            os.unlink(profile)
     if watch and watch.stopped:  # whatever it printed before: a run that was cut off proves nothing
         return TestRun(label, "error", exit_code=code, seconds=round(time.monotonic() - started, 1), sandboxed=True, detail=limits.words(watch.stopped), tail=redact(_tail(output)))
     result = parse(cmd.name, output, code)

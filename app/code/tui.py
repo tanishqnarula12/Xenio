@@ -728,10 +728,20 @@ IMAGE_KINDS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 
 
 def clipboard_image() -> bytes:
-    """The clipboard's picture as PNG bytes (macOS), or b"" when it holds none."""
+    """The clipboard's picture as PNG bytes, or b"" when it holds none (or, on Linux, neither wl-paste nor xclip is there)."""
     import re
     import subprocess
+    import sys
 
+    if sys.platform != "darwin":
+        for command in (["wl-paste", "--no-newline", "--type", "image/png"], ["xclip", "-selection", "clipboard", "-target", "image/png", "-out"]):
+            try:
+                got = subprocess.run(command, capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if got.returncode == 0 and got.stdout.startswith(b"\x89PNG"):
+                return got.stdout
+        return b""
     try:
         done = subprocess.run(["/usr/bin/osascript", "-e", "the clipboard as «class PNGf»"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):

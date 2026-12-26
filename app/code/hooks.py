@@ -78,7 +78,9 @@ class Hooks:
 
         run = self.sandbox_run or sandbox.run
         env = {**h["env"], "XENIO_PROJECT_DIR": str(self.root), "CLAUDE_PROJECT_DIR": str(self.root)}
-        res = run(["/bin/sh", "-c", h["command"]], self.root, [self.root, Path(tempfile.gettempdir())], readable=h["readable"],
+        temp, home = Path(tempfile.gettempdir()).resolve(), Path(env.get("HOME") or "/").resolve()
+        own = [home] if temp in home.parents else []  # its private HOME; a run on Linux has a temporary folder of its own, so it has to be named
+        res = run(["/bin/sh", "-c", h["command"]], self.root, [self.root, Path(tempfile.gettempdir()), *own], readable=h["readable"],
                   env=env, timeout=timeout, stdin=data, localhost=True)
         if res.timed_out:
             raise subprocess.TimeoutExpired(h["command"], timeout)

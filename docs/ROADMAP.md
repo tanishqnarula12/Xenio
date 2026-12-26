@@ -23,7 +23,7 @@ Where XENIO stands against its engineering roadmap. **Done** means built and che
 |---|---|
 | Audit every execution path | **Done**: [SANDBOX.md](SANDBOX.md) lists each one and how it is contained |
 | Document `sandbox-exec`'s limits | **Done** |
-| A replaceable sandbox backend | **Partly**: designed (the interface is in SANDBOX.md); not built |
+| A replaceable sandbox backend | **Partly**: `sandbox-exec` on macOS and bubblewrap on Linux behind one `sandbox.walled` (2026-12-26); nothing stronger yet |
 | Evaluate alternatives | **Done**: Containerization framework, VMs, bubblewrap/gVisor, Docker |
 | Files limited to approved folders | **Done**. Fixed 2026-11-14: the test runner's sandbox let agent-written tests read the home folder. |
 | Network off by default | **Done** |

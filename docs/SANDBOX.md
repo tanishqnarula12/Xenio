@@ -41,7 +41,7 @@ writing outside, symlinks leading out, reaching the internet, inheriting secrets
 
 - **Deprecated, though still used by Apple itself.** Apple marks `sandbox-exec` deprecated and documents neither the
   profile language nor its future. It works on macOS 26, and macOS's own services use the same mechanism.
-- **macOS only.** There is no fallback on other systems; there the War Room refuses to run code.
+- **macOS only.** On Linux bubblewrap does this work ([below](#linux)); on other systems nothing runs.
 - **No memory limit of its own.** macOS accepts one (`ulimit -v`) and ignores it, so XENIO watches each run itself: see
   the next section.
 - **Same user.** The sandboxed process runs as you, inside the rules. Anything the rules allow, it can do.
@@ -70,6 +70,31 @@ in. There is no value that switches them off. It costs about 2.5 ms per run and 
 (measured on an M-series Mac, 2026-12-26). The tests really run a fork bomb, a memory hog and programs that try to slip away:
 `tests/test_sandbox_limits.py`.
 
+## Linux
+
+XENIO itself needs a Mac. Its coding agent, `xenio code`, also runs on Linux, and there the wall is
+[bubblewrap](https://github.com/containers/bubblewrap), the sandbox under Flatpak: `sudo apt install bubblewrap` (Fedora: `dnf`,
+Arch: `pacman -S`). The rule is the same: **without it XENIO Code reads and edits, but refuses to run anything.**
+(`app/foundry/sandbox_linux.py`; the tests run on Linux in CI)
+
+- The system is read-only. Your home folder, other people's, other drives and `/run` are empty, except for the project and the
+  language tools themselves. So the sockets of Docker, LXD, D-Bus, tmux and your SSH agent are not there.
+- Own process list (nothing can read another program's environment in `/proc`), own `/tmp`, no capabilities, no new privileges.
+- Own network, which reaches only itself. With the network on for a step, it is the computer's, so local servers can be reached.
+- The same limits on memory and processes, counted over everything the run started.
+
+**Ubuntu 23.10 and later** forbid what bubblewrap does to programs without an AppArmor profile, and XENIO Code says
+`setting up uid map: Permission denied`. This gives the profile to bubblewrap alone (any program may then use it to make a sandbox):
+
+```bash
+printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' | sudo tee /etc/apparmor.d/bwrap
+sudo apparmor_parser -r /etc/apparmor.d/bwrap
+```
+
+**Not there on Linux:** a server that XENIO Code starts in the background cannot be reached from outside its sandbox, so not from
+Screenshot or your browser either (the built-in Preview works). Hidden folders are a list: a socket of some other service in an
+unusual place could be reached. There is no seccomp filter, so the kernel's whole interface is open to the code.
+
 ## Where this is going
 
 A replaceable backend, so the same rules can be enforced by something stronger where it exists:
@@ -89,7 +114,8 @@ the backend can change without touching them.
 | `sandbox-exec` (today) | macOS | as above |
 | Apple's Containerization framework (macOS 26) | macOS | a lightweight Linux VM per container: memory and process limits, a separate kernel. Needs the code to run on Linux. |
 | Virtualization.framework VM | macOS | the strongest wall, the most cost per run |
-| bubblewrap + seccomp, or gVisor | Linux | for running the War Room on Linux or in CI |
+| bubblewrap (today) | Linux | for XENIO Code, [as above](#linux) |
+| gVisor | Linux | a kernel of its own in between; heavier |
 | Docker / OrbStack | both | familiar, but needs a daemon and is heavier than the work it would wrap |
 
 Open items, tracked in [ROADMAP.md](ROADMAP.md): the backend interface, `localhost`
