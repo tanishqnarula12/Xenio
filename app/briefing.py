@@ -58,7 +58,7 @@ def gather(calendar=None, email=None, tasks=None, projects=None, github=None, sc
     if schedules is not None:
         out["scheduled_checks"] = _section(lambda: {"checks": schedules()})
     if notifications is not None:
-        out["notifications"] = _section(lambda: {"unread": [n.line() for n in notifications.pending(5)]})
+        out["notifications"] = _section(lambda: {"unread": [n.line() for n in notifications.unread(5)]})
     out["summary"] = summarize(out, now)
     return out
 

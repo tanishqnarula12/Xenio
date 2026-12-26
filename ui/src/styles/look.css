@@ -73,13 +73,7 @@
 .chat-menu { border-radius: 16px; padding: 5px; background: rgb(38 41 51 / 0.92); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); border-color: rgb(255 255 255 / 0.1); }
 .chat-menu__item { border-radius: 11px; }
 
-/* the only light behind the words: it comes up under the message box while XENIO works, and goes when it is done */
 .chat-page { position: relative; }
-.chat-page::after { content: ""; position: absolute; z-index: -1; inset: auto 0 0; height: 46%; pointer-events: none; opacity: 0; transition: opacity 900ms var(--ease-out);
-  background: radial-gradient(46% 62% at 50% 108%, color-mix(in srgb, var(--phase) 34%, transparent), transparent 100%); }
-.chat-page:has(.composer[data-busy])::after { opacity: 1; animation: chat-breath 3.2s ease-in-out infinite alternate; }
-@keyframes chat-breath { to { opacity: 0.55; } }
-
 .chat-page__scroll { padding-top: calc(var(--topbar-h) + var(--s-3)); padding-bottom: 76px;
   -webkit-mask-image: linear-gradient(to bottom, transparent 18px, #000 calc(var(--topbar-h) + 14px), #000 calc(100% - 92px), transparent calc(100% - 26px));
   mask-image: linear-gradient(to bottom, transparent 18px, #000 calc(var(--topbar-h) + 14px), #000 calc(100% - 92px), transparent calc(100% - 26px)); }
@@ -112,13 +106,22 @@
 /* what XENIO is doing: light runs through the words */
 .working__label--in, .chat-status { background: linear-gradient(100deg, var(--ink-3) 38%, var(--ink) 50%, var(--ink-3) 62%) 0 0 / 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: words-lit 2.1s linear infinite; }
 .working__dots { display: none; }
+.msg--live .working { min-height: 24px; line-height: 24px; font-size: 0.9375rem; }
 @keyframes words-lit { from { background-position: 125% 0; } to { background-position: -25% 0; } }
 
 /* the message box: a pane of glass over the end of the conversation */
 .composer__row { border-radius: 24px; padding: 13px 9px 9px 17px; border-color: rgb(255 255 255 / 0.09); background: rgb(27 28 33 / 0.94); -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 40px -20px rgb(0 0 0 / 0.8); }
 .composer__row:focus-within { border-color: rgb(255 255 255 / 0.17); box-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 40px -20px rgb(0 0 0 / 0.8); }
-.composer__hint--calm { color: var(--ink-3); text-align: center; }
+/* while XENIO works, one fine light travels round the edge of the box; nothing glows behind it */
+.composer__light { position: absolute; inset: -1px; z-index: 1; border-radius: inherit; padding: 1.5px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity 500ms var(--ease-out);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.composer__light i { position: absolute; left: 0; top: 0; width: 320px; height: 130px; background: radial-gradient(closest-side, #fff, rgb(190 212 255 / 0.85) 22%, rgb(143 182 255 / 0.35) 58%, transparent);
+  offset-path: rect(0 100% 100% 0 round 24px); offset-rotate: 0deg; }
+.composer[data-busy]:not([data-effort="ultra"]) .composer__light { opacity: 1; }
+.composer[data-busy] .composer__light i { animation: light-round 3.6s linear infinite; }
+@keyframes light-round { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@supports not (offset-path: rect(0 100% 100% 0 round 24px)) { .composer__light i { inset: 0; width: auto; height: auto; background: rgb(143 182 255 / 0.55); } }
 .icon-btn--stop { width: 34px; height: 34px; border-radius: 999px; background: var(--ink); color: var(--ink-inverse); }
 .icon-btn--stop:hover:not(:disabled) { background: #fff; color: var(--ink-inverse); }
 .icon-btn--stop svg { fill: currentColor; }
@@ -136,7 +139,9 @@
 @media (max-width: 820px) { .chat-side { margin: 0; padding-top: calc(var(--topbar-h) + 4px); border-radius: 0 22px 22px 0; background: var(--surface-1); } }
 @media (prefers-reduced-transparency: reduce) { .composer__row, .chat-menu { background: var(--surface-3); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .chat-page:has(.composer[data-busy])::after, .working__label--in, .chat-status, .chat-start, .send-btn[data-ready] { animation: none; }
+  .working__label--in, .chat-status, .chat-start, .send-btn[data-ready] { animation: none; }
   .working__label--in, .chat-status { background: none; color: var(--ink-2); }
+  .composer[data-busy] .composer__light i { animation: none; inset: 0; width: auto; height: auto; offset-path: none; background: rgb(143 182 255 / 0.55); }
 }
-[data-motion="reduced"] :is(.working__label--in, .chat-status, .chat-start), [data-motion="reduced"] .chat-page::after { animation: none; }
+[data-motion="reduced"] :is(.working__label--in, .chat-status, .chat-start) { animation: none; }
+[data-motion="reduced"] .composer[data-busy] .composer__light i { animation: none; inset: 0; width: auto; height: auto; offset-path: none; background: rgb(143 182 255 / 0.55); }

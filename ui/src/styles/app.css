@@ -329,14 +329,6 @@
 .composer__grow { flex: 1; }
 .composer__tool { width: 32px; height: 32px; border-radius: 9px; color: var(--ink-3); }
 .composer__tool:hover:not(:disabled) { color: var(--ink); background: var(--surface-3); }
-/* a slow, living light inside the bar: it brightens while you type and while XENIO works */
-.composer__aurora { position: absolute; inset: 0; z-index: -1; border-radius: inherit; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .4s var(--ease-out); }
-.composer__aurora::before { content: ""; position: absolute; inset: -60% -25%;
-  background: radial-gradient(38% 60% at 18% 55%, rgba(169,200,255,.20), transparent 70%), radial-gradient(34% 55% at 78% 45%, rgba(127,178,245,.15), transparent 70%), radial-gradient(28% 50% at 50% 70%, rgba(190,160,255,.10), transparent 70%); }
-/* the glow under the bar */
-.composer__row::after { content: ""; position: absolute; left: 12%; right: 12%; bottom: -12px; height: 22px; z-index: -2; border-radius: 50%; background: radial-gradient(50% 100% at 50% 0, rgba(169,200,255,.32), transparent 75%); filter: blur(10px); opacity: 0; transition: opacity .45s var(--ease-out); pointer-events: none; }
-.composer[data-busy] .composer__row::after { opacity: .6; }
-.composer[data-busy] .composer__aurora { opacity: .6; }
 .send-btn:not([data-ready]) { background: var(--surface-3); color: var(--ink-3); }
 /* what XENIO is doing right now, with the label crossing over when it changes */
 .working { position: relative; display: grid; margin: 0 0 var(--s-2); min-height: 1.4em; font-size: var(--t-meta); color: var(--ink-2); }
@@ -1664,7 +1656,6 @@ details[open].lesson-check summary::before { transform: rotate(90deg); }
 .wr-vault > .btn { justify-self: start; }
 
 /* ---- motion for the chat: only when neither the Mac nor XENIO's Settings ask for less ---- */
-@keyframes composer-drift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
 @keyframes composer-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 @keyframes working-dot { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 @keyframes working-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -1672,7 +1663,6 @@ details[open].lesson-check summary::before { transform: rotate(90deg); }
 @keyframes msg-settle { from { opacity: .4; transform: translateY(4px); } to { opacity: 1; transform: none; } } /* starts readable: if motion is ever frozen, the answer is still there */
 @keyframes mark-breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(169,200,255,0); } 50% { box-shadow: 0 0 0 4px rgba(169,200,255,.12), 0 0 14px -2px rgba(169,200,255,.55); } }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion="reduced"]) .composer__aurora::before { animation: composer-drift 9s ease-in-out infinite alternate; }
   html:not([data-motion="reduced"]) .composer__row[data-nudge] { animation: composer-nudge .26s ease-in-out; }
   html:not([data-motion="reduced"]) .working__dots i { animation: working-dot 1.2s ease-in-out infinite; }
   html:not([data-motion="reduced"]) .working__dots i:nth-child(2) { animation-delay: .15s; }

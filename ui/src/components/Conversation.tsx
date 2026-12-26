@@ -464,8 +464,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   const tooLong = text.length > MAX_MESSAGE;  // said, never cut: a paste past a hidden limit lost its end without a word
   const hint = tooLong ? `This message is ${text.length.toLocaleString()} characters; XENIO takes up to ${MAX_MESSAGE.toLocaleString()}. Shorten it, or add the rest as a file.`
     : !connected ? "XENIO is not connected; your message cannot be sent yet."
-    : paused ? "XENIO is paused. Resume it to send."
-    : busy ? "XENIO is working: what you send now guides it as it goes." : null;
+    : paused ? "XENIO is paused. Resume it to send." : null;
 
   return (
     <>
@@ -480,11 +479,11 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
           {uploading.map((name) => <li key={name} className="file-chip file-chip--busy" role="status"><span>Adding {name}…</span></li>)}
         </ul>
       )}
-      {hint && <p className={`meta composer__hint ${busy && !tooLong && connected && !paused ? "composer__hint--calm" : ""}`} id="composer-hint">{hint}</p>}
+      {hint && <p className="meta composer__hint" id="composer-hint">{hint}</p>}
       <div className="composer__row" data-nudge={nudge ? "" : undefined}>
-        <span className="composer__aurora" aria-hidden="true" /><span className="composer__ultra" aria-hidden="true" />
+        <span className="composer__light" aria-hidden="true"><i /></span><span className="composer__ultra" aria-hidden="true" />
         <label htmlFor="composer-input" className="sr-only">Message XENIO</label>
-        <textarea id="composer-input" ref={input} rows={1} value={text} placeholder="Ask or tell XENIO…"
+        <textarea id="composer-input" ref={input} rows={1} value={text} placeholder={busy ? "Add something while XENIO works…" : "Ask or tell XENIO…"}
           onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste}
           aria-describedby={hint ? "composer-hint" : undefined} />
         <div className="composer__tools">

@@ -413,11 +413,11 @@ def notifications(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     action = (args.get("action") or "list").lower()
     center = _make("notifications")
     if action == "clear":
-        return ToolResult.ok("notifications.clear", f"{center.clear()} notification(s) marked as read")
-    items = center.pending(args.get("limit") or 10) if action != "recent" else center.recent(args.get("limit") or 10)
+        return ToolResult.ok("notifications.clear", f"{center.clear_centre()} notification(s) cleared")
+    items = center.unread(args.get("limit") or 10) if action != "recent" else center.recent(args.get("limit") or 10)
     return ToolResult.ok("notifications.list", f"{len(items)} notification(s)",
                          notifications=[{"title": n.title, "message": n.message, "priority": n.priority, "source": n.source,
-                                         "created": n.created, "read": bool(n.delivered)} for n in items])
+                                         "created": n.created, "read": bool(n.read)} for n in items])
 
 
 def location(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -527,7 +527,7 @@ TOOLS: list[Tool] = [
          RiskLevel.CONFIRM_REQUIRED, "xenio",
          "xenio_schedule", schedule),
     Tool("notifications.list",
-         "XENIO's notifications (results of scheduled checks). action: list (unread, default), recent, clear (mark read).",
+         "XENIO's notifications (results of scheduled checks). action: list (unread, default), recent, clear (empty the list).",
          _obj({"action": _S, "limit": _I}), RiskLevel.READ, "xenio", "xenio_notifications", notifications),
     Tool("integrations.status",
          "Which personal services are connected (calendar, email, GitHub, tasks, scheduler) and the exact setup step for "
