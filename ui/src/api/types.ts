@@ -100,7 +100,10 @@ export interface Briefing {
   purpose: string | null; agenda: BriefRow[]; questions: BriefRow[]; model: string | null; dropped: number; made_at: number;
 }
 
-export interface ModelOption { id: string; label: string; provider: string; seconds: number | null; free: boolean; expires: boolean; note: string }
+export interface ModelOption { id: string; label: string; provider: string; seconds: number | null; free: boolean; expires: boolean; note: string;
+  /** how hard it thinks now, and how it takes an effort: longer with each level, on or off, as long as it likes, never */
+  effort: Effort; thinks: "graded" | "switch" | "own" | "none" }
+export type Effort = "low" | "medium" | "high" | "extra" | "ultra";
 export interface ModelCatalog { current: string; in_use: string; measured: ModelOption[]; more: ModelOption[]; listed_at: number | null }
 
 export interface MeetingEvent { seq: number; id: string; type: string; at: number; body: Record<string, unknown> }

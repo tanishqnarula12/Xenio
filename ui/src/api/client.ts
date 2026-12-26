@@ -84,6 +84,7 @@ export interface XenioApi {
   meetingUpcoming(fresh?: boolean): Promise<import("./types").Upcoming>;
   models(): Promise<import("./types").ModelCatalog>;
   chooseModel(model: string): Promise<import("./types").ModelCatalog>;
+  chooseEffort(effort: import("./types").Effort): Promise<import("./types").ModelCatalog>;
   meetingBriefing(event: string, fresh?: boolean): Promise<import("./types").Briefing>;
   meetingList(): Promise<{ meetings: import("./types").MeetingSummary[]; live: string }>;
   meetingTeam(meeting: string, ask: string, specialist?: string): Promise<{ job: import("./types").MeetingItem }>;
@@ -343,6 +344,7 @@ export class HttpApi implements XenioApi {
   }
   models() { return this.request<import("./types").ModelCatalog>("GET", "/models"); }
   chooseModel(model: string) { return this.request<import("./types").ModelCatalog>("POST", "/models", { body: { model } }); }
+  chooseEffort(effort: import("./types").Effort) { return this.request<import("./types").ModelCatalog>("POST", "/models/effort", { body: { effort } }); }
   meetingUpcoming(fresh = false) {
     return this.request<import("./types").Upcoming>("GET", `/meetings/upcoming${fresh ? "?fresh=1" : ""}`);
   }

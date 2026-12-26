@@ -123,6 +123,14 @@ Talk naturally. XENIO handles the voice, your desktop, approvals and the interfa
 
 <sub>Measured on XENIO's own test app: 10/10 short tasks and 6/6 long multi-step tasks, the long ones in 12–31 s. Everyday use in Safari and other apps is newer and still being tuned.</sub>
 
+## Chat, with effort
+
+Not in the mood to talk? The chat is the same XENIO, typed. Pick the model beside your message and slide how hard it thinks, from quick answers to **Ultra**.
+
+<p align="center"><img src="docs/media/chat-effort.webp" alt="The chat with the Effort slider at Ultra: its colour flows from blue to violet and a light runs round the edge, above the list of models with their measured times" width="80%"></p>
+
+Each model keeps its own effort. GPT-OSS, for one, thought about eight times as long on High as on Low in our test. Some models decide that themselves; then effort changes how carefully XENIO works, and the panel says so.
+
 ## The War Room
 
 Your digital company. You are the CEO, XENIO is the manager, and the agents do the work. Every screenshot below is from one real job, run start to finish on real models: *build a habit tracker with a FastAPI backend, a SQLite database and a weekly streak chart*.

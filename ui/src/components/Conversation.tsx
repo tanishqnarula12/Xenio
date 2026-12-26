@@ -2,7 +2,7 @@ import { ModelPicker } from "./ModelPicker";
 import { ArrowUp, Check, ChevronDown, Copy, FileText, GitBranch, Globe, ListChecks, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
 import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { Message, ToolActivity, UploadedFile } from "../api/types";
+import type { Effort, Message, ToolActivity, UploadedFile } from "../api/types";
 import { ImageCard } from "../images/ImageCard";
 import { DsaCard } from "../teach/Dsa";
 import { DsaReportCard } from "../teach/DsaReports";
@@ -173,9 +173,9 @@ export function MessageView({ message, arrived = false, last = false, later = 0,
     return (
       <div className="msg-mine">
         <div className="msg msg--user">
+          {message.via === "voice" && <span className="msg__aloud" title="Said aloud"><Mic size={12} aria-hidden="true" /><span className="sr-only">Said aloud</span></span>}
           <p className="msg__text">{message.text}</p>
           {!!message.files?.length && <ul className="msg__files" aria-label="Files added">{message.files.map((f) => <li key={f.id} className="file-chip"><FileText size={13} aria-hidden="true" /><span>{f.name}</span></li>)}</ul>}
-          {message.via === "voice" && <span className="meta">Said aloud</span>}
         </div>
         <div className="msg__tools msg__tools--mine">
           <CopyButton text={message.text} label="Copy your message" />
@@ -399,6 +399,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   const [uploading, setUploading] = useState<string[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  const [effort, setEffort] = useState<Effort>("medium");
   const [typing, setTyping] = useState(false);
   const [nudge, setNudge] = useState(false);
   const typingTimer = useRef<number | undefined>(undefined);
@@ -469,7 +470,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   return (
     <>
     <PhantomBanner />
-    <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined}
+    <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-effort={effort} data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); } }} onDragLeave={() => setDropping(false)} onDrop={onDrop}>
       {voiceError && <p className="voice-error" role="alert">{voiceError}</p>}
       {fileError && <p className="voice-error" role="alert">{fileError}</p>}
@@ -479,9 +480,9 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
           {uploading.map((name) => <li key={name} className="file-chip file-chip--busy" role="status"><span>Adding {name}…</span></li>)}
         </ul>
       )}
-      {hint && <p className="meta composer__hint" id="composer-hint">{hint}</p>}
+      {hint && <p className={`meta composer__hint ${busy && !tooLong && connected && !paused ? "composer__hint--calm" : ""}`} id="composer-hint">{hint}</p>}
       <div className="composer__row" data-nudge={nudge ? "" : undefined}>
-        <span className="composer__aurora" aria-hidden="true" />
+        <span className="composer__aurora" aria-hidden="true" /><span className="composer__ultra" aria-hidden="true" />
         <label htmlFor="composer-input" className="sr-only">Message XENIO</label>
         <textarea id="composer-input" ref={input} rows={1} value={text} placeholder="Ask or tell XENIO…"
           onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste}
@@ -489,7 +490,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
         <div className="composer__tools">
           <input ref={picker} type="file" multiple hidden aria-label="Add files" onChange={onPick} />
           <button type="button" className="icon-btn composer__tool" onClick={() => picker.current?.click()} aria-label="Add files" title="Add files: PDFs, documents, photos, code"><Paperclip size={17} aria-hidden="true" /></button>
-          <ModelPicker />
+          <ModelPicker onEffort={setEffort} />
           <span className="composer__grow" />
           {speaking ? (
             <button type="button" className="icon-btn composer__tool" onClick={() => app.stopSpeaking()} aria-label="Stop speaking" title="Stop speaking">

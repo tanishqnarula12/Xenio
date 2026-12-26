@@ -532,6 +532,8 @@ def _handler_for(server: UiServer):
                 return self._json(200, ctl.models())
             if method == "POST" and route == "/models":  # you pick one in the chat
                 return self._json(200, ctl.choose_model(self._payload()))
+            if method == "POST" and route == "/models/effort":  # how hard it thinks: the slider beside the model
+                return self._json(200, ctl.choose_effort(self._payload()))
             if method == "GET" and route == "/meetings/upcoming":  # your calendar's coming meetings (Phase 9)
                 return self._json(200, ctl.meeting_upcoming(q("fresh") == "1"))
             if method == "GET" and route == "/meetings/briefing":  # one meeting's briefing: made once, again only on change

@@ -725,7 +725,10 @@ final class OrbApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptM
             window.minSize = NSSize(width: 720, height: 520)
             window.isReleasedWhenClosed = false
             window.tabbingMode = .disallowed
-            window.backgroundColor = graphite
+            // the title bar is the page's own black (tokens.css --ground), without a word or a line: one surface from edge to edge
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = NSColor(srgbRed: 9 / 255, green: 10 / 255, blue: 12 / 255, alpha: 1)
             window.delegate = self
             window.collectionBehavior.insert(.fullScreenPrimary)
             let config = WKWebViewConfiguration()

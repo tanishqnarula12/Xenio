@@ -1,8 +1,9 @@
-import { AudioLines, Ghost, History, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Search, Share, Trash2 } from "lucide-react";
+import { AudioLines, CalendarCheck2, Ghost, GraduationCap, History, Mail, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Search, Share, Trash2 } from "lucide-react";
 import { ShareDialog } from "../components/Share";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ChatSummary } from "../api/types";
+import { agentLook, type RGB } from "../agent/look";
 import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
 import { Button, IconButton, Loaded } from "../components/ui";
@@ -11,6 +12,10 @@ import { useApp, useAppState } from "../state/context";
 import { href } from "../state/router";
 import { useResource } from "../state/useResource";
 import { greeting } from "./greeting";
+
+const css = (c: RGB) => `rgb(${c.join(" ")})`;
+/** One tap instead of an empty page: what XENIO is asked for most. */
+const STARTS = [["What does my day look like?", CalendarCheck2], ["Is there anything new in my mail?", Mail], ["Quiz me on something I learned", GraduationCap]] as const;
 
 /** The empty chat's greeting, by the hour, as Claude's: calm, one line. */
 function whenOf(iso: string, now = new Date()): string {
@@ -173,7 +178,9 @@ export function ChatPage() {
   const busy = useAppState((s) => Boolean(s.assistant?.turn));
   const approvals = useAppState((s) => s.approvals.length);
   const answering = useAppState((s) => Boolean(s.streaming)); // the answer shows what XENIO is doing, beside its mark
-  const { sentence } = useOrbState();
+  const { sentence, state } = useOrbState();
+  const connected = useAppState((s) => s.assistant?.connection === "connected" && !s.assistant.paused);
+  const look = agentLook(state);
   const [side, setSide] = useState(() => window.innerWidth > 820);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -182,7 +189,8 @@ export function ChatPage() {
     app.store.notify({ tone: "danger", title: "Could not start a new conversation", message: e.message }));
 
   return (
-    <div className={`chat-layout ${side ? "chat-layout--side" : ""} ${empty ? "chat-layout--empty" : ""}`}>
+    <div className={`chat-layout ${side ? "chat-layout--side" : ""} ${empty ? "chat-layout--empty" : ""}`}
+      style={{ "--phase": css(look.key), "--phase-rim": css(look.rim), "--phase-spark": css(look.spark) } as CSSProperties}>
     {side && <ChatList onPicked={() => { if (window.innerWidth <= 820) setSide(false); }} onNew={() => { newConversation(); if (window.innerWidth <= 820) setSide(false); }} />}
     <div className="chat-page">
       <h1 className="sr-only">Chat</h1>
@@ -203,7 +211,6 @@ export function ChatPage() {
           {empty ? (
             <div className="chat-page__empty">
               <p className="chat-page__hello">{greeting()}</p>
-              <p className="meta chat-page__ask">What can I do for you?</p>
             </div>
           ) : <Transcript quiet />}
         </div>
@@ -217,6 +224,9 @@ export function ChatPage() {
           </div>
           {busy && !approvals && !answering && <p className="chat-status" role="status"><span className="chat-status__dot" aria-hidden="true" /> {sentence}</p>}
           <Composer autoFocus quiet disclaimer idleHint={<span className="sr-only">Enter to send, Shift+Enter for a new line. Replies stay on screen here.</span>} />
+          {empty && <div className="chat-starts">{STARTS.map(([ask, Icon], i) => (
+            <button key={ask} type="button" className="chat-start" style={{ animationDelay: `${120 + i * 40}ms` }} disabled={!connected || busy} onClick={() => void app.send(ask, "text", true)}><Icon size={15} aria-hidden="true" />{ask}</button>
+          ))}</div>}
         </div>
       </div>
     </div>

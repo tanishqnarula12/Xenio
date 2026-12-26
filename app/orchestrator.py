@@ -219,6 +219,7 @@ class Orchestrator:
         self._taught_last = False
         self.fast = fast_path  # app.fastpath.FastPath: simple commands without the model (None = always Hermes)
         self.pending_reminders: Callable[[], int] = _pending_reminders  # XENIO reminders waiting in Hermes' scheduler
+        self.effort_note: Callable[[], str] = lambda: ""  # how much work an answer is worth: the Effort slider (app/hermes/effort.py)
         self._local_notes: list[str] = []  # what the fast path did since Hermes' last turn
         self._rules: dict[str, tuple[str, str | None, int]] = {}  # standing rules this conversation has been told: text, session, messages since
         self.gate = gate
@@ -321,7 +322,7 @@ class Orchestrator:
                 return taught
             # V5.5: the language this request was spoken in (reply in it) and its language-independent intents
             local, self._local_notes = "\n".join(self._local_notes), []
-            notes = "\n".join(n for n in (self._standing(context), local, await self._memory_note(text), await self._coach_note(), language_note(text)) if n)
+            notes = "\n".join(n for n in (self._standing(context), local, self.effort_note(), await self._memory_note(text), await self._coach_note(), language_note(text)) if n)
             message = f"{text}\n\n{notes}" if notes else text
             mark = self.sources.mark()
             self._declined, self._approved = [], []

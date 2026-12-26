@@ -73,6 +73,8 @@ async def started(p, args):
             break
     p.answer(p.offer.id, True)
     out = await task
+    if out.get("started") and args.get("who"):  # it has read the chat once (in a thread): what is written from now on is new to it
+        await until(lambda: p.session is None or p.session.status != "starting")
     for _ in range(20):
         await asyncio.sleep(0)
     return out

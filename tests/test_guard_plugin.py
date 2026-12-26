@@ -316,3 +316,27 @@ def test_a_gateway_that_loaded_the_old_plugin_is_restarted(tmp_path):
 
     assert restart_stale_gateway(data, ("hermes", "acp"), home, run=stop) is None and ran == []
     assert restart_stale_gateway(data, ("hermes", "acp"), home, run=stop, changed=True) == me and ran == [["gateway", "stop"]]
+
+
+def test_a_website_on_a_phones_hotspot_is_not_taken_for_a_private_one(monkeypatch, tmp_path):
+    """NAT64 (64:ff9b::/96): judged by the IPv4 address inside, so what is private or a cloud's metadata stays blocked in that form too."""
+    import ipaddress
+    import types
+
+    hermes = types.ModuleType("tools.url_safety")
+    hermes._embedded_ipv4 = lambda ip: getattr(ip, "ipv4_mapped", None) or ip  # as Hermes' own, which does not know these addresses
+    tools = types.ModuleType("tools")
+    tools.url_safety = hermes
+    monkeypatch.setitem(sys.modules, "tools", tools)
+    monkeypatch.setitem(sys.modules, "tools.url_safety", hermes)
+    load(monkeypatch, tmp_path)
+    load(monkeypatch, tmp_path)  # twice: the check is wrapped once
+
+    def judged(text):
+        ip = hermes._embedded_ipv4(ipaddress.ip_address(text))
+        return str(ip), ip.is_private or ip.is_reserved or ip.is_link_local
+    assert judged("64:ff9b::4adc:c706") == ("74.220.199.6", False)
+    assert judged("64:ff9b::a00:1") == ("10.0.0.1", True)
+    assert judged("64:ff9b::a9fe:a9fe") == ("169.254.169.254", True)
+    assert judged("::ffff:10.0.0.1")[1] and judged("fd00::1")[1]
+    assert judged("2606:4700:10::6814:179a")[1] is False

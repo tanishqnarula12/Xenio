@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ## [Unreleased]
 
 ### Added
+- **Effort:** a slider beside the model says how hard XENIO thinks, from Low to **Ultra**, and lights up on the way. Each model keeps its own level. Models that can grade their
+  thinking think longer with each step; the others work more carefully, and the panel says which kind yours is ([how](docs/UI.md#model-and-effort)).
+- **A new look:** a calm, dark chat with a clear message box, three things to start with and panels that float. The window's title bar is part of the page now. Light shows only
+  where something happens: under the message box while XENIO works, and round the window's edge when you reach Ultra. Settings have groups and switches. All of it keeps still
+  when your computer asks for less motion.
 - **XENIO on Windows and Linux.** One line installs all of it, on a PC with nothing on it: voice, chat, apps, mouse and keyboard, your day, mail, the coach and XENIO Code.
   It opens in a window of its own and is in the Start menu or among your apps. Some parts are only on the Mac so far, and Wayland lets no program click:
   [what works where](docs/WINDOWS_AND_LINUX.md). Nothing changes on a Mac.
@@ -65,6 +70,8 @@ versions follow [Semantic Versioning](https://semver.org/): see [docs/RELEASING.
 ### Fixed
 - **The floating orb is always there.** macOS can take the graphics away from a program (after sleep, or when memory is short), and then its box came without the orb. It now draws
   itself again at once. The old dark card that sometimes took its place is gone: listening, working and problems are all shown by the orb and the glass under it.
+- **Websites open again on a phone's hotspot.** Many mobile networks wrap a site's address in a special one, and Hermes refused those as "private". They are now judged by the
+  address inside, so what is really private stays blocked.
 - **A long job no longer covers the whole chat with its steps.** They are one line, "24 steps, 4 didn't work", which opens into a short list in plain words.
 - The coach's Format button for Python works on a one-line install: its formatter came only with the developers' tools.
 - **New installs get XENIO's voice again.** The makers of the voice model replaced their file on 26 December 2026, so it no longer matched the fingerprint that XENIO checks, and the

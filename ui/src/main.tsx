@@ -11,6 +11,8 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/plan.css";
+import "./styles/look.css";
+import "./styles/effort.css";
 
 async function choose(): Promise<XenioApi | null> {
   // Demo data only when the page was explicitly built or served for it; never as a fallback for a real XENIO.

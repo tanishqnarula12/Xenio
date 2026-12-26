@@ -14,7 +14,7 @@ describe("the Chat page", () => {
     expect(links.indexOf("Chat")).toBe(links.indexOf("Home") + 1);
     expect(await screen.findByRole("heading", { name: "Chat" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByText("What can I do for you?")).toBeInTheDocument();
+    expect(await screen.findByText("What does my day look like?")).toBeInTheDocument();
     expect(container.querySelector("[data-state]")).toBeNull();
     expect(screen.queryByRole("img", { name: /^XENIO:/ })).toBeNull();
   });
@@ -24,13 +24,13 @@ describe("the Chat page", () => {
     api.snap = snapshot({ conversation: talk });
     await renderApp(api, "chat");
     for (const words of ["first question", "first answer", "second question", "second answer"]) expect(await screen.findByText(words)).toBeInTheDocument();
-    expect(screen.queryByText("What can I do for you?")).toBeNull();
+    expect(screen.queryByText("What does my day look like?")).toBeNull();
   });
 
   it("a typed message is answered on screen, not out loud", async () => {
     const api = new FakeApi();
     await renderApp(api, "chat");
-    await screen.findByText("What can I do for you?");
+    await screen.findByText("What does my day look like?");
     await userEvent.type(document.getElementById("composer-input") as HTMLTextAreaElement, "hello{Enter}");
     await waitFor(() => expect(api.chat).toHaveBeenCalled());
     expect(api.chat.mock.calls[0]!.slice(0, 3)).toEqual(["hello", "text", true]);
@@ -58,7 +58,7 @@ describe("the Chat page", () => {
   it("says when a message is too long instead of cutting it", async () => {
     const api = new FakeApi();
     await renderApp(api, "chat");
-    await screen.findByText("What can I do for you?");
+    await screen.findByText("What does my day look like?");
     await userEvent.click(document.getElementById("composer-input") as HTMLTextAreaElement);
     await userEvent.paste("x".repeat(32_001));
     expect(await screen.findByText(/32,001 characters; XENIO takes up to 32,000/)).toBeInTheDocument();
@@ -70,7 +70,7 @@ describe("the Chat page", () => {
   it("says what XENIO is doing only while it is doing it", async () => {
     const api = new FakeApi();
     await renderApp(api, "chat");
-    await screen.findByText("What can I do for you?");
+    await screen.findByText("What does my day look like?");
     expect(screen.queryByRole("status")).toBeNull();
     act(() => api.emit("assistant.state", assistant({ state: "SEARCHING", turn: "t1", tool: "web_search" }) as unknown as Record<string, unknown>));
     expect(await screen.findByText("Looking it up: searching the web.")).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe("your chats", () => {
     expect(api.changeChat).toHaveBeenCalledWith("chat_b", "open");
     act(() => api.emit("chat.opened", { id: "chat_b", conversation: [said(1, "user", "what is gravity"), said(2, "assistant", "a pull between masses")] }));
     expect(await screen.findByText("a pull between masses")).toBeInTheDocument();
-    expect(screen.queryByText("What can I do for you?")).toBeNull();
+    expect(screen.queryByText("What does my day look like?")).toBeNull();
   });
 
   it("does not switch chats while XENIO is answering", async () => {

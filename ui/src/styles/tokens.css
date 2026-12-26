@@ -50,10 +50,10 @@
   /* space: a 4px grid */
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 64px;
 
-  /* shape: macOS-like small radius on controls, larger only on what floats */
-  --r-control: 6px;
-  --r-panel: 10px;
-  --r-float: 18px;
+  /* shape: round, as on a new Mac: the further it floats, the rounder */
+  --r-control: 10px;
+  --r-panel: 16px;
+  --r-float: 24px;
 
   /* motion tokens (GSAP reads the same values in src/motion) */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);

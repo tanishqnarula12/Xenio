@@ -211,6 +211,7 @@ class UiController:
         chosen = self.model_choice().current(self._config_model())
         if chosen and hasattr(self.orchestrator.hermes, "preferred_model"):
             self.orchestrator.hermes.preferred_model = chosen  # your pick, on every session from the first
+        self.orchestrator.effort_note = self._effort_note
         ok = await self.orchestrator.start()
         self.state.connection = "connected" if ok else "disconnected"
         asyncio.ensure_future(self._bring_in_old_chats())
@@ -1287,6 +1288,7 @@ class UiController:
             nabh = self.settings.hermes.nabh
             self._model_choice = ModelChoice(self.settings.data_dir, hermes_home=self.hermes_home, providers=self._model_providers,
                                              only_nabh=nabh.only_model if nabh else "")
+            self._model_choice.on_listed = lambda: self.hub.publish("models.listed", {})
         return self._model_choice
 
     def _model_providers(self) -> set[str]:
@@ -1317,14 +1319,14 @@ class UiController:
             log.debug("real-time model not locked", exc_info=True)
 
     def models(self) -> dict:
-        out = self.model_choice().catalog(self._config_model())
+        out = self.model_choice().catalog(self._config_model(), wait=False)  # the message box never waits for OpenRouter's list
         out["in_use"] = getattr(self.orchestrator.hermes, "preferred_model", "") or out["current"]
         return out
 
     def choose_model(self, payload: dict) -> dict:
         """You picked a model in the chat: used from the next reply on, and remembered."""
         model_id = str(payload.get("model") or "").strip()
-        cat = self.model_choice().catalog(self._config_model())
+        cat = self.model_choice().catalog(self._config_model(), wait=False)
         if model_id not in {m["id"] for m in cat["measured"] + cat["more"]}:
             raise UiError("that model is not offered (OpenRouter may have withdrawn it)", 422)
         hermes = self.orchestrator.hermes
@@ -1340,6 +1342,53 @@ class UiController:
         self.record_system("Model changed", model=model_id)
         self.hub.publish("model.changed", {"model": model_id, "why": "you chose it"})
         return self.models()
+
+    def _model_in_use(self) -> str:
+        return getattr(self.orchestrator.hermes, "preferred_model", "") or self.model_choice().current(self._config_model())
+
+    def _effort_note(self) -> str:
+        from app.hermes.effort import NOTES
+
+        return NOTES.get(self.model_choice().chosen_effort(self._model_in_use()), "")
+
+    def choose_effort(self, payload: dict) -> dict:
+        """How hard the model in use thinks, from the next message on. It is kept at once; Hermes is told in the background, which takes a few seconds."""
+        from app.hermes.effort import LEVELS
+
+        level, model_id = str(payload.get("effort") or ""), self._model_in_use()
+        if level not in LEVELS:
+            raise UiError("effort is one of: " + ", ".join(LEVELS), 422)
+        if not model_id:
+            raise UiError("no model is chosen yet", 409)
+        self.model_choice().save_effort(model_id, level)
+        self.record_system("Effort changed", model=model_id, effort=level)
+        self.hub.publish("effort.changed", {"model": model_id, "effort": level})
+        asyncio.run_coroutine_threadsafe(self._apply_effort(), self.loop)
+        return self.models()
+
+    EFFORT_WAIT_S = 1.2  # the slider is often moved more than once: only where it ends up is worth telling Hermes
+
+    async def _apply_effort(self) -> None:
+        from app.hermes.effort import hermes_value, write
+
+        self._effort_turn = turn = getattr(self, "_effort_turn", 0) + 1
+        await asyncio.sleep(self.EFFORT_WAIT_S)
+        if getattr(self, "_effort_lock", None) is None:
+            self._effort_lock = asyncio.Lock()
+        async with self._effort_lock:
+            if turn != self._effort_turn:  # moved again since
+                return
+            choice, model_id = self.model_choice(), self._model_in_use()
+            level = choice.effort(model_id)
+            value = hermes_value(model_id, level, choice.effort_kind(model_id))
+            try:
+                changed = await asyncio.to_thread(write, self._hermes(), self.hermes_home, self.settings.data_dir / "backups", model_id, value)
+                hermes = self.orchestrator.hermes
+                if changed and hasattr(hermes, "set_model") and model_id == self._model_in_use():
+                    await hermes.set_model(model_id)  # after the answer that is being written, if there is one
+                event(log, "Effort set", model=model_id, effort=level, thinking=value or "its own", changed=changed)
+            except Exception as exc:  # noqa: BLE001 - the way of working is already in use; the thinking follows with the next choice
+                event(log, "Effort not told to Hermes", logging.WARNING, model=model_id, effort=level, error=str(exc)[:160])
 
     async def _watch_model(self) -> None:
         """When the model in use is refused for good (gone, no longer free, out of credit), move to the next working one."""

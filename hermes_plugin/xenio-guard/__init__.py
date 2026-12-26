@@ -1064,10 +1064,35 @@ def _make_handler(tool):
     return handler
 
 
+def _see_through_nat64():
+    """Many mobile networks hand out a website's IPv4 address inside an IPv6 one (64:ff9b::/96, RFC 6052). Hermes takes that for a reserved address and
+    refused half the web as "private" on a phone's hotspot (2026-12-26). It is judged by the address inside instead, so one of your own network, or a
+    cloud's metadata address, stays blocked in this form too."""
+    try:
+        import ipaddress
+
+        from tools import url_safety
+
+        inner = url_safety._embedded_ipv4
+        if getattr(inner, "xenio", False):
+            return
+        nat64 = ipaddress.ip_network("64:ff9b::/96")
+
+        def embedded(ip):
+            ip = inner(ip)
+            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF) if isinstance(ip, ipaddress.IPv6Address) and ip in nat64 else ip
+
+        embedded.xenio = True
+        url_safety._embedded_ipv4 = embedded
+    except Exception:  # noqa: BLE001 - another Hermes than this one: its own check stands as it is
+        pass
+
+
 def register(ctx):
     ctx.register_hook("pre_tool_call", _pre_tool_call)
     if not _ACTIVE or not _load():
         return
+    _see_through_nat64()
     ctx.register_hook("transform_tool_result", _transform_tool_result)
     ctx.register_hook("pre_llm_call", _pre_llm_call)
     ctx.register_hook("post_approval_response", _post_approval_response)
