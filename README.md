@@ -492,6 +492,8 @@ CI runs all of this on every pull request, plus a dependency audit and a secret 
 
 ## FAQ
 
+**How is it different from Siri, Skydive, OpenClaw or Hermes?** Each of them does something better. Siri is built in and needs no setup. OpenAI's Skydive has a stronger model for controlling a Mac by voice. OpenClaw and Hermes Agent have far bigger communities, and XENIO's everyday chat runs on Hermes. XENIO's point is the mix, in one free and open project made for one person's day: it controls your Mac, calls your Android phone, plans tomorrow with you, coaches you for coding interviews, and has a team of agents that builds and tests apps. It is young and made by one student, so see [what is verified, and what is not yet](#what-is-verified-and-what-is-not-yet).
+
 **Is there an iPhone app?** No, the app is for Android. The same pages open in any phone's browser, without the calls, the widgets and the voice on a locked phone.
 
 **Does it run on Windows or Linux?** Not yet. XENIO drives macOS itself (apps, windows, Safari, the Keychain, the sandbox), so it needs macOS 26 or later. XENIO Code's terminal agent is the most portable part.
