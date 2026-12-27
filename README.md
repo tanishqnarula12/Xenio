@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <b><a href="https://xenio.site">xenio.site</a></b> · see what it does, and try it on the page
+</p>
+
+<p align="center">
   <a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-says-hello.mp4"><img src="docs/media/xenio-says-hello.webp" alt="XENIO, a figure made of light, speaking to you: I'm not a chatbot, I live on a Mac. It listens, opens YouTube, writes emails, and turns amber to ask before it deletes something" width="440"></a><br>
   <sub>XENIO's own agent and its own voice. <b><a href="https://github.com/tanishqnarula12/Xenio/raw/main/docs/media/xenio-says-hello.mp4">▶ With sound (23 s)</a></b></sub>
 </p>
