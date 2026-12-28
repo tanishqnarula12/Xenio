@@ -79,6 +79,7 @@ export class FakeApi implements XenioApi {
   post: MailState = mailState();
   mail = vi.fn(async (_s?: AbortSignal): Promise<MailState> => this.post);
   plan = vi.fn(async (_op?: string, _extra?: Record<string, unknown>): Promise<import("../plan/types").PlanHere> => ({ on: false }));
+  mailWork = vi.fn(async (): Promise<{ work: import("../mail/types").Work | null }> => ({ work: null }));
   mailOp = vi.fn(async (_op: MailOp, _extra?: Record<string, unknown>): Promise<MailState> => this.post);
   cloud = vi.fn(async (_op: "begin" | "update" | "leave", _extra?: { line?: string; anyway?: boolean }): Promise<MailState> => this.post);
   cloudScript = vi.fn(async () => ({ script: "bash" }));
@@ -216,6 +217,7 @@ export class FakeApi implements XenioApi {
     this.notes = op === "clear" ? [] : this.notes.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n));
     return this.notifications();
   });
+  voiceDictating = vi.fn(async (on: boolean) => ({ dictating: on }));
   voiceFinish = vi.fn(async () => ({ finished: true }));
   voiceHands = vi.fn(async (on: boolean) => ({ hands: on }));
   voiceLevel = vi.fn(async () => ({ level: 0.4, phase: "listening" as string | null }));

@@ -1,5 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentEngine } from "../agent/engine";
 import { agentLook } from "../agent/look";
 import { HOLD_MS, Pace, phaseCopy, type Phase } from "../agent/phase";
 import { BANDS, Song } from "../agent/song";
@@ -244,5 +245,26 @@ describe("the talk button", () => {
     expect((await screen.findByRole("button", { name: "Stop listening and send" })).querySelectorAll(".voice-bars i")).toHaveLength(5);
     act(() => api.emit("assistant.state", assistant({ state: "THINKING", turn: "t1" }) as unknown as Record<string, unknown>));
     expect((await screen.findByRole("button", { name: "Stop XENIO" })).querySelector(".voice-bars")).toBeNull();
+  });
+});
+
+/** 2026-12-27: at Ultra the grains of the figure fall into line (shader.ts, uOrder). */
+describe("the figure at Ultra", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("stands in line on Home at Ultra only, and follows the slider", async () => {
+    const settled: boolean[] = [];
+    const engine = new Proxy({}, { get: (_t, key) => (key === "settle" ? (on: boolean) => settled.push(on) : () => undefined) });
+    vi.spyOn(AgentEngine, "create").mockReturnValue(engine as AgentEngine);
+    const api = new FakeApi();
+    await renderApp(api, "home");
+    await waitFor(() => expect(api.models).toHaveBeenCalled());
+    expect(settled.at(-1)).toBe(false);
+    await api.chooseEffort("ultra");
+    act(() => api.emit("effort.changed", { effort: "ultra" }));
+    await waitFor(() => expect(settled.at(-1)).toBe(true));
+    await api.chooseEffort("low");
+    act(() => api.emit("effort.changed", { effort: "low" }));
+    await waitFor(() => expect(settled.at(-1)).toBe(false));
   });
 });

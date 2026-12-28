@@ -20,13 +20,15 @@ interface AgentProps {
   tap?: number;
   /** a song is playing on the Mac: it is listened to, and its beats move the figure */
   music?: boolean;
+  /** Ultra effort: its grains stand in line */
+  ultra?: boolean;
   /** each frame while that song is heard: how strong its bass is, and its last beat, both 0..1 */
   onPulse?: (bass: number, beat: number) => void;
 }
 
 /** XENIO's agent on Home: a figure made of light that shows the phase it is in. The words beside it say the same thing,
  *  so nothing depends on seeing it. The floating orb over your apps is orb/Orb.tsx, and stays the orb. */
-export function Agent({ state, label, look, reducedMotion, detail = "auto", level = null, size = 1, tap = 0, music = false, onPulse }: AgentProps) {
+export function Agent({ state, label, look, reducedMotion, detail = "auto", level = null, size = 1, tap = 0, music = false, ultra = false, onPulse }: AgentProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const engine = useRef<AgentEngine | null>(null);
@@ -34,8 +36,8 @@ export function Agent({ state, label, look, reducedMotion, detail = "auto", leve
   const measured = useRef<(() => void) | null>(null);
   const [drawable, setDrawable] = useState(true);
   const [life, lost] = useAgain();
-  const now = useRef({ look, level, size, onPulse });
-  now.current = { look, level, size, onPulse };
+  const now = useRef({ look, level, size, ultra, onPulse });
+  now.current = { look, level, size, ultra, onPulse };
 
   useEffect(() => {
     const host = box.current;
@@ -72,6 +74,7 @@ export function Agent({ state, label, look, reducedMotion, detail = "auto", leve
     made?.show(now.current.look);
     made?.listen(now.current.level);
     made?.dance(song.current);
+    made?.settle(now.current.ultra);
     measured.current = measure;
     measure();
     const observer = new ResizeObserver(measure);
@@ -100,6 +103,7 @@ export function Agent({ state, label, look, reducedMotion, detail = "auto", leve
 
   useEffect(() => { engine.current?.show(look); }, [look]);
   useEffect(() => { engine.current?.listen(level); }, [level]);
+  useEffect(() => { engine.current?.settle(ultra); }, [ultra]);
   useEffect(() => {
     if (!music || reducedMotion) return;
     song.current ??= new Song();

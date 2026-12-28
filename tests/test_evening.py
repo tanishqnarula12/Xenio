@@ -9,7 +9,7 @@ from tests.test_phone_round import says
 from tests.test_talk import me  # noqa: F401 - fixture
 
 HOUR, DAY = 3600, 86400
-OTHERS = {"plan": False, "week": False, "nudge": True}
+OTHERS = {"plan": False, "week": False, "nudge": True, "ticks": True}
 NIGHT = NOON + 9.5 * HOUR  # 21:30 on 23 December
 
 
@@ -272,3 +272,46 @@ def test_the_mac_says_what_was_finished_today(tmp_path):
 def test_it_never_reaches_the_macs_own_notes(eve):
     note, = evenings(eve)
     assert note["n"] not in [n["n"] for n in eve.ask("POST", "/api/mac", {"notes_after": 0, "tz": "Asia/Kolkata"})["notes"]]
+
+
+# ---- 2026-12-27: the evening calls stand apart in the list of chats ----
+
+
+def test_the_evening_call_is_a_chat_of_its_own(eve):
+    list(eve.talk.follow(eve.talk.say("what's on today?")))
+    before = eve.talk._in()["c"]
+    note = evenings(eve, 40)[0]
+    pick_up(eve, note)
+    assert eve.talk._in()["kind"] == "evening" and eve.talk._in()["c"] > before
+    c = eve.talk._in()["c"]
+    eve.at.at += 90
+    eve.ask("POST", "/api/talk/call", {"n": note["n"]})  # the line broke, and you call back: the same chat
+    assert eve.talk._in()["c"] == c
+    for_the_mac = eve.talk.since(0)
+    assert {m.get("kind") for m in for_the_mac if m["c"] == c} == {"evening"} and not any(m.get("kind") for m in for_the_mac if m["c"] < c)
+    eve.at.at += 2 * HOUR
+    says(eve, "good night")  # still on a call: the same one
+    assert eve.talk._in()["c"] == c
+    eve.at.at += HOUR
+    list(eve.talk.follow(eve.talk.say("what is on tomorrow?")))  # typed an hour later: a chat like any other
+    assert eve.talk._in()["c"] == c + 1 and not eve.talk._in().get("kind")
+    assert [x["kind"] for x in eve.talk.chats_list()][:1] == ["evening"]
+
+
+def test_the_mac_puts_it_in_its_part_of_the_list(tmp_path):
+    from types import SimpleNamespace
+
+    from app.ui.history import ChatHistory
+    from app.ui.post import Post
+
+    kept, named = {}, []
+    ctl = SimpleNamespace(history=ChatHistory(tmp_path / "mac.db"), redact=lambda x: x, _name_chat=named.append, hub=SimpleNamespace(publish=lambda *a: None))
+    post = Post.__new__(Post)
+    post.ctl, post.office = ctl, SimpleNamespace(store=SimpleNamespace(get=kept.get, put=kept.__setitem__))
+    base = {"at": NIGHT, "did": []}
+    post.spoken([{**base, "n": 1, "who": "you", "text": "what's on today?", "c": 1}, {**base, "n": 2, "who": "xenio", "text": "Nothing.", "c": 1},
+                 {**base, "n": 3, "who": "xenio", "text": "Good evening sir, it's XENIO.", "c": 2, "kind": "evening"}, {**base, "n": 4, "who": "you", "text": "all done", "c": 2, "kind": "evening"}])
+    post.spoken([{**base, "n": 5, "who": "xenio", "text": "Sleep well.", "c": 2, "kind": "evening"}])
+    kinds = {c["title"]: (c["kind"], c["messages"]) for c in ctl.history.list()}
+    call, = [t for t in kinds if t.startswith("Evening call, ")]
+    assert kinds[call] == ("evening", 3) and sorted(k for k, _ in kinds.values()) == ["chat", "evening"]

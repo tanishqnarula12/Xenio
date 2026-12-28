@@ -145,3 +145,23 @@
 }
 [data-motion="reduced"] :is(.working__label--in, .chat-status, .chat-start) { animation: none; }
 [data-motion="reduced"] .composer[data-busy] .composer__light i { animation: none; inset: 0; width: auto; height: auto; offset-path: none; background: rgb(143 182 255 / 0.55); }
+
+/* ---- speaking a message into the box (ui/src/dictate) ---------------------------------------------------------------
+   The box opens a little at its foot, a heap of signs grows there as loud as you speak, and each word settles where it stands. */
+.composer__pit { height: 0; transition: height 420ms var(--ease-out); }
+.composer[data-dictating] .composer__pit { height: 34px; }
+.dictate__heap { position: absolute; left: 0; bottom: 0; z-index: 0; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; }
+.composer__row > textarea, .composer__row > .composer__tools { position: relative; z-index: 1; }
+.dictate__words { position: absolute; z-index: 1; left: 17px; right: 9px; top: 13px; padding: 2px 6px 0 0; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; font-size: 1rem; line-height: 1.45; letter-spacing: -0.005em; color: var(--ink); }
+.dictate__words i { display: inline-block; font-style: normal; animation: word-lands 460ms var(--ease-out) backwards; }
+@keyframes word-lands { from { opacity: 0; filter: blur(7px); } 40% { opacity: 0.4; } to { opacity: 1; filter: blur(0); } }
+.composer[data-spoken] textarea { color: transparent; caret-color: var(--ink); } /* the same words, drawn by .dictate__words */
+.dictate__time { display: inline-flex; align-items: center; gap: 7px; min-width: 46px; justify-content: flex-end; margin-right: 8px; font-size: var(--t-meta); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.dictate__time i { width: 6px; height: 6px; border-radius: 50%; background: var(--xenon); }
+.dictate__done { display: grid; place-items: center; flex: none; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: rgb(255 255 255 / 0.12); color: var(--ink); cursor: pointer; transition: transform var(--d-fast) var(--ease-out), background-color var(--d-base) var(--ease-out); }
+.dictate__done:hover:not(:disabled) { background: rgb(255 255 255 / 0.19); }
+.dictate__done:active:not(:disabled) { transform: scale(0.93); }
+.dictate__done:disabled { opacity: 0.5; cursor: default; }
+.qc .dictate__words { left: 15px; font-size: 0.9375rem; }
+@media (prefers-reduced-motion: reduce) { .composer__pit { transition: none; } .dictate__words i { animation-duration: 1ms; } }
+[data-motion="reduced"] .composer__pit { transition: none; } [data-motion="reduced"] .dictate__words i { animation-duration: 1ms; }

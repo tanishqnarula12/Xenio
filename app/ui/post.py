@@ -220,6 +220,8 @@ class Post:
             same = at - float(kept.get("at") or 0) < CARRIES_ON and c == int(kept.get("c") or 0) and history.exists(kept.get("id") or "")
             chat = taken_up if history.exists(taken_up) else kept["id"] if same else history.start(self.ctl.redact(str(m.get("text") or "On your phone")))
             text = "\n\n".join(x for x in (str(m.get("text") or ""), "\n".join(f"- {d}" for d in m.get("did") or [])) if x)
+            if m.get("kind") == "evening" and history.mark(chat, "evening"):
+                history.name(chat, f"Evening call, {datetime.fromtimestamp(at):%a} {datetime.fromtimestamp(at).day} {datetime.fromtimestamp(at):%b}")
             role = "user" if m.get("who") == "you" else "assistant"
             history.add(chat, {"id": f"cloud-{m['n']}", "turn": f"cloud-{m['n']}", "role": role, "text": self.ctl.redact(text), "via": "phone", "ok": True, "actions": [], "sources": [],
                                "at": datetime.fromtimestamp(at).isoformat(timespec="seconds")})
@@ -260,6 +262,8 @@ class Post:
             return self.state()
         if op == "sample" and not phone:
             return {**self.state(), "saved": save_sample(Path.home() / "Downloads")}
+        if op == "work":
+            return self.office.at_work()
         if op not in FROM_A_PHONE:
             raise MailError("that can only be done on your Mac" if phone else "the mailroom does not know that")
         out = self.office.act(op, p)

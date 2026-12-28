@@ -81,6 +81,9 @@ A campaign can take its companies from a file, from a list you type, or from a l
   "How was my day?" and "good night" tell it at any time.
 - **My day:** planned the evening before, in that call or in your own words at any time ("plan tomorrow: …", "you decide", "chill day tomorrow", "what's my plan", "I'm running late", "done with the gym",
   "gym every day at six"). On Sundays the call is about your week. Planning, the week and the silent notes have a switch each (Menu, This app).
+- **What you got done:** when something in today's plan had its time and is not ticked, the evening call asks for it first. "All of them", "only the gym", "everything except the bank", "gym ho gaya, assignment nahi" and
+  "I'll finish it after this call" are read by plain rules; only what they cannot read whole goes to the small model, and that can name nothing that was not asked. What you did is ticked, on your task list too; the rest goes to
+  tomorrow; what you did not speak of stays open. "Wait, I did the gym too" corrects it for five minutes. "Don't ask me this again", three evenings without an answer, or its switch ends the question.
 - **XENIO's voice on the phone itself:** Menu, This app, *My voice on this phone*, *Get it*. 132 MB, once. The app tries how fast your phone speaks with it: quick ones use it in talks and calls too, slower ones
   for short notes, and one that is too slow takes it off again. It is used when your server cannot be reached or has no voice; to understand and answer you, XENIO still needs the internet.
 - **Later:** the middle button while it rings, or "call me back in half an hour" in the call. XENIO calls again, after 15

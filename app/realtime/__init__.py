@@ -298,6 +298,34 @@ def hands_command(text: str) -> bool:
     return 1 <= len(words) <= 3 and not is_question(t)  # "Reels.", "Enter.", "next one"
 
 
+# a command and nothing else, for when a video plays beside it: videos say "let's go", "keep going" and "make sure to" all the time
+_PLAIN_COMMAND = re.compile(r"^(?:click|tap|press|open|scroll|type|search|select|play|pause|close|skip|mute|unmute|next|previous|stop|go (?:to|back|up|down|forward)|"
+                            r"like (?:it|this|that)|switch to|zoom (?:in|out)|send (?:it|this|that)|refresh|reload|full ?screen)\b", re.I)
+
+
+def command_over_sound(text: str) -> bool:
+    """While the Mac plays sound: XENIO by name, or a short plain command. The rest may well be the video's own words."""
+    t = " ".join((text or "").split()).strip()
+    if _ADDRESSED.match(t):
+        return True
+    if re.search(r"[\u0900-\u097F]", t):
+        return bool(_HINDI_DO.search(t)) and len(t.split()) <= 4
+    lead = re.sub(r"^(?:(?:ok(?:ay)?|now|and|then|please|bro)[\s,.!]+)+", "", t, flags=re.I)
+    return bool(_PLAIN_COMMAND.match(lead)) and len(t.split()) <= 9
+
+
+def steers_over_sound(text: str) -> bool:
+    """The same for words said while a job runs: a short "no, the other one" and "stop" count too."""
+    t = " ".join((text or "").split()).strip()
+    return bool(_STOP.match(t)) or command_over_sound(t) or (bool(_CORRECTION.match(t)) and len(t.split()) <= 6)
+
+
+def waiting_for_yes() -> bool:
+    """Reflex asked something: the next words are its answer."""
+    pending = runtime().pending
+    return pending is not None and time.monotonic() < pending["until"]
+
+
 def is_question(text: str) -> bool:
     """A question to answer, not a job: it reads like one ("what's my next meeting?"). Speech-to-text puts a "?" after
     commands too ("open Instagram on what?", 2026-12-17), so the "?" alone does not make one."""

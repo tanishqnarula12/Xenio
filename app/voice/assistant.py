@@ -53,6 +53,7 @@ from app.voice.speech_text import (
 from app.voice.live import FillerBank, ReplyStream, SpeechQueue, narration_for
 from app.voice.local_stt import HybridSTT, fix_names
 from app.voice.mac_ears import create_mac_ears
+from app.voice.mac_sound import MacSound
 from app.voice.stt import STTError, STTProvider, create_stt
 from app.voice.tts import TTSError, TTSProvider, create_tts, voice_of
 from app.voice.turns import EarlyTranscriber, classify_utterance, closing_reply, courtesy_reply, implausible, too_many_words
@@ -198,6 +199,8 @@ class VoiceAssistant:
         self.hands = False
         self.live_hear = None  # app.voice.live_hear.LiveHear: on-device words while the user speaks (hands mode, macOS)
         self._spec_handle = None
+        self.mac_sound = MacSound(folder=settings.data_dir)  # what the Mac plays out loud: heard by the microphone, and not the user
+        self._sent_away = False  # the user pressed Stop: this conversation is over
 
     # ---- state & frame routing ----------------------------------------------
 
@@ -217,6 +220,10 @@ class VoiceAssistant:
                 if detector is not None:
                     detector.reset()
         log.debug("Voice state %s -> %s", self._state.value, state.value)
+        if state is State.RECORDING and not self.hands:  # Reflex listens all the time: the video would stay quiet for good
+            self.mac_sound.duck()
+        elif self._state is State.RECORDING:
+            self.mac_sound.restore()
         self._state = state
 
     async def _listen_loop(self) -> None:
@@ -343,6 +350,9 @@ class VoiceAssistant:
             return
         from app import realtime
 
+        if not realtime.steers_over_sound(words) and (app := await self._mac_plays()):
+            event(log, "Words from the Mac's own sound, ignored", app=app, chars=len(words))
+            return
         if realtime.runtime().steer(words):
             self.out(f"\nYou (while XENIO works): {words}")
 
@@ -645,6 +655,9 @@ class VoiceAssistant:
         what is playing. Measured: a quiet room sits near 260, a room with music near 1,600 to 2,000."""
         return max(self._noise_floor, self._last_noise) > NOISY_ROOM
 
+    async def _mac_plays(self) -> str:
+        return await asyncio.to_thread(self.mac_sound.playing)
+
     async def handle_heard(self, heard: str, *, follow_up: bool = False) -> bool:
         """One exchange from the words heard (also a request said while XENIO was asking a yes/no question)."""
         if any(ch.isalnum() for ch in heard) and not strip_wake_words(heard, self.settings.name):
@@ -697,6 +710,10 @@ class VoiceAssistant:
                 # (measured 2026-12-18: a reel's Hindi line made XENIO click the volume button)
                 event(log, "Hands mode: not a command, ignored", chars=len(text))
                 self.out(f"(heard, not a command: {text[:80]})")
+                return True
+            if not (realtime.command_over_sound(text) or realtime.waiting_for_yes()) and (app := await self._mac_plays()):
+                event(log, "Hands mode: said by the Mac, ignored", app=app, chars=len(text))
+                self.out(f"(heard from {app}: {text[:80]})")
                 return True
         self.set_state(State.THINKING)
         context = HANDS_CONTEXT if self.hands else VOICE_CONTEXT if self.settings.voice.brief_replies else None
@@ -912,6 +929,10 @@ class VoiceAssistant:
                             continue
                         self.out(f"(Say \"{self.settings.voice.wake_phrase}\" when you need me.)")
                         continue
+                    if follow_up and not self.hands and (app := await self._mac_plays()):  # it began to play while the microphone was open
+                        event(log, "Follow-up not taken: the Mac is playing sound", app=app)
+                        in_conversation = False
+                        continue
                 else:
                     self.set_state(State.IDLE)
                     await self.announce_notifications()  # what scheduled checks found while we were busy
@@ -927,11 +948,15 @@ class VoiceAssistant:
                         self.out("(I didn't hear anything.)")
                         continue
                 turn_began = time.monotonic()
+                self._sent_away = False
                 keep_talking = await self.handle_utterance(audio, follow_up=follow_up)
                 while keep_talking and self.held_request:
                     held, self.held_request = self.held_request, None
                     self.interrupted = False
                     keep_talking = await self.handle_heard(held, follow_up=True)
+                if self._sent_away:
+                    event(log, "No follow-up listening: stopped by hand")
+                    keep_talking = False
                 music = keep_talking and follow_up_s > 0 and music_started_since(turn_began)
                 loud = keep_talking and follow_up_s > 0 and not music and self.room_is_loud()
                 if music:  # the song would be heard as requests (2026-12-16): the wake word opens the microphone again
@@ -940,6 +965,11 @@ class VoiceAssistant:
                 elif loud:
                     event(log, "No follow-up listening: the room is loud", noise=int(max(self._noise_floor, self._last_noise)))
                     self.out(f"(The room is loud: say \"{self.settings.voice.wake_phrase}\" when you need me.)")
+                elif keep_talking and follow_up_s > 0 and not self.hands and (app := await self._mac_plays()):
+                    # a video would be heard as the user's reply, and its answer would open the microphone again (2026-12-27)
+                    event(log, "No follow-up listening: the Mac is playing sound", app=app)
+                    self.out(f"({app} is playing: say \"{self.settings.voice.wake_phrase}\" when you need me.)")
+                    loud = True
                 loud = loud or music
                 in_conversation = (follow_up_s > 0 and keep_talking and not loud) or self.hands
                 if not keep_talking and follow_up_s > 0:
@@ -949,6 +979,7 @@ class VoiceAssistant:
             listener.cancel()
             if warming is not None:
                 warming.cancel()
+            self.mac_sound.close()
 
 
 class VoiceConfirmer:

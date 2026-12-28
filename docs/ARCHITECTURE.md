@@ -141,6 +141,10 @@ mic. Short blips (beep echo, clicks) are discarded instead of ending a recording
 the orchestrator appends a note asking Hermes for 1–3 spoken sentences (`XENIO_VOICE_BRIEF`), and
 a leading "Hey Xenio" in a transcript is stripped before it reaches Hermes.
 
+**The Mac's own sound** (`app/voice/mac_sound.py`): macOS says which apps play sound, without a permission or a recording. While one
+does on the speakers there is no follow-up window (the wake word opens the microphone), Reflex takes only its name or a short plain
+command, and the volume goes down to 30 % while XENIO listens. The old volume is written down first, so it also comes back after a crash.
+
 **Barge-in**: during `THINKING`/`SPEAKING` both spotters listen, so "Xenio", "Hey Xenio",
 "Xenio, stop" or "stop Xenio" interrupt: playback is aborted (`Speaker.stop()`, measured 70 ms
 from detection to silence on real hardware), a running Hermes turn gets `session/cancel`, and a

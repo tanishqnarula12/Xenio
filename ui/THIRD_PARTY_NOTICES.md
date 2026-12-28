@@ -44,6 +44,20 @@ Source: https://21st.dev/@movin/components/particle-agent (published on 21st.dev
 
 The glass buttons on Home (`src/components/Glass.tsx`, `.glass` in `src/styles/app.css`) adapt the rim shadows of a "Liquid Glass Button" component published on 21st.dev. We have not found a licence for it.
 
+## "Glyph Mound Voice Input" by @kedhareswer
+
+Dictation in the message box (`src/dictate/mound.ts`) adapts its heap of signs, whose grains fly to the words. The heap here follows the real microphone; the recording, the splitting at pauses, the colours and the message box are XENIO's.
+Source: https://21st.dev/@kedhareswer/components/glyph-mound-voice-input (published on 21st.dev; its page states no licence that we found).
+
+## "Interactive Workflow Blueprint" by @automateflows
+
+The map of the mailroom (`src/mail/Flow.tsx`) takes the idea of its cards, ports and moving lines; no code of it is used, nor its graph library.
+Source: https://21st.dev/@automateflows/components/interactive-workflow-blueprint
+
+## Logos
+
+`src/assets/logos/` holds the marks of Gmail, Google Sheets, Google Calendar, Android and Apple, from https://svgl.app. They belong to Google and Apple and only name the services that XENIO works with; neither is connected with XENIO.
+
 ## Libraries
 
 | Package | Version | License |

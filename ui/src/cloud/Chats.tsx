@@ -1,6 +1,7 @@
 // Your chats on the phone: those you had here, and those of your Mac, which brings them to the server (app/cloud/chats.py). Find one, read it, go on with it.
 import { ArrowUp, ChevronRight, History, Loader2, Mic, Pin, Search, SquarePen, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type FormEvent } from "react";
+import { type ChatPart, PARTS, partOf } from "../chats";
 import { feel } from "../phone/door";
 import { ask, type Said, WORDS } from "./link";
 import { openChat } from "./places";
@@ -9,7 +10,7 @@ import type { Talker } from "./talker";
 type Rich = ComponentType<{ text: string; className?: string }>;
 const rich = () => import("../components/RichText").then((m): Rich => m.RichText); // tables, code and diagrams: only fetched when a chat is read
 
-export interface ChatRow { id: string; title: string; at: number; pinned: boolean; n: number; text: string }
+export interface ChatRow { id: string; title: string; at: number; pinned: boolean; n: number; text: string; kind?: string }
 interface Chat { id: string; title: string; at: number; messages: { who: "you" | "xenio"; at: number; text: string }[] }
 
 const DAY = 86_400_000;
@@ -33,6 +34,7 @@ function Marked({ text, find }: { text: string; find: string }) {
   return at < 0 ? <>{text}</> : <>{text.slice(0, at)}<mark>{text.slice(at, at + find.length)}</mark>{text.slice(at + find.length)}</>;
 }
 
+let part: ChatPart = "chat"; // as long as the app is open
 let kept: ChatRow[] | null = null; // coming back to the list, it stands there at once, and is asked for again
 export const forget = () => { kept = null; };
 
@@ -40,6 +42,7 @@ export const forget = () => { kept = null; };
 export function Chats({ now, onNow, onNew }: { now: Said[]; onNow: () => void; onNew: () => void }) {
   const [rows, setRows] = useState<ChatRow[] | null>(kept);
   const [query, setQuery] = useState("");
+  const [shown, setShown] = useState(part);
   const [asked, setAsked] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
@@ -53,12 +56,12 @@ export function Chats({ now, onNow, onNew }: { now: Said[]; onNow: () => void; o
   }, [asked, again]);
   const groups = useMemo(() => {
     const out: { name: string; rows: ChatRow[] }[] = [];
-    for (const r of rows ?? []) {
+    for (const r of (rows ?? []).filter((x) => asked || partOf(x.kind) === shown)) {
       const name = r.pinned ? "Pinned" : when(r.at);
       if (out.at(-1)?.name === name) out.at(-1)!.rows.push(r); else out.push({ name, rows: [r] });
     }
     return out;
-  }, [rows]);
+  }, [rows, asked, shown]);
   const last = now.at(-1), first = now.find((m) => m.who === "you") ?? now[0];
   let n = 0;
   return (
@@ -74,8 +77,14 @@ export function Chats({ now, onNow, onNew }: { now: Said[]; onNow: () => void; o
           <button type="button" className="cc-new" onClick={() => { feel(); onNew(); }}><SquarePen size={18} aria-hidden="true" /> New chat</button>
         </div>
       )}
+      {!asked && (
+        <div className="cc-parts" role="tablist" aria-label="Which chats">
+          {PARTS.map((p) => <button key={p.id} type="button" role="tab" aria-selected={shown === p.id} onClick={() => { feel(5); part = p.id; setShown(p.id); }}>{p.name}</button>)}
+        </div>
+      )}
       {error && <p className="error-text" role="alert">{error} <button type="button" className="ph-pill" onClick={() => setAgain((x) => x + 1)}>Try again</button></p>}
       {!rows && !error && <ul className="cc-rows cc-rows--wait" aria-label="Getting your chats">{[72, 54, 63, 48, 58].map((w) => <li key={w}><span style={{ width: `${w}%` }} /><span /></li>)}</ul>}
+      {rows && !asked && rows.length > 0 && !groups.length && <p className="cl-none">{PARTS.find((p) => p.id === shown)!.none}</p>}
       {rows?.length === 0 && <p className="cl-none">{asked ? `Nothing with “${asked}”.` : last ? "Your earlier chats stand here." : "No chats yet. Those from your Mac come by themselves while it is on."}</p>}
       {groups.map((g) => (
         <section key={g.name} aria-label={g.name}>

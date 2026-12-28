@@ -68,6 +68,17 @@ def _no_notifications(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _a_silent_mac(monkeypatch):
+    """Tests never ask what the Mac running them plays, and never touch its volume (tests/test_mac_sound.py brings its own Mac)."""
+    from app.voice import mac_sound
+
+    def none():
+        raise OSError("no sound in tests")
+
+    monkeypatch.setattr(mac_sound, "CoreAudio", none)
+
+
+@pytest.fixture(autouse=True)
 def _nothing_prepared(monkeypatch):
     """Tests of the mailroom never read up on a company for an interview; tests/test_prep.py does, with made-up pages."""
     monkeypatch.setattr("app.mail.prep.Prep._in_background", lambda self, do: None)

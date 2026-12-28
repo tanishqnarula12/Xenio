@@ -132,9 +132,9 @@ describe("Messages", () => {
   it("has a switch for each part of the plan, only when your server knows them", async () => {
     inTheApp({});
     history.replaceState(null, "", "/#app");
-    call = { ...call, plan: true, week: true, nudge: true } as typeof call;
+    call = { ...call, ticks: true, plan: true, week: true, nudge: true } as typeof call;
     render(<CloudPage />);
-    for (const [name, key] of [[/Plan tomorrow with me/, "plan"], [/Your week on Sundays/, "week"], [/A silent note/, "nudge"]] as const) {
+    for (const [name, key] of [[/Ask what I got done/, "ticks"], [/Plan tomorrow with me/, "plan"], [/Your week on Sundays/, "week"], [/A silent note/, "nudge"]] as const) {
       fireEvent.click(await screen.findByRole("switch", { name }));
       await waitFor(() => expect(changed.at(-1)).toEqual({ [key]: false }));
     }

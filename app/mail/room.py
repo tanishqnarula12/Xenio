@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
@@ -27,6 +28,7 @@ from app.mail.meter import Meter, OverBudget
 from app.mail.outreach import Outreach
 from app.mail.rules import MailError
 from app.mail.store import CAMPAIGN, OPEN, MailStore
+from app.mail.work import Work
 
 log = logging.getLogger("xenio.mail")
 
@@ -58,6 +60,7 @@ class Mailroom:
         self._followed = self._elsewhere_at = 0.0
         self._late = False  # working through what came while XENIO was off
         self.store, self.gmail, self._model, self._tell, self.clock = store, gmail, model, tell or (lambda *_a, **_k: None), clock
+        self.work = Work(clock)  # what it does now, for the map on the page
         self.problem = ""
         self.looked = 0.0
         self._tidied = 0.0
@@ -120,7 +123,8 @@ class Mailroom:
         try:
             self.looked, before = self.clock(), self.store.get("looked", 0)
             days = min(14, max(2, int((self.looked - before) / 86400) + 2)) if before else 2  # XENIO was off for a while: nothing of that time is missed
-            ids = self.gmail.ids(NEW_MAIL.format(days=days), 25 if days == 2 else 100)
+            with self.work.on("gmail"):
+                ids = self.gmail.ids(NEW_MAIL.format(days=days), 25 if days == 2 else 100)
             if not self.store.get("started"):  # what was there before the mailroom opened is not answered or announced
                 for mail_id in ids:
                     self.store.add_mail({"id": mail_id, "did": "before"})
@@ -171,7 +175,12 @@ class Mailroom:
         return "sign-in" in self.problem and "HTTP 5" not in self.problem
 
     def _deal_with(self, mail_id: str) -> int:
+        with self.work.on("read"):
+            return self._read_one(mail_id)
+
+    def _read_one(self, mail_id: str) -> int:
         mail, settings = self.gmail.whole(mail_id), self.store.settings()
+        self.work.about(rules.name_of(mail["sender"]))
         headers, address = mail["headers"], rules.address_of(mail["sender"])
         me = self.gmail.account().lower()
         if address == me:
@@ -244,7 +253,8 @@ class Mailroom:
         known = not bulk and self._knows(row["address"])
         if not known and row["importance"] not in ("urgent", "important"):
             return ""
-        return self.diary.settle(mail["thread"], {**self._somebody(row), "ask": not known})
+        with self.work.on("dates", row["sender"] or row["address"]):
+            return self.diary.settle(mail["thread"], {**self._somebody(row), "ask": not known})
 
     @staticmethod
     def _somebody(row: dict) -> dict:
@@ -383,6 +393,10 @@ class Mailroom:
             self.tell(f"{names} still wait{'s' if len(late) == 1 else ''} for your yes", "The answer is written: read it and tap Send." if len(late) == 1 else "The answers are written: read them and tap Send.", tag="mail-waits", call=len(late) > 1)
 
     def _answer(self, mail: dict, row: dict, verdict: dict, own_words: dict | None, bulk: bool, style: list[str], prospect: dict | None = None, times=None) -> dict:
+        with self.work.on("write", row["sender"] or row["address"]):
+            return self._answer_it(mail, row, verdict, own_words, bulk, style, prospect, times)
+
+    def _answer_it(self, mail: dict, row: dict, verdict: dict, own_words: dict | None, bulk: bool, style: list[str], prospect: dict | None, times) -> dict:
         settings, headers, now = self.store.settings(), mail["headers"], self.clock()
         to = rules.address_of(headers.get("reply-to", "")) or row["address"]
         body = own_words["text"] if own_words else verdict["reply"]
@@ -464,11 +478,16 @@ class Mailroom:
         if ignore:
             return
         who, urgent = row["sender"] or row["address"], row["importance"] == "urgent" and sure
+        told = always or letter is not None or urgent or row["importance"] in ("urgent", "important") or bool(settled) or call or self._glad(row)
+        with self.work.on("tell", who) if told else nullcontext():
+            self._say_it(row, letter, who, urgent, told, settled, call)
+
+    def _say_it(self, row: dict, letter: dict | None, who: str, urgent: bool, told: bool, settled: str, call: bool) -> None:
         if letter is not None and letter["state"] == "holding":
             self.tell(f"Answering {who} {self._soon(letter['send_at'])}", " ".join(x for x in (clip(letter["body"], 200), settled) if x), urgent=urgent, tag=letter["id"], call=call)
         elif letter is not None:
             self.tell(f"{who}: your yes?", " ".join(x for x in (row["summary"], settled, "An answer is ready.") if x), urgent=urgent, tag=letter["id"], call=call)
-        elif always or urgent or row["importance"] == "urgent" or settled or call or row["importance"] == "important" or self._glad(row):
+        elif told:
             due = "" if settled else (f"Due: {row['deadline']}." if row["deadline"] else "") + (" XENIO will remind you." if row.get("remind") else "")
             self.tell(who, " ".join(x for x in (row["summary"], settled, due.strip()) if x), urgent=urgent, tag=f"mail-{row['id']}", call=call)
 
@@ -507,7 +526,8 @@ class Mailroom:
         if not self.store.move(letter_id, before, "sending", "sending"):
             return False  # someone else had it first
         try:
-            gmail_id, thread = self.gmail.send(raw, letter["thread"])
+            with self.work.on("sent", letter["about"] if letter["kind"] in CAMPAIGN else letter["to_address"], "alone" if letter["origin"] in ("alone", "auto") else "yes"):
+                gmail_id, thread = self.gmail.send(raw, letter["thread"])
         except IntegrationError as exc:
             unsure = "Could not reach Google" in str(exc) or "unreadable" in str(exc)
             why = clip(exc, 200)
@@ -578,6 +598,10 @@ class Mailroom:
                                                thread=letter["thread"] or self.gmail.whole(found[0])["thread"])
 
     # ---- what you do ----
+
+    def at_work(self) -> dict:
+        """A few words for a page that asks every few seconds while somebody looks at the map."""
+        return {"work": self.work.state(), "version": self.store.version(), "now": self.clock(), "looked": self.looked or None}
 
     def act(self, op: str, p: dict) -> dict:
         lid = str(p.get("id") or "")
@@ -690,7 +714,8 @@ class Mailroom:
         if not request.strip():
             raise MailError("say what it should say")
         try:
-            return reader.write(self.model(), request, self.store.settings(), before)
+            with self.work.on("write", str((before or {}).get("to_address") or "")):
+                return reader.write(self.model(), request, self.store.settings(), before)
         except OverBudget:
             raise MailError("this month's limit for your mail is reached: raise it in Mail settings, or write it yourself") from None
         except Exception as exc:  # noqa: BLE001
@@ -726,7 +751,7 @@ class Mailroom:
 
         settings, campaigns = self.store.settings(), self.outreach.state()
         return {"version": self.store.version(), "knows": KNOWS, "on": settings["on"], "account": self.gmail.account() if self.gmail.ready() else "", "can_read": self.gmail.ready(),
-                "can_send": self.gmail.can_send(), "can_sheets": link.allowed(getattr(self.gmail, "client", None)), "problem": self.problem, "looked": self.looked or None, "now": self.clock(), "settings": settings,
+                "can_send": self.gmail.can_send(), "can_sheets": link.allowed(getattr(self.gmail, "client", None)), "problem": self.problem, "looked": self.looked or None, "now": self.clock(), "settings": settings, "work": self.work.state(),
                 "waiting": sorted((shown(x) for x in reversed(self.store.letters(OPEN))), key=lambda x: {"urgent": 0, "important": 1}.get((x["from"] or {}).get("importance"), 2)), "done": [shown(x) for x in self.store.done()],
                 "mail": self.store.mail(), "campaigns": campaigns, "digest": digest.digest(self, campaigns), "me": self.outreach.me(), "preps": self.prep.state(),
                 "spent": round(self.store.get("spent", {}).get(self.now().strftime("%Y-%m"), 0), 2)}

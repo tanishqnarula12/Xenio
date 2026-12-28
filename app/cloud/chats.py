@@ -16,7 +16,7 @@ ID = re.compile(r"chat_[0-9a-f]{16}")
 MOST, LONGEST, SHOWN = 500, 12_000, 300  # messages of one chat, characters of one message, chats in the list
 AT_ONCE, ROUNDS, QUIET = 150_000, 4, 15.0  # what the Mac sends: characters in one go, goes in one round, and only chats that nobody writes in right now
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated REAL NOT NULL, pinned REAL NOT NULL, sig TEXT NOT NULL, first TEXT NOT NULL, n INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated REAL NOT NULL, pinned REAL NOT NULL, sig TEXT NOT NULL, first TEXT NOT NULL, n INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'chat');
 CREATE TABLE IF NOT EXISTS said (chat TEXT NOT NULL, i INTEGER NOT NULL, who TEXT NOT NULL, at REAL NOT NULL, text TEXT NOT NULL, PRIMARY KEY (chat, i));
 """
 
@@ -41,6 +41,8 @@ class Chats:
         self.path = Path(folder) / "chats.db"
         with self._open() as db:
             db.executescript(_SCHEMA)
+            if "kind" not in {r[1] for r in db.execute("PRAGMA table_info(chats)")}:  # 2026-12-27
+                db.execute("ALTER TABLE chats ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'")
         os.chmod(self.path, 0o600)
         self._digest = ""
 
@@ -74,7 +76,7 @@ class Chats:
                     said = [m for m in list(chat.get("said") or [])[-MOST:] if isinstance(m, dict) and str(m.get("text") or "").strip()]
                     self._drop(db, chat["id"])
                     first = next((m["text"] for m in said if m.get("who") != "you"), said[0]["text"] if said else "")
-                    db.execute("INSERT INTO chats VALUES (?,?,?,?,?,?,?)", (chat["id"], clip(chat.get("title"), 120), float(chat.get("updated") or 0), float(chat.get("pinned") or 0), str(chat.get("sig") or ""), clip(first, 140), len(said)))
+                    db.execute("INSERT INTO chats (id, title, updated, pinned, sig, first, n, kind) VALUES (?,?,?,?,?,?,?,?)", (chat["id"], clip(chat.get("title"), 120), float(chat.get("updated") or 0), float(chat.get("pinned") or 0), str(chat.get("sig") or ""), clip(first, 140), len(said), clip(chat.get("kind") or "chat", 12)))
                     db.executemany("INSERT INTO said VALUES (?,?,?,?,?)", [(chat["id"], i, "you" if m.get("who") == "you" else "xenio", float(m.get("at") or 0), str(m["text"])[:LONGEST]) for i, m in enumerate(said)])
                 for chat_id in drop:
                     self._drop(db, str(chat_id))
@@ -96,7 +98,7 @@ class Chats:
         """The pinned ones first, then the newest. A search looks into every word that was said."""
         query = " ".join(query.split())[:100]
         rows = self._rows("SELECT * FROM chats WHERE n > 0 ORDER BY pinned > 0 DESC, updated DESC")
-        out = [{"id": r["id"], "title": r["title"], "at": r["updated"], "pinned": bool(r["pinned"]), "n": r["n"], "text": r["first"]} for r in rows]
+        out = [{"id": r["id"], "title": r["title"], "at": r["updated"], "pinned": bool(r["pinned"]), "n": r["n"], "text": r["first"], "kind": r["kind"]} for r in rows]
         if not query:
             return out[:most]
         like, found = "%" + re.sub(r"([\\%_])", r"\\\1", query) + "%", {}

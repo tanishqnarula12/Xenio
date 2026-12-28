@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date
 
 from app.cloud import dayplan as words
-from app.cloud import habits
+from app.cloud import goodbye, habits, ticked
 from app.cloud.dayplan import DayPlan, minutes_of
 from app.cloud.week import Week
+from app.foundry.messages import neutral
+from app.mail import reader
+from app.mail.rules import inside
+
+log = logging.getLogger("xenio.cloud")
 
 _THINGS = re.compile(r"\w{3,}")
 FRESH = 300  # seconds
@@ -18,6 +24,7 @@ _DIFFERENT = re.compile(r"\b(?:no|not|without|add|also|and|move|change|make|put|
 class Planning:
     plan: DayPlan
     _made: tuple[float, date] = (0.0, date.min)
+    _ticked: tuple[float, list[dict]] = (0.0, [])
     _mac_asked: tuple[float, dict] | None = None
     week: Week
 
@@ -28,6 +35,90 @@ class Planning:
         day = self.plan.next_day()
         goals = self.week.questions() if evening else []
         return [*goals, *([{"do": "plan", "id": day.isoformat(), "title": "Your plan"}] if evening and self.plan.asks() else [])]
+
+    # ---- "did you do it?" (app/cloud/ticked.py) ----
+
+    def _asks_went(self, item: dict, step: str = "all") -> tuple[str, dict]:
+        rows = self.plan.unsure()
+        names, one = ", ".join(words.yours(x["title"]) for x in rows), len(rows) == 1
+        ask = {"id": f"{item['id']}{int(self.room.clock())}", "text": f"Done today? {names[:1].upper()}{names[1:]}", "yes": "Done" if one else "All done", "no": "Not today" if one else "None of it", "went": item["id"], "step": step, "title": "Your day",
+               "things": [{"id": x["id"], "title": x["title"], "habit": bool(x.get("habit"))} for x in rows]}
+        return self.plan.did_you(rows), ask
+
+    def _says_went(self, text: str) -> bool:
+        """"All done", "nothing": to "did you do them all?" that is an answer, and not the end of the call."""
+        asked = self._asked() or {}
+        return bool(asked.get("went")) and (ticked.some(text) and not goodbye.leaves(text) or ticked.read(text, [x["title"] for x in asked["things"]]) is not None)
+
+    def _answers_went(self, turn, asked: dict, text: str) -> str:
+        """What you did of it. "": you want something else."""
+        things = asked["things"]
+        if ticked.ENOUGH.fullmatch(text):
+            self.evening.set(ticks=False)
+            self._close(asked)
+            return self._did(turn, "No more questions about what you got done", "Okay, I do not ask that any more. You can switch it on again under This app.")
+        if ticked.other(text):
+            return ""
+        if ticked.nothing(text):
+            return "Okay."
+        if asked["step"] == "all" and len(things) > 1 and ticked.some(text):
+            return self._which(turn, asked, "Which ones did you do?")
+        got = ticked.read(text, [x["title"] for x in things]) or (ticked.Answer(not_=set(range(len(things)))) if ticked.some(text) else None)
+        if got is None or not got.sure:
+            try:
+                name = (self.store.settings()["name"] or "The user").split()[0]
+                said = reader._ask(self.room.model(), [{"role": "system", "content": ticked.ASK.format(name=name, things="\n".join(f"{i}. {neutral(x['title'])}" for i, x in enumerate(things, 1)))}, {"role": "user", "content": f"<said>\n{inside(text[:600])}\n</said>"}], 200)
+            except Exception as exc:  # noqa: BLE001 - nothing is ticked on a guess
+                log.info("An answer about the day could not be read: %s", type(exc).__name__)
+                if asked["step"] == "which":
+                    self._close(asked)
+                    return "I could not follow that, so I leave it open. You can tick it in the app."
+                return self._which(turn, asked, "I did not get that. Which ones did you do?" if len(things) > 1 else "I did not get that. Did you do it, yes or no?")
+            later, got = got.later if got else set(), ticked.checked(said, len(things))
+            if got is None:
+                return ""
+            got.done, got.not_, got.later = got.done - later, got.not_ - later, later
+        self._close(asked)
+        return self._went_so(turn, things, got)
+
+    def _which(self, turn, asked: dict, text: str) -> str:
+        self.store.put("talk", [{**m, "ask": None} if (m.get("ask") or {}).get("id") == asked["id"] else m for m in self.store.get("talk", [])])
+        turn.ask = {**asked, "id": f"{asked['id']}w", "step": "which"}
+        return text
+
+    def _settle_went(self, turn, asked: dict, yes: bool) -> str:
+        """A press on the card."""
+        every = set(range(len(asked["things"])))
+        return self._went_so(turn, asked["things"], ticked.Answer(done=every) if yes else ticked.Answer(not_=every))
+
+    def _went_so(self, turn, things: list[dict], got: ticked.Answer) -> str:
+        of = lambda which: [x for i, x in enumerate(things) if i in which]  # noqa: E731
+        said_of = lambda rows: words.say.and_([words.yours(x["title"]) for x in rows])  # noqa: E731
+        done, not_, later = of(got.done), of(got.not_), of(got.later)
+        self.plan.mark([x["id"] for x in done], [x["id"] for x in not_])
+        self._ticked = (self.room.clock(), things)
+        told = turn.call and any(i["do"] == "plan" for i in (self._round or {}).get("left", []))  # the next question says what it takes along
+        out, open_ = [], [x for x in things if x not in done and x not in not_ and x not in later]
+        if done:
+            turn.did.append(f"Done: {', '.join(x['title'] for x in done)}")
+            out.append(f"Well done, sir. {'Both' if len(done) == 2 else f'All {len(done)}'} are ticked." if len(done) == len(things) > 1 else f"{'Good, t' if len(things) == 1 else 'T'}icked: {said_of(done)}.")
+        if not_:
+            turn.did.append(f"Not today: {', '.join(x['title'] for x in not_)}")
+            go = [x for x in not_ if not x["habit"]]
+            out.append(f"No problem, {said_of(go)} {'goes' if len(go) == 1 else 'go'} to tomorrow." if go and not told else "Okay, no problem." if not done else "")
+        if later:
+            one = len(later) == 1
+            out.append(f"{words.capital(said_of(later))} {'stays' if one else 'stay'} open: tell me when {'it is' if one else 'they are'} done.")
+        if open_ and not told:
+            out.append(f"I leave {said_of(open_)} open.")
+        return " ".join(x for x in out if x)
+
+    def _ticks_again(self, turn, text: str) -> str:
+        """"Wait, I did the gym too", some minutes after you answered."""
+        at, things = self._ticked
+        if not things or self.room.clock() - at > FRESH or (got := ticked.corrects(text, [x["title"] for x in things])) is None:
+            return ""
+        return self._went_so(turn, [x for i, x in enumerate(things) if i in got.named()], ticked.Answer(*({n for n, i in enumerate(sorted(got.named())) if i in side} for side in (got.done, got.not_, got.later))))
 
     def _answers_plan(self, turn, asked: dict, text: str) -> str:
         """Your own words after XENIO asked for the day, or after it read the plan to you. "": it was something else."""

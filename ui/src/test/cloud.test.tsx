@@ -385,6 +385,29 @@ describe("the page", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("has your chats in three parts, and searches in all of them", async () => {
+    const at = Date.now() / 1000, row = { at, pinned: false, n: 2, text: "words" };
+    const all = [{ ...row, id: "chat_1", title: "Trip to Goa" }, { ...row, id: "chat_2", title: "Open the reel", kind: "reflex" }, { ...row, id: "chat_3", title: "Reply to Sam", kind: "phantom" }, { ...row, id: "chat_4", title: "Evening call, Sun 27 Dec", kind: "evening" }];
+    const answer = server.answer.bind(server);
+    server.answer = (path, body) => (path === "/api/chats" ? { chats: all } : answer(path, body));
+    render(<CloudPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Menu" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Chats" }));
+    expect(await screen.findByText("Trip to Goa")).toBeInTheDocument();
+    expect(screen.queryByText("Open the reel")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Reflex" }));
+    expect(screen.getByText("Open the reel")).toBeInTheDocument();
+    expect(screen.getByText("Reply to Sam")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Evening" }));
+    expect(screen.getByText("Evening call, Sun 27 Dec")).toBeInTheDocument();
+    expect(screen.queryByText("Reply to Sam")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "words" } });
+    await waitFor(() => expect(screen.getByRole("link", { name: /Goa/ })).toBeInTheDocument());
+    expect(screen.queryByRole("tab")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    fireEvent.click(await screen.findByRole("tab", { name: "Chats" })); // as it was, for the next one
+  });
+
   it("has all your chats: finds one, shows it as it was written, and goes on with it", async () => {
     const at = Date.now() / 1000;
     const goa = { id: "chat_1", title: "Trip to Goa", at: at - 60, pinned: false, n: 2, text: "**Take** the night train" }, exam = { id: "chat_2", title: "Exam", at: at - 40 * 86400, pinned: true, n: 2, text: "On Monday" };

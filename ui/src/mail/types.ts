@@ -20,8 +20,14 @@ export interface MailState {
   campaigns?: Campaign[]; digest?: Digest; me?: Me; /** rupees, this month */ spent?: number;
   /** your interviews, in short; one whole comes with the op "prep" */
   preps?: Interview[]; prep?: Prep;
+  /** what it does at this moment; missing from an older server */
+  work?: Work | null;
   made?: string; campaign?: CampaignDetail; letters?: SentLetter[]; sheet?: Sheet; me_read?: MeRead; saved?: string;
 }
+
+/** A step of the mailroom (app/mail/work.py): one that goes on, since ``at``, or one that ended then. */
+export interface Doing { n: number; step: "gmail" | "read" | "write" | "dates" | "tell" | "sent" | "sheet" | "find"; who: string; way: "" | "alone" | "yes"; at: number }
+export interface Work { now: Doing[]; ended: Doing[] }
 
 /** What matters in your mail right now (app/mail/digest.py): one list for the brief, the pages and "what needs my attention?". */
 export type NeedKind = "google" | "allow" | "paused" | "clash" | "date" | "todo" | "letter" | "failed" | "due" | "mail" | "ask" | "start" | "asked" | "missing" | "sheet";

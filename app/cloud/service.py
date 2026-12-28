@@ -277,6 +277,8 @@ class Cloud:
                 return {}
             if (method, path) == ("POST", "/api/voice/lend"):  # your Mac makes the voice for this small server
                 return self.voice.lend(list(body.get("done") or [])[:4])
+            if (method, path) == ("GET", "/api/mail/work"):
+                return self.room.at_work()
             if (method, path) == ("GET", "/api/mail"):
                 return self.room.state()
             if (method, path) == ("POST", "/api/mail"):
@@ -288,7 +290,7 @@ class Cloud:
                     self.watch.add_reminder(str(body.get("text") or ""), str(body.get("when") or ""))
                 return self.state()
             if (method, path) == ("POST", "/api/evening"):  # when XENIO calls you about the day, or never
-                return self.evening.set(body.get("on"), body.get("at"), body.get("plan"), body.get("week"), body.get("nudge"))
+                return self.evening.set(body.get("on"), body.get("at"), body.get("plan"), body.get("week"), body.get("nudge"), body.get("ticks"))
             if path == "/api/plan":  # your day (app/cloud/dayplan.py)
                 if body.get("op") in ("goal", "goal_done"):
                     self.talk.week.tick(body.get("yes") is True) if body["op"] == "goal_done" else self.talk.week.set_goal(str(body.get("text") or "").strip() or "Rest")

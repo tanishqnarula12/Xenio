@@ -5,6 +5,7 @@ import { agentLook, type RGB } from "../agent/look";
 import { useAgentPhase } from "../agent/phase";
 import { latestWords, plainWords, readingTime } from "../agent/subtitle";
 import { PendingApprovals } from "../components/Conversation";
+import { useEffort } from "../effort/useEffort";
 import { GrantChip, PlansToStart } from "../components/Decisions";
 import { Glass } from "../components/Glass";
 import { PhantomBanner } from "../components/Phantom";
@@ -352,6 +353,7 @@ export function HomePage() {
   const root = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [taps, setTaps] = useState(0);
+  const effort = useEffort();
   const { tool, hands, writing, agents, music } = orb;
   const look = useMemo(() => agentLook(orb.state, { tool, hands, writing, near, agents, music }), [orb.state, tool, hands, writing, near, agents, music]);
   const subtitle = useSubtitle();
@@ -366,7 +368,7 @@ export function HomePage() {
       <div className="home-main">
         <section className="home-hero" aria-labelledby="home-state">
           <Agent state={orb.state} label={orb.label} look={look} reducedMotion={reduced} detail={detail} level={orb.level}
-            size={ORB_STEPS[layout.orbStep] ?? 1} tap={taps} music={Boolean(assistant?.playing)} />
+            size={ORB_STEPS[layout.orbStep] ?? 1} tap={taps} music={Boolean(assistant?.playing)} ultra={effort === "ultra"} />
           <h1 className="home-state" id="home-state" aria-live="polite">{orb.label}</h1>
           <div className="home-said">
             {subtitle ? (

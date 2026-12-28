@@ -175,8 +175,9 @@ def test_what_stayed_open_comes_along(planned):
     planned.watch.hello({"tz": "Asia/Kolkata", "brief_at": "", "dsa": DSA | {"day": "2026-12-24"}, "finished_day": "2026-12-24", "todo": []})
     planned.at.at += 200
     text = planned.talk.preview([{"n": 999, "tag": "evening", "title": "", "body": "", "at": planned.at.at}])
-    assert "You did 1 of the 3 things that you planned. Still open: call the bank and gym." in text
-    assert "I take along what is open: call the bank and gym. What do you want to get done tomorrow, sir?" in text
+    assert "You did 1 of the 3 things that you planned. " in text and "Still open in your plan: call the bank and gym. Did you do both, or only one?" in text
+    pick_up(planned, evenings(planned)[0])
+    assert "I take along what is open: call the bank and gym. What do you want to get done tomorrow, sir?" in says(planned, "neither of them")[0]  # tests/test_ticked.py
     planned.say("tomorrow is a chill day")
     go_to(planned, 21.6, 2)
     assert [x["title"] for x in planned.talk.plan.carried(planned.talk.plan.next_day())] == ["Call the bank", "Gym"]  # a chill day forgets nothing
