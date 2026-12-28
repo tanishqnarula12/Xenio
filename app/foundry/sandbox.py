@@ -131,7 +131,7 @@ def run(argv: list[str], cwd: Path, writable: list[Path], *, readable: list[Path
         if on_start is not None:
             on_start(proc)
         try:
-            output, _ = proc.communicate(stdin, timeout=timeout)
+            output = _until_it_ends(proc, watch, stdin, timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
             try:
@@ -144,6 +144,22 @@ def run(argv: list[str], cwd: Path, writable: list[Path], *, readable: list[Path
     if watch.stopped:
         return SandboxResult(proc.returncode, _said(output, limits.words(watch.stopped)), seconds, stopped=watch.stopped)
     return SandboxResult(None if timed_out else proc.returncode, output, seconds, timed_out)
+
+
+def _until_it_ends(proc: subprocess.Popen, watch: bounds.Watch, stdin: str | None, timeout: float) -> str:
+    """Its output, once it has ended. When somebody stops it, a part that has left the group already may still hold the output open (seen on Linux when Stop came
+    right after the start): that part is ended too, instead of waited for."""
+    until, ended = time.monotonic() + timeout, False
+    while True:
+        try:
+            return proc.communicate(stdin, timeout=max(0.0, min(1.0, until - time.monotonic())))[0]
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= until:
+                raise
+            stdin = None  # handed over already
+            if not ended and proc.poll() == -signal.SIGKILL:
+                ended = True
+                watch.end()
 
 
 def _said(output: str, words: str) -> str:

@@ -1,7 +1,9 @@
 """Memory and processes of a sandboxed run, tested for real: a run that wants too much is stopped, all of it, and one that cannot be limited does not start."""
 
 import os
+import signal
 import sys
+import threading
 import time
 
 import pytest
@@ -115,6 +117,22 @@ def test_something_that_keeps_running_is_watched_too(work, tmp_path):
     while "memory" not in log.read_text() and time.monotonic() < until:
         time.sleep(0.05)
     assert "more than 300 MB of memory" in log.read_text()
+
+
+@needs_sandbox
+def test_what_broke_loose_does_not_keep_a_stopped_command_waiting(work):
+    """Killed right after its start: a part of it that has left the group already still holds the output open."""
+    (work / "loose.py").write_text("import os, sys, time\nif os.fork() == 0:\n    os.setsid()\n    print('loose', flush=True)\n    time.sleep(40)\ntime.sleep(40)\n")
+    begun = time.monotonic()
+
+    def stop_it(proc):
+        def later():
+            time.sleep(1.0)
+            os.killpg(proc.pid, signal.SIGKILL)
+        threading.Thread(target=later, daemon=True).start()
+
+    out = sandbox.run([PYTHON, "loose.py"], work, [work], on_start=stop_it, timeout=25)
+    assert time.monotonic() - begun < 8 and not out.timed_out and not out.ok
 
 
 class TestTheOtherRunners:

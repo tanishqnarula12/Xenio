@@ -5,6 +5,7 @@ import json
 import time
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -406,6 +407,35 @@ class TestWhenThingsGoWrong:
             return await asyncio.wait_for(job, 10)
 
         assert asyncio.run(main()).cancelled
+
+    def test_cancel_in_the_moment_before_a_command_has_started_ends_it_too(self, tmp_path, root):
+        """2026-12-28, once on a busy machine: there was nothing to stop yet, and the command went on for its whole time."""
+        ended = []
+
+        class Proc:
+            pid = 4242
+
+        def slow_to_start(*_a, on_start=None, **_k):
+            asking.set()
+            assert stopped.wait(5)
+            on_start(Proc())
+            return sandbox.SandboxResult(-9 if ended else 0, "", 0.0)
+
+        async def main():
+            client = Scripted([call("terminal", command="sleep 60")], "after")
+            native, _ = session(tmp_path, root, client)
+            native.runner = slow_to_start
+            native._end_command = lambda turn: turn.get("proc") and ended.append(turn["proc"].pid)
+            sid = await native.open(root)
+            native.registry.add(sid, {"run": "r", "task": "t", "role": "backend", "tools": sorted(RoleRegistry().get("backend").tools), "terminal": "write", "root": str(root), "allowed_paths": ["src"]})
+            job = asyncio.ensure_future(native.prompt(sid, "go"))
+            assert await asyncio.to_thread(asking.wait, 10)
+            assert await native.cancel(sid) and not ended
+            stopped.set()
+            return await asyncio.wait_for(job, 10)
+
+        asking, stopped = threading.Event(), threading.Event()
+        assert asyncio.run(main()).cancelled and ended == [4242]
 
     def test_old_output_is_dropped_before_the_conversation_gets_too_long(self):
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}, *[{"role": "tool", "tool_call_id": str(i), "content": "x" * 40000} for i in range(30)]]
