@@ -1,8 +1,10 @@
 import { ModelPicker } from "./ModelPicker";
-import { ArrowUp, Check, ChevronDown, Copy, FileText, GitBranch, Globe, ListChecks, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowUp, AudioLines, Check, ChevronDown, Copy, FileText, GitBranch, Globe, ListChecks, Mic, MicOff, Paperclip, Pencil, RefreshCw, Square, Volume2, VolumeX, X } from "lucide-react";
 import { PhantomBanner } from "./Phantom";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { Effort, Message, ToolActivity, UploadedFile } from "../api/types";
+import { Dictating } from "../dictate/Dictating";
+import { useDictation } from "../dictate/useDictation";
 import { ImageCard } from "../images/ImageCard";
 import { DsaCard } from "../teach/Dsa";
 import { DsaReportCard } from "../teach/DsaReports";
@@ -420,8 +422,23 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
 
+  const words = useRef(text); // also what was put there a moment ago, before the page shows it
+  words.current = text;
+  const put = (next: string) => { words.current = next; setText(next); };
+  const dictation = useDictation(text, put);
+  const [settling, setSettling] = useState(false); // the last words are still coming to rest
+  useEffect(() => {
+    if (dictation.on) { setSettling(true); return; }
+    const id = window.setTimeout(() => setSettling(false), 1100);
+    return () => window.clearTimeout(id);
+  }, [dictation.on]);
+  const spoken = dictation.on || settling;
+
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
+    if (dictation.on) { await dictation.finish(); if (!words.current.trim()) return; } // "send" while you speak: the last words first
+    const text = words.current;
+    const tooLong = text.length > MAX_MESSAGE;
     if (!text.trim() && !files.length && !sending && !uploading.length) { setNudge(true); window.clearTimeout(nudgeTimer.current); nudgeTimer.current = window.setTimeout(() => setNudge(false), 320); return; } // an empty send gets a small shake, not silence
     if ((!text.trim() && !files.length) || sending || uploading.length || tooLong) return;
     setSending(true);
@@ -455,6 +472,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   };
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape" && dictation.on) { e.preventDefault(); e.stopPropagation(); dictation.cancel(); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submit();
@@ -469,10 +487,11 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
   return (
     <>
     <PhantomBanner />
-    <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-effort={effort} data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined}
+    <form className={`composer ${dropping ? "composer--drop" : ""}`} onSubmit={submit} aria-label="Talk to XENIO" data-effort={effort} data-typing={typing ? "" : undefined} data-busy={busy ? "" : undefined} data-dictating={dictation.on ? dictation.phase : undefined} data-spoken={spoken ? "" : undefined}
       onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDropping(true); } }} onDragLeave={() => setDropping(false)} onDrop={onDrop}>
       {voiceError && <p className="voice-error" role="alert">{voiceError}</p>}
       {fileError && <p className="voice-error" role="alert">{fileError}</p>}
+      {dictation.problem && <p className="voice-error" role="alert">{dictation.problem}</p>}
       {(files.length > 0 || uploading.length > 0) && (
         <ul className="composer__files" aria-label="Files to send">
           {files.map((f) => <li key={f.id} className="file-chip"><FileText size={13} aria-hidden="true" /><span>{f.name}</span><button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((all) => all.filter((x) => x.id !== f.id))}><X size={13} aria-hidden="true" /></button></li>)}
@@ -482,15 +501,29 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
       {hint && <p className="meta composer__hint" id="composer-hint">{hint}</p>}
       <div className="composer__row" data-nudge={nudge ? "" : undefined}>
         <span className="composer__light" aria-hidden="true"><i /></span><span className="composer__ultra" aria-hidden="true" />
+        {spoken && <Dictating phase={dictation.phase} said={dictation.said} level={dictation.level} input={input} />}
         <label htmlFor="composer-input" className="sr-only">Message XENIO</label>
-        <textarea id="composer-input" ref={input} rows={1} value={text} placeholder={busy ? "Add something while XENIO works…" : "Ask or tell XENIO…"}
+        <textarea id="composer-input" ref={input} rows={1} value={text} placeholder={dictation.on ? (dictation.phase === "writing" ? "Writing it down…" : "Listening…") : busy ? "Add something while XENIO works…" : "Ask or tell XENIO…"}
           onChange={(e) => { setText(e.target.value); setTyping(true); window.clearTimeout(typingTimer.current); typingTimer.current = window.setTimeout(() => setTyping(false), 320); }} onKeyDown={onKey} onPaste={onPaste}
           aria-describedby={hint ? "composer-hint" : undefined} />
-        <div className="composer__tools">
+        <div className="composer__pit" aria-hidden="true" />
+        {dictation.on ? (
+          <div className="composer__tools">
+            <button type="button" className="icon-btn composer__tool" onClick={() => { dictation.cancel(); input.current?.focus(); }} aria-label="Cancel dictation" title="Cancel, and leave the message as it was (Esc)"><X size={17} aria-hidden="true" /></button>
+            <span className="composer__grow" />
+            <span className="dictate__time" role="status">{dictation.phase === "writing" ? "Writing" : dictation.phase === "starting" ? "" : <><i aria-hidden="true" />{Math.floor(dictation.seconds / 60)}:{String(dictation.seconds % 60).padStart(2, "0")}</>}</span>
+            <button type="button" className="dictate__done" disabled={dictation.phase !== "open"} onClick={() => { void dictation.finish(); input.current?.focus(); }} aria-label="Stop dictation" title="Done: read it over, then send">
+              <Check size={17} strokeWidth={2.4} aria-hidden="true" />
+            </button>
+            <button type="submit" className="send-btn" data-ready="" disabled={dictation.phase === "starting" || sending || !connected || paused || busy || uploading.length > 0} aria-label="Send" title="Send it now"><ArrowUp size={17} aria-hidden="true" /></button>
+          </div>
+        ) : <div className="composer__tools">
           <input ref={picker} type="file" multiple hidden aria-label="Add files" onChange={onPick} />
           <button type="button" className="icon-btn composer__tool" onClick={() => picker.current?.click()} aria-label="Add files" title="Add files: PDFs, documents, photos, code"><Paperclip size={17} aria-hidden="true" /></button>
           <ModelPicker onEffort={setEffort} />
           <span className="composer__grow" />
+          <button type="button" className="icon-btn composer__tool" onClick={() => { input.current?.focus(); void dictation.start(); }} disabled={!sttReady || listening || transcribing || hands || !connected}
+            aria-label="Dictate" title="Dictate: speak, and it is written here for you to read and send"><Mic size={17} aria-hidden="true" /></button>
           {speaking ? (
             <button type="button" className="icon-btn composer__tool" onClick={() => app.stopSpeaking()} aria-label="Stop speaking" title="Stop speaking">
               <VolumeX size={17} aria-hidden="true" />
@@ -500,8 +533,8 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
               onClick={() => void app.toggleListening()} aria-pressed={listening}
               disabled={!sttReady || transcribing || (!connected && !listening)}
               aria-label={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO" : "Voice input is not set up"}
-              title={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO" : "Voice input is not set up in XENIO"}>
-              {listening ? <MicOff size={17} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+              title={listening ? "Stop listening and send" : sttReady ? "Speak to XENIO: it is sent when you stop talking" : "Voice input is not set up in XENIO"}>
+              {listening ? <MicOff size={17} aria-hidden="true" /> : <AudioLines size={17} aria-hidden="true" />}
             </button>
           )}
           {busy ? (
@@ -513,7 +546,7 @@ export function Composer({ autoFocus = false, quiet = false, idleHint, disclaime
               <ArrowUp size={17} aria-hidden="true" />
             </button>
           )}
-        </div>
+        </div>}
       </div>
       <p className="meta composer__foot">
         {hands ? <>Reflex is on: just say it and XENIO does it on your Mac. Esc or moving your mouse pauses it.</>

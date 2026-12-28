@@ -178,7 +178,7 @@ describe("your chats", () => {
                                           chat("chat_b", "Paneer Fried Rice Recipe")], current: null });
     await renderApp(api, "chat");
     expect(await list().findByText("Pinned")).toBeInTheDocument();
-    expect(list().getByLabelText("Phantom Mode")).toBeInTheDocument();
+    expect(list().queryByText("Reply to Riya on WhatsApp")).toBeNull(); // it stands in its own part
     await userEvent.click(list().getByRole("button", { name: "More for Weekly DSA Progress Report" }));
     await userEvent.click(list().getByRole("menuitem", { name: "Unpin" }));
     expect(api.changeChat).toHaveBeenCalledWith("chat_a", "unpin");
@@ -192,9 +192,28 @@ describe("your chats", () => {
     await userEvent.type(box, "Dinner ideas{Enter}");
     expect(api.renameChat).toHaveBeenCalledWith("chat_b", "Dinner ideas");
     expect(api.renameChat).toHaveBeenCalledTimes(1);
-    await userEvent.click(list().getByRole("tab", { name: "Phantom" }));
+    await userEvent.click(list().getByRole("tab", { name: "Reflex" }));
+    expect(list().getByLabelText("Phantom Mode")).toBeInTheDocument();
     expect(list().getByText("Reply to Riya on WhatsApp")).toBeInTheDocument();
     expect(list().queryByText("Paneer Fried Rice Recipe")).toBeNull();
+  });
+
+  // 2026-12-27: "divide these into 3": normal chats, Reflex and Phantom Mode, and the evening calls
+  it("has three parts, opens the one you are in, and searches in all of them", async () => {
+    const api = new FakeApi();
+    const all = [chat("chat_b", "Paneer Fried Rice Recipe"), { ...chat("chat_r", "Open the second reel"), kind: "reflex" as const }, { ...chat("chat_e", "Evening call, Sun 27 Dec"), kind: "evening" as const }];
+    api.chats.mockResolvedValue({ chats: all, current: "chat_e" });
+    await renderApp(api, "chat");
+    expect(await list().findByText("Evening call, Sun 27 Dec")).toBeInTheDocument();
+    expect(list().getAllByRole("tab").map((t) => [t.textContent, t.getAttribute("aria-selected")])).toEqual([["Chats", "false"], ["Reflex", "false"], ["Evening", "true"]]);
+    expect(list().queryByText("Open the second reel")).toBeNull();
+    await userEvent.click(list().getByRole("tab", { name: "Chats" }));
+    expect(list().getByText("Paneer Fried Rice Recipe")).toBeInTheDocument();
+    expect(list().queryByText("Evening call, Sun 27 Dec")).toBeNull();
+    await userEvent.type(list().getByRole("searchbox"), "e");
+    expect(await list().findByLabelText("Evening call")).toBeInTheDocument();
+    expect(list().getByLabelText("Reflex")).toBeInTheDocument();
+    expect(list().queryByRole("tab")).toBeNull();
   });
 
   it("deletes them all only after asking", async () => {

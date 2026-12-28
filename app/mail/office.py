@@ -447,6 +447,17 @@ class Office:
         return {**seen, "can_sheets": link_to_sheet.allowed(getattr(self.room.gmail, "client", None)), "me": {**(seen.get("me") or self.room.outreach.me()), "reads_pdf": True}, "where": "cloud", "problem": self.cloud_problem or seen.get("problem") or "",
                 "cloud": {"address": f"https://{link['host']}/", "heard": self.heard or None, "since": link.get("since")}}
 
+    def at_work(self) -> dict:
+        """What the mailroom does now. Asked every few seconds while somebody looks at the map, so with the server it is a small question of its own."""
+        if self.link is None:
+            return self.room.at_work()
+        if self._seen is not None and "work" not in self._seen:
+            return {"work": None}  # a server from before
+        out = self._ask("GET", "/api/mail/work", None, 8.0)
+        if self._seen is not None and out.get("version") != self._seen.get("version"):
+            self._asked = min(self._asked, self.clock() - HELLO_EVERY + 1)  # something has changed: the whole of it comes in a moment
+        return out
+
     def act(self, op: str, p: dict) -> dict:
         if self.moving:
             raise MailError("the post is moving house: try again in a moment")

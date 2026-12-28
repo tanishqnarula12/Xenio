@@ -6,8 +6,8 @@ import { app, useAppInfo, type AppInfo, type Every, type Mouth } from "./app";
 import { ask } from "./link";
 import { OtherApps } from "./Messages";
 
-interface Evening { on: boolean; at: string; plan?: boolean; week?: boolean; nudge?: boolean }
-const EVENING: ["plan" | "week" | "nudge", string, string][] = [["plan", "Plan tomorrow with me", "In that call. Three evenings without an answer, and I stop asking"], ["week", "Your week on Sundays", "Two minutes about the week, instead of the day"], ["nudge", "A silent note when it is time", "Only for what you gave a time, a few a day"]];
+interface Evening { on: boolean; at: string; plan?: boolean; week?: boolean; nudge?: boolean; ticks?: boolean }
+const EVENING: ["ticks" | "plan" | "week" | "nudge", string, string][] = [["ticks", "Ask what I got done", "In that call, for what is still open in your plan. You say it, and I tick it off"], ["plan", "Plan tomorrow with me", "In that call. Three evenings without an answer, and I stop asking"], ["week", "Your week on Sundays", "Two minutes about the week, instead of the day"], ["nudge", "A silent note when it is time", "Only for what you gave a time, a few a day"]];
 
 function Switch({ name, icon: Icon, label, what, info, off = false }: { name: "loud" | "earphones" | "night" | "calls" | "louder" | "wake" | "unlocked"; icon: LucideIcon; label: string; what: string; info: AppInfo; off?: boolean }) {
   return (

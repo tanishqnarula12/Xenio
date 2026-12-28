@@ -19,13 +19,14 @@ export function MailPage({ param = null }: { param?: string | null }) {
   const open = useMemo(() => (param ? { id: param } : null), [param]);
   useEffect(() => { if (app.phone && mail) rememberCloud(mail.cloud?.address ?? ""); }, [app, mail]);
   const act = useCallback<MailAct>(async (op, extra) => { const next = await app.api.mailOp(op, extra); setLatest(next); return next; }, [app]);
+  const watch = useCallback(async () => (await app.api.mailWork()).work, [app]);
   return (
     <>
       <PageHeader title="Mail" intro="XENIO reads what comes in and writes the answers. Nothing that needs you goes out without your yes." />
       {error && <ErrorNote message={error} />}
       <Loaded resource={{ ...live, data: mail }} what="your mail">
         {(m) => (
-          <MailDesk mail={m} act={act} open={open} extra={
+          <MailDesk mail={m} act={act} open={open} first={app.phone ? "inbox" : "flow"} watch={watch} extra={
             <>
               {m.on && !m.can_send && (
                 <div className="ml-ask">

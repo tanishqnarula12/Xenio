@@ -1,7 +1,7 @@
 // The typed client for XENIO's local API (/api/v1). The page holds no secrets: only the per-start session token XENIO
 // printed (it arrives in the URL fragment, which browsers never send to a server, and lives in this tab only).
 
-import type { MailOp, MailState } from "../mail/types";
+import type { MailOp, MailState, Work } from "../mail/types";
 import type { CodeRun, ImageJob, Message, WebImage } from "./types";
 import type {
   Agent, Approval, ContextBrief, DesktopStats, DsaListItem, DsaProblem, DsaProfile, DsaDay, DsaPace, DsaReport, DsaStatus, HealthCheck, LearningOverview, LearningTopic, Lesson, MemoryChange, MemoryChanged, MemoryList, PersonalTask, UploadedFile, ProfileChange, ProfileData, Project, Reminder, RunDetail, RunDiff,
@@ -158,11 +158,15 @@ export interface XenioApi {
   voiceListen(): Promise<{ listening: boolean }>;
   voiceFinish(): Promise<{ finished: boolean }>;
   voiceHands(on: boolean): Promise<{ hands: boolean }>;
+  /** a message is being spoken into the box: "Xenio" in it does not wake XENIO */
+  voiceDictating(on: boolean): Promise<{ dictating: boolean }>;
   voiceLevel(signal?: AbortSignal): Promise<{ level: number; phase: string | null }>;
   backup(op: BackupOp, extra?: { passphrase?: string; on?: boolean }): Promise<BackupStatus>;
   remote(op: import("./types").RemoteOp, extra?: { id?: string; on?: boolean }): Promise<import("./types").RemoteStatus>;
   mail(signal?: AbortSignal): Promise<MailState>;
   mailOp(op: MailOp, extra?: Record<string, unknown>): Promise<MailState>;
+  /** what the mailroom does at this moment, a few words long */
+  mailWork(): Promise<{ work: Work | null }>;
   cloud(op: "begin" | "update" | "leave", extra?: { line?: string; anyway?: boolean }): Promise<MailState>;
   cloudScript(): Promise<{ script: string }>;
   brief(fresh?: boolean, signal?: AbortSignal): Promise<import("./types").DailyBriefData>;
@@ -466,6 +470,7 @@ export class HttpApi implements XenioApi {
   }
   voiceListen() { return this.request<{ listening: boolean }>("POST", "/voice/listen", { body: {} }); }
   voiceFinish() { return this.request<{ finished: boolean }>("POST", "/voice/finish", { body: {} }); }
+  voiceDictating(on: boolean) { return this.request<{ dictating: boolean }>("POST", "/voice/dictating", { body: { on } }); }
   voiceHands(on: boolean) { return this.request<{ hands: boolean }>("POST", "/voice/hands", { body: { on } }); }
   voiceLevel(signal?: AbortSignal) { return this.request<{ level: number; phase: string | null }>("GET", "/voice/level", { signal }); }
   brief(fresh = false, signal?: AbortSignal) {
@@ -484,6 +489,7 @@ export class HttpApi implements XenioApi {
     return this.request<import("./types").DailyBriefData | { ok: boolean }>("POST", "/brief", { body: { op, ...extra }, timeout: 30_000 });
   }
   mail(signal?: AbortSignal) { return this.request<MailState>("GET", "/mail", { signal, timeout: 30_000 }); }
+  mailWork() { return this.request<{ work: Work | null }>("GET", "/mail/work", { timeout: 9_000 }); }
   mailOp(op: MailOp, extra: Record<string, unknown> = {}) { return this.request<MailState>("POST", "/mail", { body: { ...extra, op }, timeout: 100_000 }); }
   cloud(op: "begin" | "update" | "leave", extra: { line?: string; anyway?: boolean } = {}) { return this.request<MailState>("POST", "/cloud", { body: { ...extra, op }, timeout: 60_000 }); }
   cloudScript() { return this.request<{ script: string }>("POST", "/cloud", { body: { op: "script" } }); }

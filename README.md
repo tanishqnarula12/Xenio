@@ -123,15 +123,20 @@ Talk naturally. XENIO handles the voice, your desktop, approvals and the interfa
 - **Anything you can do with a mouse:** clicks, typing, dragging, any app's menus ("View > Enter Full Screen"), arranging windows, drawing and editing. Long jobs are split into parts and checked off one by one.
 - **Asks only when it matters:** deleting and paying wait for your "yes". Everything else just happens. Press Esc or move your mouse to pause it.
 - **One model, chosen for this job:** Reflex runs on the model that did best in our tests (DeepSeek V4.1 Flash), set apart from the chat's model picker. You can change it in Settings.
-- **Only your requests:** sound from your Mac (a video, a reel) is never taken as a command.
+- **Only your requests:** while your Mac plays something out loud (a video, a reel), only XENIO's name or a short plain command counts.
 
 <sub>Measured on XENIO's own test app: 10/10 short tasks and 6/6 long multi-step tasks, the long ones in 12–31 s. Everyday use in Safari and other apps is newer and still being tuned.</sub>
 
 ## Chat, with effort
 
-Not in the mood to talk? The chat is the same XENIO, typed. Pick the model beside your message and slide how hard it thinks, from quick answers to **Ultra**.
+Not in the mood to talk? The chat is the same XENIO, typed. Pick the model beside your message and slide how hard it thinks, from quick answers to **Ultra**. At Ultra, the thousands of particles that XENIO is made of on Home fall into line.
 
 <p align="center"><img src="docs/media/chat-effort.webp" alt="The chat with the Effort slider at Ultra: its colour flows from blue to violet and a light runs round the edge, above the list of models with their measured times" width="80%"></p>
+<p align="center"><img src="docs/media/home-ultra.webp" alt="XENIO on Home at Ultra: its particles stand in fine lines round the head and shoulders, at rest on the left and thinking on the right" width="80%"></p>
+
+**Or dictate it:** press the microphone and speak. Each time you pause, what you said is written into the box, for you to read over and send. Nothing is sent by itself; for a real conversation, press the voice button beside it.
+
+<p align="center"><img src="docs/media/chat-dictate.webp" alt="Dictating a message: a heap of letters and signs as high as the voice is loud, and the words flying from it into the message box" width="80%"></p>
 
 Each model keeps its own effort. GPT-OSS, for one, thought about eight times as long on High as on Low in our test. Some models decide that themselves; then effort changes how carefully XENIO works, and the panel says so.
 
@@ -262,7 +267,7 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 - **Missed it? Call back.** All missed calls stand in one notification with a *Call back* button: XENIO tells you what you missed and what needs you. Busy? *Later*, or "call me back in half an hour".
 - **"Hey XENIO" works there too.** Say it while the app is open and go straight on: "Hey XENIO, call me in ten minutes". The phone recognises the name by itself; nothing leaves it before you said it. If you switch it on, it works everywhere: in other apps, with the screen off and on the locked phone.
 - **It speaks.** XENIO's notifications are read to you in the same voice as on your Mac, also while the phone is locked. If you want, that voice is kept on the phone itself (132 MB, once), for when your server cannot be reached. Your briefing comes by itself every morning at nine.
-- **The evening call.** At half past nine XENIO calls once more: what got done, what is first tomorrow, what still needs you, and [what you want to do tomorrow](#my-day). If tomorrow begins early, it offers to wake you.
+- **The evening call.** At half past nine XENIO calls once more: what got done, what is first tomorrow, what still needs you, and [what you want to do tomorrow](#my-day). Something in your plan is not ticked yet? It asks: "Did you do them all, or only some?" You say "the gym and the bank, not the assignment", and your day is marked. If tomorrow begins early, it offers to wake you.
 - **Your other notifications, sorted.** If you allow it, XENIO goes through WhatsApp, your bank and your college for you, tells you only what matters, and has the answer ready for your yes. Codes for signing in never leave the phone.
 - **Answer from the notification.** A reply that XENIO wrote shows up with *Send it* and *Change it*.
 - **One XENIO on both.** Chats, reminders and tasks stay in sync between the phone and the Mac.
@@ -292,6 +297,10 @@ Interview prep that teaches first and only counts your own work. Pick a pattern,
 ## The Mailroom
 
 Your inbox, with somebody in it who reads everything and only comes to you with what matters.
+
+The Mail page opens with a live map of the whole thing: which steps XENIO does, where it waits for you, today's numbers, and what it is doing this moment.
+
+<img src="docs/media/mail-map.webp" alt="The map of the mailroom: Gmail and a Google Sheet on the left, XENIO reading, telling, keeping dates and writing in the middle, your yes, and Sent; the card that is working is lit" width="100%">
 
 <img src="docs/media/mailroom.png" alt="The Mail page: 'Needs you' with a transcript to send, a call tomorrow, a campaign that is ready and a company without an address; below it a reply that waits for a yes" width="100%">
 <sub>The real Mail page, with an invented mailbox.</sub>
@@ -325,7 +334,7 @@ Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Googl
 
 |  |  |
 |---|---|
-| **Talk, then keep talking**<br>Wake word, interruption, follow-up listening, and replies spoken as they arrive. | **A real desktop companion**<br>Open and control apps, work with files and windows, play music, and see what XENIO is doing. |
+| **Talk, then keep talking**<br>Wake word, interruption, follow-up listening, and replies spoken as they arrive. On a Mac, a video on the speakers is not taken for you: its sound goes down while XENIO listens, and after an answer it waits for its name. | **A real desktop companion**<br>Open and control apps, work with files and windows, play music, and see what XENIO is doing. |
 | **Approvals where they matter**<br>Permission checks sit in front of every tool action; risky actions need a clear yes, and some are blocked. | **Mission Control**<br>Conversation, voice orb, tasks, projects, schedules, memory, activity and pending approvals in one place. |
 | **Fast without a model round-trip**<br>Common commands like opening apps, volume, music and time use a fast path. | **Learn anything**<br>The Teacher explains in the chat, step by step, with diagrams and follow-ups. |
 | **A voice that runs on your computer**<br>English replies are spoken by an on-device Kokoro model: no network round-trip for each sentence. Choose from 28 voices in Settings and hear each one first; your phone speaks with the same one. Other languages use a remote voice.<br><img src="docs/media/voice-picker.webp" alt="Settings, Voice: 28 voices in four groups, American and British, each with a button to hear it" width="360"> | **Today**<br>A morning brief from your calendar, important mail, tasks, reminders and your DSA streak. It names the one thing to do first and can read it aloud. No model is involved. |
@@ -335,7 +344,7 @@ Give XENIO a list of companies: a spreadsheet, typed names, or a link to a Googl
 | **Ask about your screen**<br>"What does this error mean?" XENIO looks at what is on your screen when you ask, and only then. | **Forms, filled for you**<br>"Fill this form" uses your saved details, checks every field and leaves the submit to you. The details are encrypted on your Mac. |
 | **Pictures**<br>Say "generate an image of a harbour at dawn" and it appears in the chat while you go on talking. Then vary, refine or crop it. | **Checks on a schedule**<br>"Tell me if an important email arrives", "check my GitHub issues every morning". XENIO looks by itself and speaks up only when something matters. |
 | **It gets to know you**<br>XENIO learns your habits and what you correct, and uses it next time. You see all of it on the Memory page and can change or delete it. | **Your languages**<br>Talk in English, Hindi, a mix of both, or German, and it answers in the same one. |
-| **Chats like the apps you know**<br>Chats get short titles written by a model. You can pin, rename and search them, and Phantom chats are kept apart from normal ones. | **Your data stays yours**<br>Memory you can read and edit, and backups encrypted with AES-256-GCM before they leave the Mac. |
+| **Chats like the apps you know**<br>Chats get short titles written by a model. You can pin, rename and search them. The list has three parts: your chats, what Reflex and Phantom Mode did on your screen, and your evening calls. | **Your data stays yours**<br>Memory you can read and edit, and backups encrypted with AES-256-GCM before they leave the Mac. |
 
 ## How it works
 

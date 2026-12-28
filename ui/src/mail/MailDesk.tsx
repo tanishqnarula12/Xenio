@@ -5,11 +5,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Button, Empty, Section, Status, Time } from "../components/ui";
 import { inGmail, iso, rupees } from "./bits";
 import { Compose, empty, type Draft } from "./Compose";
+import { Flow, type Place } from "./Flow";
 import { LetterCard } from "./LetterCard";
 import { Day, Needs } from "./Needs";
 import { Outreach } from "./Outreach";
 import { Interviews } from "./Prep";
-import type { InMail, Letter, MailAct, MailRule, MailState } from "./types";
+import type { InMail, Letter, MailAct, MailRule, MailState, Work } from "./types";
 
 const NOBODY = /(^|[._+-])(no|do[._-]?not)[._-]?reply|mailer[._-]?daemon/i; // nobody reads answers there
 
@@ -115,9 +116,9 @@ function Settings({ mail, act }: { mail: MailState; act: MailAct }) {
   );
 }
 
-/** ``open``: the letter or the campaign that a link asked for. ``listed``: the page shows what needs you already. */
-export function MailDesk({ mail, act, extra, open = null, listed = false }: { mail: MailState; act: MailAct; extra?: ReactNode; open?: { id: string } | null; listed?: boolean }) {
-  const [at, show] = useState<"inbox" | "outreach" | "interviews">("inbox"), outreach = at === "outreach", interviews = at === "interviews" && !listed;
+/** ``first``: what stands there when you come. ``watch``: asks what the mailroom does now, for the map. ``open``: the letter or the campaign that a link asked for. ``listed``: the page shows what needs you already. */
+export function MailDesk({ mail, act, extra, open = null, listed = false, first = "inbox", watch }: { mail: MailState; act: MailAct; first?: "inbox" | "flow"; watch?: () => Promise<Work | null>; extra?: ReactNode; open?: { id: string } | null; listed?: boolean }) {
+  const [at, show] = useState<"inbox" | "outreach" | "interviews" | "flow">(open ? "inbox" : first), outreach = at === "outreach", interviews = at === "interviews" && !listed, flow = at === "flow" && !listed;
   const [campaign, setCampaign] = useState<string | null>(null);
   const [wanted, setWanted] = useState<{ id: string } | null>(null);
   const desk = useRef<HTMLDivElement>(null);
@@ -165,11 +166,19 @@ export function MailDesk({ mail, act, extra, open = null, listed = false }: { ma
   const needs = (mail.campaigns ?? []).reduce((sum, c) => sum + (c.state === "done" ? 0 : c.numbers.needs), 0) + mine.filter((l) => l.prospect).length;
   const tabs = (
     <div className="segmented ml-tabs" role="tablist" aria-label="Mail">
-      <button type="button" role="tab" aria-selected={!outreach && !interviews} className={outreach || interviews ? "" : "is-on"} onClick={() => show("inbox")}>Inbox{(outreach || interviews) && mine.length ? <b>{mine.length}</b> : null}</button>
+      {!listed && <button type="button" role="tab" aria-selected={flow} className={flow ? "is-on" : ""} onClick={() => show("flow")}>Overview</button>}
+      <button type="button" role="tab" aria-selected={!outreach && !interviews && !flow} className={outreach || interviews || flow ? "" : "is-on"} onClick={() => show("inbox")}>Inbox{(outreach || interviews || flow) && mine.length ? <b>{mine.length}</b> : null}</button>
       <button type="button" role="tab" aria-selected={outreach} className={outreach ? "is-on" : ""} onClick={() => show("outreach")}>Outreach{needs ? <b>{needs}</b> : null}</button>
       {!listed && <button type="button" role="tab" aria-selected={interviews} className={interviews ? "is-on" : ""} onClick={() => show("interviews")}>Interviews</button>}
     </div>
   );
+  const go = (to: Place) => { // from the map to the thing itself
+    show(to === "outreach" ? "outreach" : "inbox");
+    if (to === "settings") setSettings(true);
+    const id = { inbox: "ml-in", waiting: "ml-waiting", settings: "ml-settings", coming: "ml-coming", sent: "ml-done", outreach: "" }[to];
+    if (id) window.setTimeout(() => (document.getElementById(id) ?? document.getElementById("ml-in"))?.scrollIntoView?.({ block: "start", behavior: "smooth" }));
+  };
+  if (flow) return <div className="ml">{tabs}{extra}<Flow mail={mail} go={go} watch={watch} /></div>;
   if (interviews) return <div className="ml">{tabs}<Interviews mail={mail} act={act} /></div>;
   if (outreach) return <div className="ml">{tabs}{extra}<Outreach mail={mail} act={act} open={campaign} onOpen={setCampaign} /></div>;
   const letters = (list: Letter[]) => <ul className="ml-letters">{list.map((l) => <LetterCard key={l.id} letter={l} mail={mail} act={act} lit={l.id === wanted?.id} />)}</ul>;

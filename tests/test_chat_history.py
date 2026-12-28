@@ -459,3 +459,68 @@ class TestProfessionalNamesPinsAndPhantomChats:
         stack.ctl.phantom_changed({"session": {"status": "running"}})  # Phantom Mode started from the open chat
         kinds = {c["id"]: c["kind"] for c in stack.ctl.chat_list()["chats"]}
         assert kinds == {second: "phantom", first: "chat"}
+
+
+# ---- 2026-12-27: the list has three parts: your chats, Reflex and Phantom Mode, and the evening calls ----
+
+
+def _say(h, chat, n, text, did=(), **more):
+    h.add(chat, {"id": f"{n}-u", "turn": str(n), "role": "user", "text": text, "via": "voice", **more})
+    h.add(chat, {"id": f"{n}-a", "turn": str(n), "role": "assistant", "text": "Done.", "actions": ["actions:", *did] if did else [], **({"via": "phone"} if more.get("via") == "phone" else {})})
+
+
+def _kind(h, chat):
+    return next(c["kind"] for c in h.list() if c["id"] == chat)
+
+
+def test_a_chat_stands_where_most_of_it_belongs(tmp_path):
+    from app.ui.history import ChatHistory
+
+    h = ChatHistory(tmp_path / "chats.db")
+    chat = h.start("open youtube")
+    _say(h, chat, 1, "open youtube", ["[done] fast: click Search -> ok"])
+    assert _kind(h, chat) == "reflex"
+    _say(h, chat, 2, "who made it?")
+    _say(h, chat, 3, "and when?")
+    assert _kind(h, chat) == "chat"  # one click in a talk
+    plain = h.start("play a song")
+    _say(h, plain, 1, "play a song", ["[done] fast: play lofi beats", "[done] xenio_look_at_screen"])
+    assert _kind(h, plain) == "chat"
+    asked = h.start("what is on this page")
+    _say(h, asked, 1, "what is on this page", hands=True)  # said with Reflex on, answered in words
+    assert _kind(h, asked) == "reflex"
+
+
+def test_phantom_and_the_evening_stay_where_they_are(tmp_path):
+    from app.ui.history import ChatHistory
+
+    h = ChatHistory(tmp_path / "chats.db")
+    ghost, call = h.start("a"), h.start("b")
+    h.mark(ghost, "phantom")
+    h.mark(call, "evening")
+    for n in range(4):
+        _say(h, ghost, n, "tell me more")
+        _say(h, call, n, "tell me more", via="phone")
+    assert (_kind(h, ghost), _kind(h, call)) == ("phantom", "evening")
+
+
+def test_chats_from_before_are_sorted_once(tmp_path):
+    from app.ui.history import ChatHistory
+
+    h = ChatHistory(tmp_path / "chats.db")
+    old = [h.start(x) for x in ("one", "two", "three", "four")]
+    _say(h, old[0], 1, "phantom mode, reply to Riya for me")
+    h.add(old[1], {"id": "x", "turn": "x", "role": "assistant", "via": "phone", "text": "Good evening sir, it's XENIO. You got two things done."})
+    _say(h, old[1], 2, "good", via="phone")
+    _say(h, old[2], 1, "good evening, it's me, not XENIO")
+    _say(h, old[3], 1, "scroll", ["[done] fast: scroll 5"])
+    with h._connect() as conn:
+        conn.execute("UPDATE chats SET kind = 'chat'")
+        conn.execute("DELETE FROM meta WHERE key = 'sorted'")
+    before = {k: v["sig"] for k, v in h.marks().items()}
+    h = ChatHistory(tmp_path / "chats.db")
+    assert [_kind(h, c) for c in old] == ["phantom", "evening", "chat", "reflex"]
+    after = {k: v["sig"] for k, v in h.marks().items()}
+    assert [before[c] == after[c] for c in old] == [False, False, True, False]  # only what moved goes to the server again
+    h.mark(old[2], "phantom")
+    assert _kind(ChatHistory(tmp_path / "chats.db"), old[2]) == "phantom"

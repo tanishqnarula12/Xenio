@@ -217,27 +217,32 @@ class Outreach:
         for c in self._campaigns("running", "draft"):
             unsure = next((p for p in self._prospects(c["id"], "ready", "found") if not p["proof"]), None)
             if unsure:
-                self._prove(c, unsure)
+                with self.room.work.on("find", unsure["company"]):
+                    self._prove(c, unsure)
                 return True
             if c["state"] == "running" and (back := self._came_back(c)):
-                self._second_try(c, back[0])
+                with self.room.work.on("find", back[0]["company"]):
+                    self._second_try(c, back[0])
                 return True
         for c in reversed(self._campaigns("running", "draft")):
             running = c["state"] == "running"
             if can_write:
                 due = self.store._all(f"SELECT * FROM prospects WHERE campaign=? AND {_DUE} AND body='' AND next_at<? AND tries<? ORDER BY next_at LIMIT 1", c["id"], c["follow"], now + BEFORE, TRIES)
                 if due:
-                    self._write_next(c, due[0])
+                    with self.room.work.on("find", due[0]["company"]):
+                        self._write_next(c, due[0])
                     return True
             ahead, waits = max(SAMPLES, self._allowed(c)) if running else SAMPLES, self._in_line(c["id"])
             written = sum(p["id"] not in waits for p in self._prospects(c["id"], "ready", "asked"))
             found = min((p for p in self._prospects(c["id"], "found") if p["id"] not in waits), key=self._rank(), default=None)
             if can_write and written < ahead and found:
-                self._write_first(c, found)
+                with self.room.work.on("find", found["company"]):
+                    self._write_first(c, found)
                 return True
             new = [p for p in self._prospects(c["id"], "new") if (p["next_at"] or 0) <= now]
             if new:
-                self._look_up(c, new)
+                with self.room.work.on("find", new[0]["company"]):
+                    self._look_up(c, new)
                 return True
         return False
 
@@ -262,7 +267,10 @@ class Outreach:
         """Takes the companies that are new in the sheet. ``now``: you pressed the button, so they are not waited for and a problem is said to you."""
         with self._looking:
             follows = self._follows(c["id"])
-            return self._new_ones(c, follows, now) if follows else 0
+            if not follows:
+                return 0
+            with self.room.work.on("sheet"):
+                return self._new_ones(c, follows, now)
 
     def _new_ones(self, c: dict, follows: dict, now: bool) -> int:
         def keep(**change) -> None:

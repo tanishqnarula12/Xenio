@@ -97,6 +97,8 @@ export class AgentEngine {
   private readonly weights: Record<Weight, number> = Object.fromEntries(WEIGHTS.map((w) => [w, 0])) as Record<Weight, number>;
   private readonly pose: Pose = { ...REST };
   private aura = 0;
+  private order = 0; // Ultra: how far the grains have fallen into line, and where that is going
+  private orderTo = 0;
   private colors: { now: number[]; to: number[] } | null = null;
   private level: (() => number) | null = null;
   private readonly voice = new Voice();
@@ -185,7 +187,7 @@ export class AgentEngine {
     attribute("aSeed", seed, gl.STATIC_DRAW);
     attribute("aKind", kind, gl.STATIC_DRAW, 1);
     for (const name of ["uCenter", "uScale", "uSize", "uDensity", "uTime", "uBody", "uHead", "uPointer", "uRipple", "uKey", "uRim",
-      "uSpark", "uHistAt", "uAura", "uCrew", "uPump", "uKick", "uSince", "uSong", "uReach", "uLoud", "uBeat", ...WEIGHTS]) this.at[name] = gl.getUniformLocation(program, name);
+      "uSpark", "uHistAt", "uAura", "uCrew", "uPump", "uKick", "uSince", "uSong", "uReach", "uLoud", "uBeat", "uOrder", ...WEIGHTS]) this.at[name] = gl.getUniformLocation(program, name);
     this.at.uBands = gl.getUniformLocation(program, "uBands[0]") ?? gl.getUniformLocation(program, "uBands");
     this.at.uHist = gl.getUniformLocation(program, "uHist[0]") ?? gl.getUniformLocation(program, "uHist");
     gl.disable(gl.DEPTH_TEST);
@@ -218,6 +220,14 @@ export class AgentEngine {
   /** Real loudness, 0..1, read every frame; null is silence. */
   listen(level: (() => number) | null): void {
     this.level = level;
+  }
+
+  /** The most effort there is: the grains fall into line, and out of it again. */
+  settle(inLine: boolean): void {
+    this.orderTo = inLine ? 1 : 0;
+    if (!this.options.reduced) return;
+    this.order = this.orderTo;
+    this.draw();
   }
 
   /** The song that is playing, or null: its beats move the figure while it shows the music. */
@@ -294,6 +304,7 @@ export class AgentEngine {
     this.rippleAge += dt;
     this.springs(dt);
     this.ease(Math.min(1, dt * 3.2));
+    this.order += clamp(this.orderTo - this.order, -dt / 1.1, dt / 2.2); // into line in two seconds, out of it in one
     this.song?.feed(dt, now);
     this.hear(dt);
     this.follow(dt);
@@ -390,6 +401,7 @@ export class AgentEngine {
     gl.uniform1fv(at.uHist!, this.history);
     gl.uniform1f(at.uAura!, this.aura);
     gl.uniform1f(at.uCrew!, this.crew);
+    gl.uniform1f(at.uOrder!, this.order);
     gl.uniform1f(at.uSong!, song?.heard ?? 0);
     gl.uniform1f(at.uPump!, song?.pump ?? 0);
     gl.uniform1f(at.uKick!, song?.kick ?? 0);

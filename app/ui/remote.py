@@ -67,7 +67,7 @@ _IMG = r"/images/img_[0-9a-f]{16}"
 PHONE_ROUTES = tuple((method, re.compile("/api/v1" + route)) for method, route in (
     ("GET", r"/(snapshot|events|chats|approvals|models|agents|tasks|projects|schedules|memory|profile|learning|context|activity|audit|"
             r"health|tools|settings|notifications|brief|images|web-images|desktop-stats|foundry|meetings|location)"),
-    ("GET", r"/mail"), ("POST", r"/mail"), ("POST", r"/(chat|uploads|tasks|reminders|memory|learning|images|models|notifications|brief|profile)"),
+    ("GET", r"/mail(/work)?"), ("POST", r"/mail"), ("POST", r"/(chat|uploads|tasks|reminders|memory|learning|images|models|notifications|brief|profile)"),
     ("POST", r"/chat/(cancel|new|edit|regenerate|branch)"), ("GET", _CHAT + "/messages"), ("POST", _CHAT),
     ("POST", r"/assistant/(pause|dismiss)"), ("POST", r"/approvals/(grant/end|[0-9a-f]{6,32})"),
     ("POST", r"/tasks/\d{1,9}"), ("DELETE", r"/tasks/\d{1,9}"), ("DELETE", r"/reminders/[0-9a-f]{6,32}"),

@@ -165,7 +165,7 @@ export interface VoiceInfo {
   default_voice?: string;
 }
 
-export interface ChatSummary { id: string; title: string; created: string; updated: string; messages: number; imported: boolean; pinned?: boolean; kind?: "chat" | "phantom"; }
+export interface ChatSummary { id: string; title: string; created: string; updated: string; messages: number; imported: boolean; pinned?: boolean; kind?: "chat" | "phantom" | "reflex" | "evening"; }
 
 export interface Message {
   id: string;

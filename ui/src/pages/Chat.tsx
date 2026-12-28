@@ -1,9 +1,10 @@
-import { AudioLines, CalendarCheck2, Ghost, GraduationCap, History, Mail, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, Search, Share, Trash2 } from "lucide-react";
+import { AudioLines, CalendarCheck2, Ghost, GraduationCap, History, Mail, MessageSquarePlus, Moon, MoreHorizontal, MousePointer2, Pencil, Pin, PinOff, Search, Share, Trash2 } from "lucide-react";
 import { ShareDialog } from "../components/Share";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import type { ChatSummary } from "../api/types";
 import { agentLook, type RGB } from "../agent/look";
+import { type ChatPart, PARTS, partOf } from "../chats";
 import { Composer, PendingApprovals, Transcript } from "../components/Conversation";
 import { GrantChip, PlansToStart } from "../components/Decisions";
 import { Button, IconButton, Loaded } from "../components/ui";
@@ -28,16 +29,18 @@ function whenOf(iso: string, now = new Date()): string {
   return "Earlier";
 }
 
-type ChatFilter = "all" | "chat" | "phantom";
+/** What a chat was, beside its name where it is not plain from the part it stands in. */
+const MARKS = { phantom: [Ghost, "Phantom Mode"], reflex: [MousePointer2, "Reflex"], evening: [Moon, "Evening call"] } as const;
 
 /** Your conversations, as in Claude or ChatGPT: pinned ones on top, then newest first, each named by its topic (a model names it after the
- *  first answer). Chats Phantom Mode ran from carry its mark and have their own filter. A search looks through their words too. */
+ *  first answer). They stand in three parts: yours, those in which XENIO worked on your screen (Reflex, Phantom Mode), and your evening calls. A search
+ *  looks through the words of all of them. */
 function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void }) {
   const { app } = useApp();
   const busy = useAppState((s) => Boolean(s.assistant?.turn));
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<ChatFilter>("all");
+  const [picked, setPicked] = useState<ChatPart | null>(null); // until you choose: the part with the chat you are in
   const [asking, setAsking] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -63,7 +66,7 @@ function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void
     if (!name || name === chat.title) return;
     void app.api.renameChat(chat.id, name).catch(failed("That chat could not be renamed"));
   };
-  const phantoms = list.data?.chats.filter((c) => c.kind === "phantom").length ?? 0;
+  const part = picked ?? partOf(list.data?.chats.find((c) => c.id === list.data?.current)?.kind);
   return (
     <aside className="chat-side" aria-label="Your chats">
       <Button variant="quiet" className="chat-side__new" onClick={onNew}><MessageSquarePlus size={16} aria-hidden="true" /> New chat</Button>
@@ -71,26 +74,25 @@ function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void
         <Search size={14} aria-hidden="true" />
         <input type="search" value={typed} placeholder="Search" aria-label="Search your chats" onChange={(e) => setTyped(e.target.value)} />
       </label>
-      {phantoms > 0 && (
+      {!query && (
         <div className="chat-filter" role="tablist" aria-label="Which chats">
-          {([["all", "All"], ["chat", "Chats"], ["phantom", "Phantom"]] as const).map(([key, label]) => (
-            <button key={key} type="button" role="tab" aria-selected={filter === key} className="chat-filter__tab" onClick={() => setFilter(key)}>
-              {key === "phantom" && <Ghost size={12} aria-hidden="true" />}{label}
-            </button>
+          {PARTS.map((p) => (
+            <button key={p.id} type="button" role="tab" aria-selected={part === p.id} title={p.what} className="chat-filter__tab" onClick={() => { setPicked(p.id); setMenu(null); }}>{p.name}</button>
           ))}
         </div>
       )}
       <div className="chat-side__list">
         <Loaded resource={list} what="your chats">
           {(data) => {
-            const shown = data.chats.filter((c) => filter === "all" || (c.kind ?? "chat") === filter);
-            if (!shown.length) return <p className="meta chat-group">{query ? "No chat has those words." : filter === "phantom" ? "No Phantom Mode chats yet." : "Your chats will be kept here."}</p>;
+            const shown = query ? data.chats : data.chats.filter((c) => partOf(c.kind) === part);
+            if (!shown.length) return <p className="meta chat-group">{query ? "No chat has those words." : PARTS.find((p) => p.id === part)!.none}</p>;
             let group = "";
             return shown.map((chat) => {
               const when = chat.pinned ? "Pinned" : whenOf(chat.updated);
               const heading = when !== group ? when : null;
               group = when;
-              const phantom = chat.kind === "phantom";
+              const mark = chat.kind && chat.kind !== "chat" && (query || part === "reflex") ? MARKS[chat.kind] : null;
+              const Mark = mark?.[0];
               return (
                 <div key={chat.id}>
                   {heading && <p className="chat-group">{chat.pinned && <Pin size={11} aria-hidden="true" />}{heading}</p>}
@@ -108,8 +110,8 @@ function ChatList({ onPicked, onNew }: { onPicked: () => void; onNew: () => void
                     </form>
                   ) : (
                     <div className={`chat-item ${chat.id === data.current ? "chat-item--current" : ""} ${menu === chat.id ? "chat-item--menu" : ""}`}>
-                      <button type="button" className="chat-item__open" aria-disabled={busy} aria-current={chat.id === data.current ? "true" : undefined} title={phantom ? `${chat.title} · Phantom Mode` : chat.title} onClick={() => open(chat)}>
-                        {phantom && <Ghost size={13} className="chat-item__kind" aria-label="Phantom Mode" />}
+                      <button type="button" className="chat-item__open" aria-disabled={busy} aria-current={chat.id === data.current ? "true" : undefined} title={mark ? `${chat.title} · ${mark[1]}` : chat.title} onClick={() => open(chat)}>
+                        {Mark && <Mark size={13} className="chat-item__kind" aria-label={mark![1]} />}
                         <span className="chat-item__title" key={chat.title}>{chat.title}</span>
                       </button>
                       <IconButton className="chat-item__more" label={`More for ${chat.title}`} icon={MoreHorizontal} aria-haspopup="menu" aria-expanded={menu === chat.id}

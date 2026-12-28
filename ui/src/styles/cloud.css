@@ -112,6 +112,9 @@ html.phone:has(.cl-sheet) { overflow: hidden; }
 .cc-new { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.07); color: var(--ink); font-size: 1rem; font-weight: 600; cursor: pointer; transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out); }
 .cc-new:active { transform: scale(0.98); background: rgb(255 255 255 / 0.12); }
 .cc-day { display: flex; align-items: center; gap: 6px; margin: var(--s-5) 4px var(--s-2); color: var(--ink-3); font-size: var(--t-meta); font-weight: 600; }
+.cc-parts { display: flex; gap: 4px; margin-top: var(--s-4); padding: 4px; border-radius: 99px; background: rgb(255 255 255 / 0.05); }
+.cc-parts button { flex: 1 1 auto; min-height: 40px; padding: 0 10px; border: 0; border-radius: 99px; background: none; color: var(--ink-3); font: inherit; font-size: var(--t-small, 0.9rem); font-weight: 550; white-space: nowrap; cursor: pointer; transition: background-color .16s ease, color .16s ease; }
+.cc-parts button[aria-selected="true"] { background: rgb(255 255 255 / 0.1); color: var(--ink); }
 .cc-rows { margin: 0 -10px; }
 .cc-rows a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; padding: 11px 14px; border-radius: 16px; color: var(--ink); transition: background-color 120ms var(--ease-out); }
 .cc-rows a:hover { text-decoration: none; } .cc-rows a:active { background: rgb(255 255 255 / 0.08); }

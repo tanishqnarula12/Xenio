@@ -33,6 +33,7 @@ AHEAD_BY = 20
 BEGINS = 5 * 60  # of a day that nobody planned: from here on your daily things stand in it
 NOTES, UNHEARD = 4, 2  # so many notes a day at most, and none any more once so many went by without a word from you
 NIGHTFALL, END_OF_DAY = 20 * 60, 24 * 60 - 1  # from the first on, what finds no room any more was meant for tomorrow
+TICKS = 6  # things that one question can hold
 GIVE_UP = 3  # evenings without an answer, and XENIO does not ask for a plan any more
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
@@ -121,6 +122,10 @@ def minutes_of(m: re.Match) -> int:
 def yours(title: str) -> str:
     """As XENIO says it to you, in the middle of a sentence."""
     return say.small(re.sub(r"\bmy\b", "your", title, flags=re.IGNORECASE)).rstrip(".")
+
+
+def capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _hhmm(value: object) -> int | None:
@@ -574,24 +579,72 @@ class DayPlan:
                 rows[key] = rows.get(key, True) and x["state"] == "done"
         return sum(rows.values()), len(rows)
 
-    def how_it_went(self) -> str:
-        """For the evening: "You did 4 of the 5 things that you planned. Still open: the gym."""
+    def how_it_went(self, asks: bool = False) -> str:
+        """For the evening: "You did 4 of the 5 things that you planned. Still open: the gym." ``asks``: it asks for what is open right after, so that is not told twice."""
         plan = self.get(self.today())
         if plan is None:
             return ""
         done, all_ = self.count(plan)
         if not all_:
             return "It was your chill day." if plan["chill"] else ""
-        return f"{self._went(plan, done, all_)} {self.habits.proud(plan['day'])}".strip()
+        return f"{self._went(plan, done, all_, asks)} {self.habits.proud(plan['day'])}".strip()
 
-    def _went(self, plan: dict, done: int, all_: int) -> str:
+    def _went(self, plan: dict, done: int, all_: int, asks: bool = False) -> str:
         if plan.get("alone"):  # nobody planned: only what is there every day
             rest = [x for x in plan["items"] if x["state"] in ("open", "moved")]
-            return f"Your daily things: {done} of {all_} done." + (f" Still open: {say.and_([habits.noun(x['title']) for x in rest[:3]])}." if rest and done else "")
+            return f"Your daily things: {done} of {all_} done." + (f" Still open: {say.and_([habits.noun(x['title']) for x in rest[:3]])}." if rest and done and not asks else "")
         rest = placing.whole([x for x in plan["items"] if x["state"] in ("open", "moved")])
         if done == all_:
             return f"You did {'the one thing' if all_ == 1 else f'all {all_} things'} that you planned."
+        if asks and len(rest) <= len(self.unsure()):
+            return f"You did {done} of the {all_} things that you planned." if done else ""
         return (f"You did {done} of the {all_} things that you planned. " if done else "") + f"Still open: {say.and_([yours(x['title']) for x in rest[:3]])}" + (f", and {len(rest) - 3} more." if len(rest) > 3 else ".")
+
+    # ---- "did you do it?", in the evening (app/cloud/ticked.py reads the answer) ----
+
+    def unsure(self) -> list[dict]:
+        """What had its time today and nobody ticked, each thing once. Not your DSA problem: that is counted. Not what you put off yourself."""
+        plan, now, rows = self.get(self.today()), self.minute(), {}
+        for x in (plan or {}).get("items", []):
+            if x["state"] == "open" and x.get("auto") != "dsa" and x["at"] is not None:
+                rows.setdefault(x.get("whole") or x["id"], []).append(x)
+        return placing.whole([x for pieces in rows.values() if all(p["at"] + p["minutes"] <= now for p in pieces) for x in pieces])[:TICKS]
+
+    def asks_back(self) -> bool:
+        """Shall the evening call ask what of it is done? Not when you do not want it, or let it pass a few evenings in a row."""
+        passed = [d for d in self.store.get("ticks_asked", []) if d != self.today().isoformat()]
+        return (self.store.get("evening") or {}).get("ticks", True) and len(passed) < GIVE_UP and bool(self.unsure())
+
+    def asked_back(self) -> None:
+        self.store.put("ticks_asked", [*(d for d in self.store.get("ticks_asked", []) if d != self.today().isoformat()), self.today().isoformat()][-GIVE_UP:])
+
+    def did_you(self, items: list[dict], lead: bool = True) -> str:
+        names, one = say.and_([yours(x["title"]) for x in items]), len(items) == 1
+        return (f"Still open in your plan: {names}. " if lead else "") + ("Did you do it?" if one else "Did you do both, or only one?" if len(items) == 2 else "Did you do them all, or only some?")
+
+    @_alone
+    def mark(self, done: list[str], not_: list[str]) -> None:
+        """Your answer, for whole things: "done" is ticked, on your list too; the others wait for tomorrow. It may turn round what you said a minute ago."""
+        plan = self.get(self.today())
+        if plan is None:
+            return
+        of, gone, ticked = lambda x: x.get("whole") or x["id"], [], set()
+        for x in plan["items"]:
+            if of(x) in done and x["state"] != "done":
+                x |= {"state": "done", "done_at": self.clock()}
+                ticked.add(x["title"].lower())
+            elif of(x) in not_ and x["state"] != "moved":
+                x["state"] = "moved"
+                x.pop("done_at", None)
+                gone.append(x)
+        self.store.put("ticks_asked", [])
+        self._save(plan)
+        for t in [t for t in self._todo() if t["id"] and t["title"].lower() in ticked]:
+            self.watch.finish_task(t["id"])
+        back = lambda x: x["title"].lower() in ticked and bool(x.get("again") or x.get("from_today"))  # tomorrow had taken it along already  # noqa: E731
+        if (ahead := self.get(self.today() + timedelta(days=1))) and any(back(x) for x in ahead["items"]):
+            self._save(ahead | {"items": [x for x in ahead["items"] if not back(x)]})
+        self._onward([x | {"from_today": True} for x in placing.whole(gone)])
 
     def question(self, day: date) -> tuple[str, dict]:
         """What XENIO asks you in the evening, and what a press on its card means."""

@@ -82,13 +82,15 @@ class Evening:
 
     def settings(self) -> dict:
         kept = self.store.get("evening") or {}
-        return {"on": kept.get("on", True), "at": kept.get("at", AT), "plan": kept.get("plan", True), "week": kept.get("week", True), "nudge": kept.get("nudge", True)}
+        return {"on": kept.get("on", True), "at": kept.get("at", AT), "plan": kept.get("plan", True), "week": kept.get("week", True), "nudge": kept.get("nudge", True), "ticks": kept.get("ticks", True)}
 
-    def set(self, on: object = None, at: object = None, plan: object = None, week: object = None, nudge: object = None) -> dict:
-        """``plan``: it asks for tomorrow. ``week``: on Sundays it tells the week. ``nudge``: a quiet note when something begins that you gave a time."""
-        now = self.settings() | {k: v for k, v in (("plan", plan), ("week", week), ("nudge", nudge)) if isinstance(v, bool)}
+    def set(self, on: object = None, at: object = None, plan: object = None, week: object = None, nudge: object = None, ticks: object = None) -> dict:
+        """``ticks``: it asks which of today's things you did. ``plan``: it asks for tomorrow. ``week``: on Sundays it tells the week. ``nudge``: a quiet note when something begins that you gave a time."""
+        now = self.settings() | {k: v for k, v in (("plan", plan), ("week", week), ("nudge", nudge), ("ticks", ticks)) if isinstance(v, bool)}
         if plan is True:
             self.store.put("plan_asked", [])
+        if ticks is True:
+            self.store.put("ticks_asked", [])
         if at:
             m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(at).strip())
             clock = f"{int(m[1]):02d}:{m[2]}" if m else ""
@@ -127,6 +129,8 @@ class Evening:
         self.room.told_needs()
         if self.plan is not None and self.plan.asks():
             self.plan.asked()
+        if self.plan is not None and self.plan.asks_back():
+            self.plan.asked_back()
 
     def step(self) -> None:
         now, s = self.room.now(), self.settings()
@@ -156,7 +160,7 @@ class Evening:
 
     # ---- what there is to tell ----
 
-    def done(self) -> list[tuple[str, bool]]:
+    def done(self, asks: bool = False) -> list[tuple[str, bool]]:
         """What got done today, in sentences; and whether that may stand on a screen that is locked."""
         since, today, mac = self.room.outreach.midnight(0), self.room.now().date().isoformat(), self.store.get("mac") or {}
         dsa, out = mac.get("dsa") or {}, []
@@ -164,7 +168,7 @@ class Evening:
         if fresh and dsa.get("today"):
             out.append((f"You solved {_count(int(dsa['today']), 'DSA problem')}" + (f", day {int(dsa['streak'])} of your streak." if dsa.get("done") and dsa.get("streak") else "."), True))
         planned = self.plan.get(self.room.now().date()) if self.plan is not None else None
-        if planned and (went := self.plan.how_it_went()):
+        if planned and (went := self.plan.how_it_went(asks)):
             out.append((went, True))
         there = {x["title"].lower() for x in planned["items"]} if planned else set()
         if names := [n for n in self.finished() if n.lower() not in there]:
@@ -255,7 +259,7 @@ class Evening:
 
     def worth(self) -> bool:
         """Is there anything to call you for?"""
-        return bool(self.done() or self._comes() or self.waits() or self._sunday() or self.plan is not None and self.plan.asks())
+        return bool(self.done() or self._comes() or self.waits() or self._sunday() or self.plan is not None and (self.plan.asks() or self.plan.asks_back()))
 
     def waits(self) -> int:
         return self.room.state()["digest"]["n"] + (len(self.heard.open()) if self.heard is not None else 0)
@@ -294,11 +298,11 @@ class Evening:
     def hello(self) -> str:
         return f"Good evening {aloud.YOU}, it's XENIO." if self.room.now().hour >= 17 else f"Hi {aloud.YOU}, it's XENIO."
 
-    def lines(self, private: bool = True) -> list[str]:
+    def lines(self, private: bool = True, asks: bool = False) -> list[str]:
         if self._sunday():
             still = [text for text, _ in self.done() if text.startswith("Your DSA for today")]
             return ["Here is your week.", *self.week.lines(), *still, *self.ahead()]
-        return [*(text for text, open_ in self.done() if open_ or private), *self.ahead()]
+        return [*(text for text, open_ in self.done(asks) if open_ or private), *self.ahead()]
 
     def note(self) -> tuple[str, str]:
         """What stands on the screen, also when you missed the call."""

@@ -536,6 +536,8 @@ class NativeSessions:
 
         def started(proc) -> None:
             turn["proc"] = proc
+            if turn["cancelled"]:  # Stop came in the moment before it had started
+                self._end_command(turn)
 
         def go():
             return self.runner(["/bin/bash", "-c", command], root, [root, temp], readable=[*readable, *tools], network=False, localhost=True, timeout=limit, env=env, protected=[git_pointer] if git_pointer.exists() else [], on_start=started)

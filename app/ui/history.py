@@ -48,7 +48,24 @@ def title_of(words: str) -> str:
 
 # how a chat got its name: from its first words (a model may still name it), by a model, or by the user (never replaced)
 NAMED_FIRST, NAMED_MODEL, NAMED_USER = 0, 1, 2
-KINDS = ("chat", "phantom")
+# which part of the list a chat stands in: your own ones; where XENIO worked on your screen (Phantom Mode, or most of it by Reflex); your evening calls
+KINDS = ("chat", "phantom", "reflex", "evening")
+_BY_REFLEX = re.compile(r"\bfast: (?:looked at the screen|(?:.*; )?(?:click|press|type|scroll|hover|drag) )", re.IGNORECASE)
+_PHANTOM = re.compile(r"^\W*(?:(?:start|turn on|go into|use) )?phantom(?: mode)?\b", re.IGNORECASE)
+_EVENING = re.compile(r"\bgood evening\b.{0,40}\bit['’]s xenio\b|\bthat was everything for today\. sleep well\b", re.IGNORECASE)
+
+
+def kind_of(said: list[dict]) -> str:
+    """The part of the list for a chat, from what was said and done in it. Reflex has it when it did at least half of what you asked for: one click in a long
+    talk does not make it another sort of chat."""
+    mine = [m for m in said if m.get("role") == "user"]
+    if any(m.get("via") == "phantom" for m in mine) or any(_PHANTOM.match(str(m.get("text") or "")) for m in mine[:1]):
+        return "phantom"
+    if any(m.get("via") == "phone" and m.get("role") == "assistant" and _EVENING.search(str(m.get("text") or "")) for m in said):
+        return "evening"
+    seen = {m.get("turn") for m in said if any(_BY_REFLEX.search(str(a)) for a in m.get("actions") or [])}
+    acted = sum(bool(m.get("hands")) or m.get("turn") in seen for m in mine)
+    return "reflex" if acted and acted * 2 >= len(mine) else "chat"
 _EXTRA = {"pinned": "REAL NOT NULL DEFAULT 0", "kind": "TEXT NOT NULL DEFAULT 'chat'", "named": "INTEGER NOT NULL DEFAULT 0"}
 
 
@@ -89,6 +106,9 @@ class ChatHistory:
             for column, kind in _EXTRA.items():  # 2026-12-15: pinned chats, Phantom Mode chats, model-made names
                 if column not in have:
                     conn.execute(f"ALTER TABLE chats ADD COLUMN {column} {kind}")
+            sort = conn.execute("SELECT 1 FROM meta WHERE key = 'sorted'").fetchone() is None
+        if sort:  # 2026-12-27: the chats from before the list had three parts, once
+            self._sort_all()
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -110,6 +130,24 @@ class ChatHistory:
         with self._lock, self._connect() as conn:
             conn.execute("INSERT INTO messages (chat_id, body) VALUES (?,?)", (chat_id, json.dumps(message, ensure_ascii=False, default=str)))
             conn.execute("UPDATE chats SET updated = ?, messages = messages + 1 WHERE id = ?", (self._clock(), chat_id))
+            if message.get("role") == "assistant" or message.get("hands"):
+                self._sort(conn, chat_id)
+
+    @staticmethod
+    def _sort(conn: sqlite3.Connection, chat_id: str) -> None:
+        """Phantom Mode's and the evening's chats stay what they are; between yours and Reflex's it goes by what most of it was."""
+        row = conn.execute("SELECT kind FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        if row is None or row["kind"] in ("phantom", "evening"):
+            return
+        kind = kind_of([json.loads(r["body"]) for r in conn.execute("SELECT body FROM messages WHERE chat_id = ? ORDER BY seq", (chat_id,))])
+        if kind != row["kind"]:
+            conn.execute("UPDATE chats SET kind = ? WHERE id = ?", (kind, chat_id))
+
+    def _sort_all(self) -> None:
+        with self._lock, self._connect() as conn:
+            for row in conn.execute("SELECT id FROM chats").fetchall():
+                self._sort(conn, row["id"])
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('sorted', '1')")
 
     @staticmethod
     def _public(row: sqlite3.Row) -> dict:
@@ -142,9 +180,9 @@ class ChatHistory:
     def marks(self) -> dict[str, dict]:
         """For XENIO Cloud: every chat with words in it, and a mark ("sig") that is another one whenever something of it changed."""
         with self._connect() as conn:
-            rows = conn.execute("SELECT id, title, updated, pinned, messages FROM chats WHERE messages > 0").fetchall()
-        return {r["id"]: {"title": r["title"], "updated": r["updated"], "pinned": r["pinned"],
-                          "sig": hashlib.sha256(f"{r['updated']}|{r['pinned']}|{r['messages']}|{r['title']}".encode()).hexdigest()[:12]} for r in rows}
+            rows = conn.execute("SELECT id, title, updated, pinned, messages, kind FROM chats WHERE messages > 0").fetchall()
+        return {r["id"]: {"title": r["title"], "updated": r["updated"], "pinned": r["pinned"], "kind": r["kind"],
+                          "sig": hashlib.sha256("|".join(str(x) for x in (r["updated"], r["pinned"], r["messages"], r["title"], *([r["kind"]] if r["kind"] != "chat" else []))).encode()).hexdigest()[:12]} for r in rows}
 
     def said(self, chat_id: str, most: int, longest: int) -> list[dict]:
         """Its words alone: [{"who", "at", "text"}], the last ones when it is very long."""
@@ -191,7 +229,7 @@ class ChatHistory:
             return conn.execute("UPDATE chats SET pinned = ? WHERE id = ?", (self._clock() if pinned else 0, chat_id)).rowcount > 0
 
     def mark(self, chat_id: str, kind: str) -> bool:
-        """What sort of chat it is: an ordinary one, or one Phantom Mode ran from. Returns whether it changed."""
+        """What sort of chat it is, where XENIO knows it (Phantom Mode ran from it, an evening call). Returns whether it changed."""
         if kind not in KINDS:
             return False
         with self._lock, self._connect() as conn:

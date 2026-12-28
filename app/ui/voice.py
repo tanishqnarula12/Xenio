@@ -37,6 +37,7 @@ log = logging.getLogger("xenio.ui.voice")
 
 SILENCE_SECONDS = 0.7  # longer than the pause between two sentences: after it XENIO is back to what it was doing
 _STATUS_PHRASES = frozenset(to_speakable(p).strip() for p in (*ACKNOWLEDGMENTS, *(phrase for _, phrase in _NARRATION)))  # said while working: not the answer
+DICTATES_AT_MOST = 330.0  # seconds, a little longer than the page records (ui/src/dictate/dictation.ts)
 PHASES = {State.RECORDING: "listening", State.TRANSCRIBING: "transcribing", State.SPEAKING: "speaking"}
 # "yes to all", "yes, do everything", "go ahead with the whole task", "don't ask me again"
 _WHOLE_TASK = re.compile(r"\b(?:all|everything|every\s+thing|whole\s+(?:task|thing)|entire\s+task|rest\s+of\s+(?:it|the|this)"
@@ -71,6 +72,7 @@ class UiVoice(VoiceAssistant):
         self.ctl = ctl
         self.wake_enabled = True  # the "Hey XENIO" setting; the microphone button works either way
         self._mic_level = 0.0
+        self._dictating: asyncio.TimerHandle | None = None  # you speak a message into the box: "Xenio" in it is only a word
         self._asking = asyncio.Lock()  # one spoken approval question at a time
 
     def saved_talk_back(self, on: bool) -> None:
@@ -139,7 +141,7 @@ class UiVoice(VoiceAssistant):
 
     def _may_wake(self) -> bool:
         ctl = self.ctl
-        return (self.wake_enabled and not ctl.state.paused and ctl.state.connection == "connected"
+        return (self.wake_enabled and self._dictating is None and not ctl.state.paused and ctl.state.connection == "connected"
                 and not ctl.turn_running())
 
     # ---- what the page can ask (on XENIO's loop) ----------------------------------------------------------------
@@ -162,6 +164,20 @@ class UiVoice(VoiceAssistant):
         self._wake_recorder = recorder
         self._wake_event.set()
         return "listening"
+
+    def dictating(self, on: bool) -> dict:
+        """The page writes down what you say, with a microphone of its own: nothing in it wakes XENIO, XENIO says nothing into it, and the Mac's sound goes down.
+        It ends by itself after a while, should the page be gone."""
+        if self._dictating is not None:
+            self._dictating.cancel()
+            self._dictating = None
+            self.mac_sound.restore()
+        if on and self._state is State.IDLE:
+            self.mac_sound.duck()
+            self._dictating = asyncio.get_running_loop().call_later(DICTATES_AT_MOST, self.dictating, False)
+            if self._wake is not None:
+                self._wake.reset()
+        return {"dictating": self._dictating is not None}
 
     def set_hands(self, on: bool) -> dict:
         """The chat's hands button (Skydive-style): on, XENIO listens all the time without the wake word, does what it
@@ -216,7 +232,8 @@ class UiVoice(VoiceAssistant):
         return True
 
     def hush(self) -> None:
-        """The page's Stop: stop talking now (the controller stops the request itself)."""
+        """The page's Stop: stop talking now (the controller stops the request itself), and do not listen on for a reply."""
+        self._sent_away = True
         if self._state is not State.SPEAKING:
             return
         self.interrupted = True
@@ -235,7 +252,7 @@ class UiVoice(VoiceAssistant):
         return await self._say_while_idle(text, chime=chime)
 
     async def _say_while_idle(self, text: str, chime: bool = False) -> bool:
-        if self._state is not State.IDLE or self.tts is None or not text.strip():
+        if self._state is not State.IDLE or self._dictating is not None or self.tts is None or not text.strip():
             return False
         self.interrupted = False
         self.set_state(State.SPEAKING)

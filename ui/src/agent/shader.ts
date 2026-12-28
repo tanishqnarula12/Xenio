@@ -62,6 +62,7 @@ uniform float uReach;   // how far out the voice's strands run: 1.62, or the edg
 uniform float uLoud;    // the voice this instant, 0..1
 uniform float uBeat;    // its latest syllable, 1 and dying away
 uniform float uHistAt;  // how far into the newest sample we are, 0..1
+uniform float uOrder;   // Ultra effort: how far the grains have fallen into line, 0..1
 
 varying float vAlpha;
 varying vec3 vColor;
@@ -70,6 +71,7 @@ const float CAMERA = 5.0;
 const float CHIN = ${f(LIFT)};
 const float MOUTH = ${f(LIFT + 0.3)};
 const vec2 EYE = vec2(${f(EYE.x)}, ${f(EYE.y)});
+const float LINES = 25.0; // of them in one unit of height, at Ultra
 const vec2 EYE_HALF = vec2(${f(EYE.halfWidth)}, ${f(EYE.halfHeight)});
 
 float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
@@ -584,7 +586,21 @@ void main() {
   // Each grain wanders a hair around its place, so the figure is never perfectly still.
   vec3 drift = vec3(sin(uTime * (0.5 + aSeed.x) + aSeed.y * 6.283), cos(uTime * (0.4 + aSeed.y) + aSeed.z * 6.283),
     sin(uTime * (0.45 + aSeed.z) + aSeed.x * 6.283));
-  vec3 p = home + (drift * 0.007 + n0 * lift) * surface;
+  // ULTRA: every grain of the surface falls into line, the crown first. The lines are where slanted planes cut the figure, so they
+  // bend round the face and the shoulders, and they climb slowly into the head. No light is added: it is the same dust, in order.
+  float inLine = 0.0;
+  float shown = 1.0; // the lines end where the figure lies flat to the cut (its crown): no loose grains there
+  if (uOrder > 0.001 && surface > 0.5) {
+    inLine = smoothstep(0.0, 1.0, uOrder * 1.9 - 0.9 * clamp((1.0 - aPos.y) * 0.5 + 0.12 * (aSeed.y - 0.5), 0.0, 1.0));
+    vec3 cut = normalize(vec3(0.05 * sin(uTime * 0.11), 0.9, 0.43));
+    float height = dot(aPos, cut) * LINES - uTime * 0.32;
+    vec3 along = cut - n0 * dot(cut, n0); // it slides on the surface, never off it
+    float slope = dot(along, along);
+    home += along * ((floor(height) + 0.5 - height) / LINES / max(slope, 0.16)) * inLine;
+    shown = mix(1.0, smoothstep(0.1, 0.3, slope), inLine);
+    lift += inLine * 0.018 * pow(0.5 + 0.5 * sin(dot(aPos, cut) * 3.2 - uTime * 0.9), 6.0); // a slow swell goes up through them
+  }
+  vec3 p = home + (drift * 0.007 * (1.0 - 0.9 * inLine) + n0 * lift) * surface;
 
   // POSE: the head turns about the base of the neck, the turn fading out down it so it bends; then the whole figure.
   float bend = smoothstep(-0.05, 0.3, hy);
@@ -627,8 +643,9 @@ void main() {
   float hem = mix(smoothstep(-1.0, -0.3, aPos.y), smoothstep(-0.98, -0.6, aPos.y), uRows);
   light *= hem;
   light *= 0.85 + 0.15 * sin(uTime * 1.3 + aSeed.x * 40.0);
+  light *= shown;
   light = mix(light, free, isFree);
-  light = mix(light, max(auraLight, 0.0), isAura);
+  light = mix(light, max(auraLight, 0.0) * (1.0 - uOrder * (aSeed.x < 0.05 ? 1.0 : 0.72)), isAura); // at Ultra the loose dust steps back
   light *= uDensity;
 
   // COLOUR: two lights of two colours, one from each side, and the pattern's own on top; where the light piles up it

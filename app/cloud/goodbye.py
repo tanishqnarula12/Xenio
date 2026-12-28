@@ -58,6 +58,11 @@ def over(text: str, practising: bool = False) -> str | None:
     return "" if not _left(_SOFT.sub(" ", text)) else None
 
 
+def leaves(text: str) -> bool:
+    """A goodbye by its own word, and not only "all done" or "that's it"."""
+    return bool(_PLAIN.search(text) or re.search(r"\b(?:bye|tata|alvida|good ?night|(?:talk|see|catch) (?:to )?you|gotta go)\b", text, re.IGNORECASE)) and not _NOT.search(text)
+
+
 def agrees(text: str) -> bool:
     """To "shall I hang up?": any short yes, thanks, or goodbye, also one that was written down a little wrong."""
     return over(text) == "" or bool(_YES.match(text)) and len(text.split()) <= 7 and not _BUT.search(text)

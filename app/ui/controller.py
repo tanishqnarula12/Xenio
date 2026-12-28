@@ -735,6 +735,7 @@ class UiController:
         self._follow_steps()
         message = {"id": turn_id + "-u", "turn": turn_id, "role": "user", "text": self.redact(text), "via": via,
                    "at": datetime.now().isoformat(timespec="seconds"), **({"quiet": True} if quiet else {}),
+                   **({"hands": True} if getattr(getattr(self.orchestrator, "fast", None), "hands", False) is True else {}),
                    **({"files": [{k: f.get(k) for k in ("id", "name", "size", "kind")} for f in attached]} if attached else {})}
         earlier = await self._join_chat(text)
         steer = self._cut_short if self._cut_short and time.monotonic() - self._cut_short[1] < STEER_SECONDS else None
@@ -2428,6 +2429,17 @@ class UiController:
 
         async def switch() -> dict:
             return engine.set_hands(bool(on))
+
+        return self.run(switch(), timeout=5)
+
+    def voice_dictating(self, on: bool) -> dict:
+        """You speak a message into the page's box, and it is written down (ui/src/dictate): the talk engine keeps out of it."""
+        engine = self.voice
+        if engine is None:  # nothing here listens for "Hey XENIO"
+            return {"dictating": False}
+
+        async def switch() -> dict:
+            return engine.dictating(bool(on))
 
         return self.run(switch(), timeout=5)
 

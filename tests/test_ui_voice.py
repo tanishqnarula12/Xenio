@@ -405,3 +405,26 @@ def test_a_phone_beside_the_mac_that_heard_it_first_keeps_the_call(stack):  # no
 
 async def _feed(engine, frame):
     engine.feed_frame(frame)
+
+
+def test_while_you_dictate_nothing_wakes_xenio(stack, monkeypatch):  # noqa: F811
+    engine = engine_for(stack)
+    did = []
+    monkeypatch.setattr(engine.mac_sound, "duck", lambda: did.append("down"))
+    monkeypatch.setattr(engine.mac_sound, "restore", lambda: did.append("up"))
+    assert call(stack.server, "POST", "/api/v1/voice/dictating", {"on": True})[1] == {"dictating": True}
+    assert engine._may_wake() is False and did == ["down"]
+    assert on_loop(stack, engine._say_while_idle("Drink some water")) is False  # it would be written down, too
+    assert call(stack.server, "POST", "/api/v1/voice/dictating", {"on": False})[1] == {"dictating": False}
+    assert engine._may_wake() is True and did == ["down", "up"]
+
+
+def test_a_page_that_is_gone_does_not_keep_xenio_deaf(stack, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.ui.voice.DICTATES_AT_MOST", 0.05)
+    engine = engine_for(stack)
+    call(stack.server, "POST", "/api/v1/voice/dictating", {"on": True})
+    assert wait_for(lambda: engine._dictating is None) and engine._may_wake() is True
+
+
+def test_dictating_without_the_engine_is_no_error(stack):  # noqa: F811
+    assert call(stack.server, "POST", "/api/v1/voice/dictating", {"on": True})[:2] == (200, {"dictating": False})

@@ -229,7 +229,7 @@ export class Store {
         return;
       case "effort.changed":  // the slider was moved, here or in the other window
       case "models.listed":  // today's free models have arrived
-        this.set({ ...at, modelChanged: `${event.type}@${event.at}` });
+        this.set({ ...at, modelChanged: `${event.type}@${event.at}#${event.seq}` });
         return;
       case "model.changed":
         this.set({ ...at, modelChanged: `${String(d.model)}@${event.at}` });

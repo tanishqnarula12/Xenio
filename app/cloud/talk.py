@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 
 from app.cloud import goodbye
-from app.cloud.agenda import _CALL_BACK, _SKIP, HANG_UP, Agenda, about, hang_up, means, read_out, send_it
+from app.cloud.agenda import _CALL_BACK, _SKIP, AFTER_A_CALL, HANG_UP, Agenda, about, hang_up, means, read_out, send_it
 from app.cloud.dayplan import DayPlan
 from app.cloud.evening import Evening, wakes_at
 from app.cloud.chats import Chats, around
@@ -42,6 +42,7 @@ log = logging.getLogger("xenio.cloud")
 
 KEPT = 60  # messages
 LEFT, CHAT_END = 400, 14  # messages that wait for your Mac to hear of them, and how many of an earlier chat XENIO reads when you go on with it
+KEPT_OF = ("n", "who", "text", "at", "did", "c", "chat", "kind")  # of each message, for your Mac
 BEFORE, CARRIES_ON = 10, 6 * 3600.0  # so many of them the model reads again, while they are not older than this
 ROUNDS = 6  # times that the model may look something up before it has to answer
 HANDLES = 80  # entries, emails and pages that it may still point at
@@ -203,7 +204,7 @@ class Talk(Agenda, Planning, Practice):
         """For your Mac, whose chat list shows it too: what was said since it last heard."""
         with self._change:
             busy = self._now is not None and not self._now.over
-        return [] if busy else [{k: m.get(k) for k in ("n", "who", "text", "at", "did", "c", "chat")} for m in self.whole() if m["n"] > n]
+        return [] if busy else [{k: m.get(k) for k in KEPT_OF} for m in self.whole() if m["n"] > n]
 
     # ---- your chats ----
 
@@ -227,14 +228,14 @@ class Talk(Agenda, Planning, Practice):
 
     def _leave(self, gone: list[dict]) -> None:
         heard = (self.store.get("talk_there") or {}).get("heard", 0)
-        if gone := [{k: m.get(k) for k in ("n", "who", "text", "at", "did", "c", "chat")} for m in gone if m["n"] > heard]:
+        if gone := [{k: m.get(k) for k in KEPT_OF} for m in gone if m["n"] > heard]:
             self.store.put("talk_left", [*self.store.get("talk_left", []), *gone][-LEFT:])
 
-    def _new(self, chat: str = "", title: str = "") -> None:
-        """Another chat from here on. What was said stays in the list."""
+    def _new(self, chat: str = "", title: str = "", kind: str = "") -> None:
+        """Another chat from here on. What was said stays in the list. ``kind``: "evening" for the evening call, which stands apart in the list."""
         self._leave(self.store.get("talk", []))
         self.store.put("talk", [])
-        self.store.put("talk_in", {"c": self._in()["c"] + 1, "chat": chat, "title": title})
+        self.store.put("talk_in", {"c": self._in()["c"] + 1, "chat": chat, "title": title, **({"kind": kind} if kind else {})})
 
     def _own(self) -> dict[str, list[dict]]:
         """Chats that only this server knows yet."""
@@ -246,7 +247,7 @@ class Talk(Agenda, Planning, Practice):
 
     def chats_list(self, query: str = "") -> list[dict]:
         query, there = " ".join(query.split()), self.store.get("talk_there") or {}
-        own = [{"id": k, "title": clip(next((m["text"] for m in said if m["who"] == "you"), said[0]["text"]), 60), "at": said[-1]["at"], "pinned": False, "n": len(said),
+        own = [{"id": k, "title": clip(next((m["text"] for m in said if m["who"] == "you"), said[0]["text"]), 60), "at": said[-1]["at"], "pinned": False, "n": len(said), "kind": said[-1].get("kind") or "chat",
                 "text": around(next((m["text"] for m in said if query and query.lower() in m["text"].lower()), said[-1]["text"]), query or "\0")}
                for k, said in reversed(self._own().items()) if not query or any(query.lower() in m["text"].lower() for m in said)]
         now = there.get("id") if self.store.get("talk", []) and there.get("c") == self._in()["c"] else ""
@@ -293,7 +294,8 @@ class Talk(Agenda, Planning, Practice):
             self._interrupt()
             turn = self._now = Turn(text)
             turn.call = call
-            if (kept := self.store.get("talk", [])) and self.clock() - kept[-1]["at"] > CARRIES_ON:  # hours later it is another chat
+            lasts = AFTER_A_CALL if self._in().get("kind") and not call else CARRIES_ON
+            if (kept := self.store.get("talk", [])) and self.clock() - kept[-1]["at"] > lasts:  # hours later it is another chat
                 self._new()
             if text:
                 self._keep(who="you", text=text)
@@ -393,7 +395,7 @@ class Talk(Agenda, Planning, Practice):
         n = self.store.get("talk_n", 0) + 1
         self.store.put("talk_n", n)
         now = self._in()
-        kept = [*self.store.get("talk", []), {"n": n, "at": self.clock(), "c": now["c"], **({"chat": now["chat"]} if now["chat"] else {}), **message}]
+        kept = [*self.store.get("talk", []), {"n": n, "at": self.clock(), "c": now["c"], **({"chat": now["chat"]} if now["chat"] else {}), **({"kind": now["kind"]} if now.get("kind") else {}), **message}]
         self._leave(kept[:-KEPT])
         self.store.put("talk", kept[-KEPT:])
         return n
@@ -446,6 +448,8 @@ class Talk(Agenda, Planning, Practice):
                         return
             self._how_it_went(text)
             wish = goodbye.over(text, practising=self._practising() is not None) if turn.call and not self._says_chill(text) else None
+            if not wish and turn.call and self._says_went(text):  # "all done, bye": it is ticked first, then the call ends
+                turn.leaves, wish = goodbye.leaves(text), None
             if wish is not None:
                 turn.leaves, text = True, wish  # what is left of it is done first
             said = self._leave_now(turn) if wish == "" else self._at_once(turn, text) or self._think(turn, text, spoken)
@@ -492,12 +496,17 @@ class Talk(Agenda, Planning, Practice):
 
     def _at_once(self, turn: Turn, text: str) -> str:
         """What needs no model, or "". (In a practice interview a model listens to your answer.)"""
+        if said := self._ticks_again(turn, text):
+            return said
+        went = bool((asked := self._asked()) and asked.get("went"))  # an "okay" there ticks nothing
+        if went and not _CALL_BACK.fullmatch(text) and (said := self._answers_went(turn, asked, text)):
+            return said
         if (asked := self._asked()) and (goes := asked.get("goes")):  # an answer that goes by itself in a few minutes
             if _SEND.fullmatch(text) and (letter := self.store.letter(goes)) and letter["state"] == "holding":
                 return self._go_on(turn, send_it(letter), self._settle(turn, {**send_it(letter), "id": asked["id"]}, True))
             if _STOP.fullmatch(text):
                 return self._settle(turn, asked, False)
-        if (asked := self._asked()) and (_YES.fullmatch(text) or _NO.fullmatch(text) or asked.get("letter") and _SEND.fullmatch(text)):
+        if (asked := self._asked()) and not went and (_YES.fullmatch(text) or _NO.fullmatch(text) or asked.get("letter") and _SEND.fullmatch(text)):
             return self._go_on(turn, asked, self._settle(turn, asked, not _NO.fullmatch(text)))
         if asked and asked.get("hang") and goodbye.agrees(text):  # "you can", "sure, thanks": and the "Thank you." that is heard in a silent room
             return self._settle(turn, asked, True)
@@ -505,7 +514,7 @@ class Talk(Agenda, Planning, Practice):
             return self._settle(turn, {**asked, "at": at}, True)
         if asked and (asked.get("plan") or asked.get("goal") or asked.get("habit")) and not _SKIP.fullmatch(text) and not _CALL_BACK.fullmatch(text) and (said := self._answers_plan(turn, asked, text)):
             return said
-        if asked and (word := means(asked, text)) is not None:
+        if asked and not went and (word := means(asked, text)) is not None:
             return self._settle(turn, asked, word)
         if said := self._in_practice(turn, text):
             return said

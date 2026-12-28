@@ -440,3 +440,24 @@ def test_a_server_with_an_error_can_be_updated(tmp_path, page):
         assert s.state()["update"] is False
     office.mark = "older"
     assert s.state()["update"] is True
+
+
+def test_the_map_asks_what_is_being_done_with_few_words(mail):
+    office = mail.ctl.post.office
+    with office.room.work.on("read", "Priya"):
+        status, s, _ = call(mail.server, "GET", "/api/v1/mail/work")
+    assert status == 200 and [(x["step"], x["who"]) for x in s["work"]["now"]] == [("read", "Priya")] and len(json.dumps(s)) < 2000
+    assert ask(mail, "GET", "/mail/work")[0] == 401 and ask(mail, "GET", "/mail/work", key=pair(mail))[0] == 200
+
+
+def test_with_a_server_the_map_asks_that_one_and_an_older_one_not_at_all(mail, monkeypatch):
+    office = mail.ctl.post.office
+    asked = []
+    monkeypatch.setattr(office, "link", {"host": "x"})
+    monkeypatch.setattr(office, "_ask", lambda method, path, *a: asked.append((method, path)) or {"work": {"now": [], "ended": []}, "version": "2"})
+    office._seen, office._asked = {"version": "1"}, office.clock()
+    assert office.at_work() == {"work": None} and not asked
+    office._seen = {"version": "1", "work": {}}
+    assert office.at_work()["version"] == "2" and asked == [("GET", "/api/mail/work")]
+    from app.mail.office import HELLO_EVERY
+    assert office.clock() - office._asked >= HELLO_EVERY - 1.5  # something changed there: the whole of it is fetched in a moment

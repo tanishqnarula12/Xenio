@@ -204,7 +204,10 @@ export class DemoApi implements XenioApi {
     const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
     const made: [string, number][] = [["Plan for the week", 0], ["How rockets steer", 0], ["Binary search, step by step", 1], ["Packing list for the mountains", 1], ["A better project readme", 1], ["Three dinners under 30 minutes", 3],
       ["What is a hash map?", 4], ["Notes from the design talk", 5], ["Running plan, eight weeks", 6], ["Questions for the first interview round", 12], ["Birthday ideas", 15], ["Why the sky is blue", 18]];
-    return { chats: made.map(([title, ago], i) => ({ id: `demo-${i}`, title, created: days(ago), updated: days(ago), messages: 4, imported: false })), current: null };
+    const did: [string, number, "reflex" | "phantom" | "evening"][] = [["Open the trailer in full screen", 0, "reflex"], ["Fill in the library form", 0, "phantom"], ["Two windows side by side", 1, "reflex"], ["Reply to Sam about Friday", 3, "phantom"], ["Next video, and like it", 4, "reflex"],
+      ...[0, 1, 2, 3, 4].map((n): [string, number, "evening"] => [`Evening call, ${new Date(Date.now() - n * 86_400_000).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}`, n, "evening"])];
+    const all = [...made.map(([title, ago]) => [title, ago, "chat"] as const), ...did].sort((a, b) => a[1] - b[1]);
+    return { chats: all.map(([title, ago, kind], i) => ({ id: `demo-${i}`, title, kind, created: days(ago), updated: days(ago), messages: 4, imported: false })), current: null };
   }
   async changeChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
   async renameChat(): Promise<never> { throw new Error("chats are not kept in demo mode"); }
@@ -266,6 +269,7 @@ export class DemoApi implements XenioApi {
   async overlayStatus() { return { ok: true }; }
   async overlayMetric() { return { ok: true }; }
   async voiceListen(): Promise<{ listening: boolean }> { throw new Error("the microphone is not available in demo mode"); }
+  async voiceDictating() { return { dictating: false }; }
   async voiceFinish() { return { finished: false }; }
   async voiceHands(_on: boolean): Promise<{ hands: boolean }> { throw new Error("hands mode needs XENIO running on your Mac"); }
   async voiceLevel() { return { level: 0, phase: null }; }
@@ -290,6 +294,7 @@ export class DemoApi implements XenioApi {
     throw new Error("the daily brief is not available in demo mode");
   }
   async mail(): Promise<import("../mail/types").MailState> { throw new Error("mail needs XENIO running on your Mac: not available in demo mode"); }
+  async mailWork() { return { work: null }; }
   async mailOp() { return this.mail(); }
   async cloud() { return this.mail(); }
   async cloudScript(): Promise<{ script: string }> { throw new Error("not available in demo mode"); }
