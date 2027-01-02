@@ -115,6 +115,7 @@ class AgentSessions:
         self._factory = connection_factory
         self.turn_timeout = turn_timeout
         self._conn: AcpConnection | None = None
+        self._opening: AcpConnection | None = None  # still starting
         self._turns: dict[str, _Turn] = {}
         self._start_lock = asyncio.Lock()
         self.models: dict[str, str] = {}  # session -> model it was set to ("" = Hermes' main model)
@@ -129,11 +130,13 @@ class AgentSessions:
         async with self._start_lock:
             if self.connected:
                 return
+            await self.close()  # what an earlier start left behind
             cwd = self._settings.workspace
             cwd.mkdir(parents=True, exist_ok=True)
             conn = self._factory(self._settings.command, cwd=cwd, env=guard_environment(self._settings, self._data_dir),
                                  on_notification=self._on_notification, on_request=self._on_request)
             event(log, "Starting Hermes for the engineering team", command=" ".join(self._settings.command))
+            self._opening = conn
             await conn.start()
             try:
                 init = await conn.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION,
@@ -149,7 +152,7 @@ class AgentSessions:
             if guarded is False:  # sessions would run in a Hermes process without XENIO's policy: never
                 await conn.close(timeout=5)
                 raise HermesUnavailable(f"refusing to run engineering agents: {why}")
-            self._conn = conn
+            self._conn, self._opening = conn, None
 
     def _guard_check(self) -> tuple[bool | None, str]:
         from app.hermes.guard import guard_live
@@ -224,6 +227,9 @@ class AgentSessions:
         return list(self._turns)
 
     async def close(self) -> None:
+        if self._opening is not None:  # XENIO quit while it was still starting
+            opening, self._opening = self._opening, None
+            await opening.close(timeout=1)
         if self._conn is not None:
             conn, self._conn = self._conn, None
             await conn.close()
