@@ -49,6 +49,7 @@ It brings everything XENIO needs, asks **one question** (which free key to use),
   <img alt="macOS" src="https://img.shields.io/badge/macOS-26%2B-111111?style=flat&logo=apple&logoColor=white">
   <a href="docs/WINDOWS_AND_LINUX.md"><img alt="Windows 10 and 11, new" src="https://img.shields.io/badge/Windows-10%2F11%20(new)-0078D4?style=flat"></a>
   <a href="docs/WINDOWS_AND_LINUX.md"><img alt="Linux, new" src="https://img.shields.io/badge/Linux-new-E95420?style=flat&logo=linux&logoColor=white"></a>
+  <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" alt="As seen on Open Source Alternatives" height="20"></a>
 </p>
 
 ## What it does
