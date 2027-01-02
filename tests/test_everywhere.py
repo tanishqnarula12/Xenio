@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -436,6 +437,34 @@ def test_the_windows_files_are_plain():
     """PowerShell 5.1 reads a file without a mark as the PC's old alphabet, and cmd needs its own line ends (.gitattributes)."""
     assert (ROOT / "install.ps1").read_bytes().isascii() and (ROOT / "bin" / "xenio.cmd").read_bytes().isascii()
     assert "*.cmd text eol=crlf" in (ROOT / ".gitattributes").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="install.sh is for Mac and Linux; CI runs install.ps1 with a broken download")
+@pytest.mark.parametrize("shell", [s for s in ("sh", "bash", "dash") if shutil.which(s)])
+def test_the_installer_tries_again_and_says_why(tmp_path, shell):
+    """A friend's PC said only "Python could not be downloaded": now it tries twice, and the program's own last words are on the screen."""
+    text = (ROOT / "install.sh").read_text()
+    parts = text[text.index("say() {"):text.index("download() {")]
+    come = tmp_path / "come"
+    script = tmp_path / "try.sh"
+    script.write_text(f"""set -eu
+LOG='{tmp_path}/log'; STEP=0; STEPS=6; : >"$LOG"
+{parts}
+sleep() {{ :; }}
+second() {{ if [ -e '{come}' ]; then echo fine; else : >'{come}'; echo 'broke off'; return 1; fi; }}
+never() {{ echo old; echo; echo 'error: the connection was reset'; return 7; }}
+twice "getting it" second || fail "not this"
+case "$1" in
+  why) twice "getting Python" never || fail "Python could not be set up" ;;
+  other) quietly "a try" never || warn "going on"; fail "something else" ;;
+esac
+""")
+    runs = [subprocess.run([shell, str(script), what], capture_output=True, text=True, timeout=30) for what in ("why", "other")]
+    assert [r.returncode for r in runs] == [1, 1]
+    assert runs[0].stdout.count("trying once more") == 2, "once for what then came, once for what did not"
+    assert "Python could not be set up" in runs[0].stderr and "Why:" in runs[0].stderr and "    error: the connection was reset\n" in runs[0].stderr
+    assert "broke off" not in runs[0].stderr, "only the words of the program that failed"
+    assert "Why:" not in runs[1].stderr, "what went wrong before has nothing to do with it"
 
 
 @pytest.mark.parametrize("system", ["linux", "win32"])

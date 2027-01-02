@@ -34,10 +34,14 @@ MAC=0; THIS=computer; if [ "$(uname -s)" = Darwin ]; then MAC=1; THIS=Mac; fi
 
 say() { printf '  %s\n' "$*"; }
 good() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
-warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
+warn() { WHY=""; printf '  \033[33m!\033[0m %s\n' "$*"; }
 step() { STEP=$((STEP + 1)); printf '\n\033[1;35m[%s/%s]\033[0m \033[1m%s\033[0m\n' "$STEP" "$STEPS" "$*"; }
 fail() {
   printf '\n\033[31m  XENIO could not be installed: %s\033[0m\n' "$*" >&2
+  if [ -n "${WHY:-}" ] && [ -s "$LOG" ]; then  # what the program that failed said last
+    printf '  Why:\n' >&2
+    tail -n "+$WHY" "$LOG" | tr '\r' '\n' | grep -v '^[[:space:]]*$' | tail -n 4 | cut -c1-220 | sed 's/^[[:space:]]*/    /' >&2 || true
+  fi
   if [ -s "$LOG" ]; then printf '  Details: %s\n' "$LOG" >&2; fi
   printf '  Run the same line again: it goes on where it stopped.\n' >&2
   printf '  Stuck? github.com/tanishqnarula12/Xenio/discussions\n' >&2
@@ -47,6 +51,17 @@ fail() {
 quietly() {  # "what it is doing" command...: its output goes to the log, a moving line shows it is alive
   _what="$1"; shift
   printf '\n== %s\n' "$_what" >>"$LOG"
+  WHY=$(($(wc -l <"$LOG") + 1))  # where its output begins: fail shows the end of it
+  if quietly_run "$@"; then WHY=""; else return 1; fi
+}
+
+twice() {  # like quietly, for what comes over weak internet
+  quietly "$@" && return
+  say "that broke off, trying once more..."; sleep 5
+  quietly "$@"
+}
+
+quietly_run() {
   if [ ! -t 1 ]; then
     say "$_what..."
     "$@" >>"$LOG" 2>&1 </dev/null
@@ -209,23 +224,24 @@ get_code() {
 }
 
 get_python() {
-  if [ ! -x "$ROOT/.venv/bin/python" ] || ! version_ok "$ROOT/.venv/bin/python"; then
+  if [ ! -x "$ROOT/.venv/bin/python" ] || ! version_ok "$ROOT/.venv/bin/python" || ! "$ROOT/.venv/bin/python" -m pip --version >/dev/null 2>&1; then
     if PY="$(find_python)" && quietly "making XENIO's own Python" "$PY" -m venv --clear "$ROOT/.venv"; then :
     else  # none that is new enough (a new Mac), or one without venv (Debian, Ubuntu): a private one, inside XENIO's folder
       if [ ! -x "$ROOT/.tools/uv" ]; then
         mkdir -p "$ROOT/.tools"
-        quietly "getting uv, which brings Python" sh -c "curl -fsSL --retry 5 https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL='$ROOT/.tools' sh" \
+        twice "getting uv, which brings Python" sh -c "curl -fsSL --retry 5 https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL='$ROOT/.tools' sh" \
           || fail "Python could not be downloaded"
       fi
-      quietly "getting Python (only for XENIO)" env UV_PYTHON_INSTALL_DIR="$ROOT/.tools/python" "$ROOT/.tools/uv" venv --clear --seed --python 3.14 \
-        --python-preference only-managed "$ROOT/.venv" || fail "Python could not be downloaded"
+      # (uv waits 30 seconds for a slow connection otherwise)
+      twice "getting Python (only for XENIO)" env UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-120}" UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-6}" UV_PYTHON_INSTALL_DIR="$ROOT/.tools/python" "$ROOT/.tools/uv" venv --clear --seed --python 3.14 \
+        --python-preference only-managed "$ROOT/.venv" || fail "Python could not be set up"
     fi
   fi
   LOCK="$ROOT/requirements.lock"
   if [ "$CODE_ONLY" = 1 ]; then LOCK="$ROOT/requirements-code.lock"; fi
   _want="$(cat "$LOCK" | cksum)"
   if [ "$(cat "$ROOT/.venv/.xenio-packages" 2>/dev/null)" != "$_want" ]; then
-    quietly "installing XENIO's packages" "$ROOT/.venv/bin/python" -m pip install --disable-pip-version-check --retries 8 --timeout 30 -r "$LOCK" \
+    twice "installing XENIO's packages" "$ROOT/.venv/bin/python" -m pip install --disable-pip-version-check --retries 8 --timeout 30 -r "$LOCK" \
       || fail "XENIO's packages did not install"
     echo "$_want" >"$ROOT/.venv/.xenio-packages"
   fi
