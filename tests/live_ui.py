@@ -41,7 +41,7 @@ def main() -> int:
     started, bad = time.monotonic(), []
 
     def check(name: str, ok: bool, note: object = "") -> None:
-        print(f"{'ok  ' if ok else 'FAIL'} {name} {'' if ok else str(note)[:400]}", flush=True)
+        print(f"{'ok  ' if ok else 'FAIL'} {name} {'' if ok else str(note)[:3000]}", flush=True)
         if not ok:
             bad.append(name)
 
@@ -76,7 +76,24 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             check("and it ends", False, "still running after 40 s")
         said = out.read_text(encoding="utf-8", errors="replace").replace(token, "...")
-        check("nothing crashed on the way", "Traceback" not in said, said[-3000:])
+        check("nothing crashed on the way", "Traceback" not in said, said[max(0, said.find("Traceback") - 200):])
+
+        # opened and quit at once, while Hermes is still starting: it has to end too, and that is no crash
+        with out.open("wb") as log:
+            xenio = subprocess.Popen([sys.executable, "-m", "app.main", "--ui", "--no-browser", "--ui-port", str(PORT)], cwd=ROOT, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+        started, token = time.monotonic(), ""
+        while time.monotonic() - started < 60 and xenio.poll() is None and not token:
+            found = re.search(r"#token=([\w-]+)", out.read_text(encoding="utf-8", errors="replace"))
+            token = found[1] if found else ""
+            time.sleep(0.1)
+        time.sleep(1)
+        check("it can be quit right after it opened", bool(token) and ask("/api/v1/quit", {}, **origin, Authorization=f"Bearer {token}")[0] == 200)
+        try:
+            check("and it ends then too", xenio.wait(40) == 0, xenio.returncode)
+        except subprocess.TimeoutExpired:
+            check("and it ends then too", False, "still running after 40 s")
+        said = out.read_text(encoding="utf-8", errors="replace").replace(token or "no token", "...")
+        check("and calls nothing a crash", "Traceback" not in said and "exited unexpectedly" not in said, said[-3000:])
     finally:
         if xenio.poll() is None:
             xenio.kill()

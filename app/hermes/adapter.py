@@ -111,6 +111,7 @@ class HermesAcpClient(HermesClient):
         self._data_dir = session_file.parent if session_file is not None else None
         self._factory = connection_factory
         self._conn: AcpConnection | None = None
+        self._opening: AcpConnection | None = None  # still starting: not ours to talk to yet, but ours to end
         self._session_id: str | None = None
         self._turn: _Turn | None = None
         self._turn_lock = asyncio.Lock()
@@ -169,6 +170,7 @@ class HermesAcpClient(HermesClient):
         )
         event(log, "Starting Hermes", command=" ".join(self._settings.command))
         started = time.monotonic()
+        self._opening = conn
         await conn.start()
         try:
             init = await conn.request(
@@ -190,7 +192,7 @@ class HermesAcpClient(HermesClient):
         if init.get("protocolVersion") != ACP_PROTOCOL_VERSION:
             log.warning("Unexpected ACP protocol version", extra={"fields": {"version": init.get("protocolVersion")}})
         self.agent_info = dict(init.get("agentInfo") or {})
-        self._conn = conn
+        self._conn, self._opening = conn, None
         event(
             log,
             "Hermes connection established",
@@ -279,6 +281,9 @@ class HermesAcpClient(HermesClient):
         self._session_id = None
 
     async def _drop_connection(self) -> None:
+        if self._opening is not None:  # XENIO quit while Hermes was still starting: there is nothing in it to wait for
+            opening, self._opening = self._opening, None
+            await opening.close(timeout=1)
         if self._conn is not None:
             conn, self._conn = self._conn, None
             await conn.close()

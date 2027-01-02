@@ -1,10 +1,13 @@
 """The real ACP bridge + adapter, driven against tests/fake_acp_agent.py over stdio."""
 
 import asyncio
+import dataclasses
 import json
+import sys
 
 import pytest
 
+from app import shutdown
 from app.hermes.adapter import HermesAcpClient, _pick_option
 from app.hermes.client import HermesError, HermesUnavailable
 from app.hermes.fingerprint import prompt_fingerprint
@@ -45,6 +48,27 @@ async def test_start_handshake_and_session(client_factory):
     assert client.connected
     assert client.agent_info == {"name": "fake-hermes", "version": "9.9.9"}
     assert client.session_id == "new-session"
+
+
+@pytest.mark.parametrize("which", ["chat", "engineering"])
+async def test_quitting_while_hermes_still_starts_ends_it_too(make_settings, tmp_path, monkeypatch, which):
+    """CI, 2027-01-02: Quit came while Hermes was still starting. Nobody closed that Hermes, and it was called a crash."""
+    from app.engineering.agents import AgentSessions
+
+    busy = (sys.executable, "-c", "import time; time.sleep(60)")  # still loading: it answers nothing and does not look at its input
+    settings = dataclasses.replace(make_settings().hermes, command=busy)
+    client = HermesAcpClient(settings, hermes_home=tmp_path / "hermes") if which == "chat" else AgentSessions(settings, tmp_path)
+    opened, make, crashes = [], client._factory, []
+    client._factory = lambda *a, **kw: opened.append(make(*a, **kw)) or opened[-1]
+    monkeypatch.setattr("app.hermes.bridge.log.error", lambda message, **_kw: crashes.append(message))
+    starting = asyncio.ensure_future(client.start())
+    while not (opened and opened[0].alive):
+        await asyncio.sleep(0.01)
+    await shutdown.cancel_all([starting])
+    await asyncio.wait_for(client.close(), 5)
+    assert opened[0].returncode is not None and not client.connected, "the half-started Hermes is still running"
+    await asyncio.sleep(0.05)
+    assert crashes == []
 
 
 async def test_send_message_streams_chunks(client_factory):
