@@ -33,6 +33,7 @@ param([switch]$CodeOnly, [switch]$NoEditor, [switch]$NoQuestions, [switch]$Upgra
   $Log = if ($env:XENIO_INSTALL_LOG) { $env:XENIO_INSTALL_LOG } else { Join-Path $Data 'logs\install.log' }
   $script:Step = 0
   $script:Steps = 6
+  $script:Why = @()
 
   function Say($text) { Write-Host "  $text" }
   function Good($text) { Write-Host '  OK  ' -ForegroundColor Green -NoNewline; Write-Host $text }
@@ -40,18 +41,37 @@ param([switch]$CodeOnly, [switch]$NoEditor, [switch]$NoQuestions, [switch]$Upgra
   function Step($text) { $script:Step++; Write-Host ''; Write-Host "[$($script:Step)/$($script:Steps)] " -ForegroundColor Magenta -NoNewline; Write-Host $text }
   function Note($text) { Add-Content -LiteralPath $Log -Value $text -Encoding UTF8 }
 
-  # A program with its output in the log. Gives back whether it went well; -Must stops the whole install with that sentence when it did not.
-  function Quietly($what, [scriptblock]$do, $must = '') {
+  # A program with its output in the log. Gives back whether it went well; -Must stops the whole install with that sentence when it did not, and
+  # the program's last words are then shown too. -Tries: how often, for what comes over weak internet.
+  function Quietly($what, [scriptblock]$do, $must = '', $tries = 1) {
     if ($what) { Say "$what..." }
-    Note "== $what"
-    $before = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'  # PowerShell 5.1 takes every line on stderr for a crash otherwise
-    $global:LASTEXITCODE = 0
-    try { & $do 2>&1 | ForEach-Object { Note "$_" }; $ok = $LASTEXITCODE -eq 0 }
-    catch { Note "$_"; $ok = $false }
-    finally { $ErrorActionPreference = $before }
-    if (-not $ok -and $must) { throw $must }
+    for ($try = 1; $try -le $tries; $try++) {
+      if ($try -gt 1) { Say "that broke off, trying once more ($try of $tries)..."; Start-Sleep -Seconds 5 }
+      Note "== $what"
+      $said = New-Object System.Collections.ArrayList
+      $before = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'  # PowerShell 5.1 takes every line on stderr for a crash otherwise
+      $global:LASTEXITCODE = 0
+      try { & $do 2>&1 | ForEach-Object { Note "$_"; [void]$said.Add("$_") }; $ok = $LASTEXITCODE -eq 0 }
+      catch { Note "$_"; [void]$said.Add("$_"); $ok = $false }
+      finally { $ErrorActionPreference = $before }
+      if ($ok) { break }
+    }
+    if (-not $ok -and $must) { $script:Why = @($said); throw $must }
     return $ok
+  }
+
+  # What the program that failed said last, and what usually helps against it.
+  function Show-Why {
+    $last = @($script:Why | ForEach-Object { $_ -split "`n" } | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'System.Management.Automation.RemoteException' } | Select-Object -Last 4)
+    if (-not $last.Count) { return }
+    Say 'Why:'
+    foreach ($line in $last) { Write-Host "    $(if ($line.Length -gt 220) { $line.Substring(0, 220) + '...' } else { $line })" -ForegroundColor DarkGray }
+    $all = $script:Why -join ' '
+    if ($all -match 'certificate|UnknownIssuer') { Say 'An antivirus or this network looks into encrypted connections. Try another network, such as your phone''s hotspot.' }
+    elseif ($all -match 'os error (5|32|225|4551)\b|access is denied|virus|application control|being used by another') { Say 'Windows or an antivirus held a file back. Look at what it blocked, then try again.' }
+    elseif ($all -match 'os error 112\b|not enough space') { Say 'The disk is full. Make some room, then try again.' }
+    elseif ($all -match 'timed? ?out|dns|resolve|connect|error sending request|error decoding|reset|os error 1\d{4}\b') { Say 'The connection broke. Try another network, such as your phone''s hotspot.' }
   }
 
   function Get-File($url, $to) {  # weak internet is the normal case, so it goes on where it broke
@@ -138,24 +158,28 @@ param([switch]$CodeOnly, [switch]$NoEditor, [switch]$NoQuestions, [switch]$Upgra
     $venv = Join-Path $Root '.venv'
     $script:Py = Join-Path $venv 'Scripts\python.exe'
     $uv = Join-Path $Root '.tools\uv.exe'
-    if (-not (Test-Path $Py)) {
-      if (-not (Test-Path $uv)) {
+    if (-not (Test-Path $Py) -or -not (Quietly '' { & $Py -m pip --version })) {  # (without pip: one that broke off half way)
+      # one that does not start (it arrived in pieces) is brought again
+      if (-not (Test-Path $uv) -or -not (Quietly '' { & $uv --version })) {
         New-Item -ItemType Directory -Force (Join-Path $Root '.tools') | Out-Null
         $env:UV_UNMANAGED_INSTALL = Join-Path $Root '.tools'
-        try { Quietly 'getting uv, which brings Python' { powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 | iex' } 'Python could not be downloaded' | Out-Null }
+        try { Quietly 'getting uv, which brings Python' { powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 | iex' } 'Python could not be downloaded' 2 | Out-Null }
         finally { Remove-Item Env:UV_UNMANAGED_INSTALL -ErrorAction SilentlyContinue }
       }
       $env:UV_PYTHON_INSTALL_DIR = Join-Path $Root '.tools\python'
+      $patient = @{ UV_HTTP_TIMEOUT = '120'; UV_HTTP_RETRIES = '6' }  # it waits 30 seconds otherwise; what you set yourself stays
+      $mine = @($patient.Keys | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+      foreach ($name in $mine) { Set-Item "Env:$name" $patient[$name] }
       # x86_64 also on a PC with an ARM chip: the voice's packages exist for that one, and Windows runs it there
-      try { Quietly 'getting Python (only for XENIO)' { & $uv venv --clear --seed --python cpython-3.14-windows-x86_64-none --python-preference only-managed $venv } 'Python could not be downloaded' | Out-Null }
-      finally { Remove-Item Env:UV_PYTHON_INSTALL_DIR -ErrorAction SilentlyContinue }
+      try { Quietly 'getting Python (only for XENIO)' { & $uv venv --clear --seed --python cpython-3.14-windows-x86_64-none --python-preference only-managed $venv } 'Python could not be set up' 2 | Out-Null }
+      finally { foreach ($name in @('UV_PYTHON_INSTALL_DIR') + $mine) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } }
     }
     $lock = Join-Path $Root $(if ($Opt.CodeOnly) { 'requirements-code.lock' } else { 'requirements.lock' })
     $want = (Get-FileHash $lock).Hash
     $mark = Join-Path $venv '.xenio-packages'
     if (-not (Test-Path $mark) -or (Get-Content $mark -Raw).Trim() -ne $want) {
       Stop-IfOpen
-      Quietly "installing XENIO's packages (a few minutes)" { & $Py -m pip install --disable-pip-version-check --no-input --retries 8 --timeout 30 -r $lock } "XENIO's packages did not install" | Out-Null
+      Quietly "installing XENIO's packages (a few minutes)" { & $Py -m pip install --disable-pip-version-check --no-input --retries 8 --timeout 30 -r $lock } "XENIO's packages did not install" 2 | Out-Null
       Set-Content -LiteralPath $mark -Value $want -Encoding ASCII
     }
     $only = Join-Path $venv '.code-only'
@@ -309,6 +333,7 @@ param([switch]$CodeOnly, [switch]$NoEditor, [switch]$NoQuestions, [switch]$Upgra
   } catch {
     Note "$($_ | Out-String)"
     Write-Host ''; Write-Host "  XENIO could not be installed: $($_.Exception.Message)" -ForegroundColor Red
+    Show-Why
     Say "Details: $Log"
     Say 'Run the same line again: it goes on where it stopped.'
     Say 'Stuck? github.com/tanishqnarula12/Xenio/discussions'
